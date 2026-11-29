@@ -423,7 +423,7 @@ curl -s https://api.devnet.solana.com -X POST -H 'content-type: application/json
 - **The demo, in 95 seconds:** [youtu.be/PArKVs8KR2Y](https://youtu.be/PArKVs8KR2Y).
   A request metered, a settle run, and the on-chain receipts above,
   with captions baked in.
-- **The pitch video, 2:42:** [youtu.be/CbxVw1Rc3hY](https://youtu.be/CbxVw1Rc3hY).
+- **The pitch video, 2:42:** [youtu.be/QtDg3hIEy0Y](https://youtu.be/QtDg3hIEy0Y).
   Nine slides in order (problem, what exists today, the solution, where to
   see the demo, go to market, why now), with captions; the demo above is
   linked from its own slide.
