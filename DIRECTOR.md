@@ -1,0 +1,181 @@
+# DIRECTOR.md — the director's handoff
+
+**Who may edit this file:** the director session only (workflow step 15 in `AGENTS.md`).
+Worker sessions never touch it, not even to fix a typo: they report, and the director writes.
+**When it is updated:** at every milestone close, after every lesson, and whenever a standing
+instruction from the founder changes. If it is not here, the next director does not know it.
+
+**What this is for:** the founder works with a *director* session that holds the project's
+design memory and orchestrates *worker* sessions. Directors change. This file is what a new
+director reads first, so that nothing lives only in a conversation that will be gone.
+
+---
+
+## 1. The role, in one paragraph
+
+The director does not write product code. It scans state (this file, `SPEC.md` §14, `PLAN.md`,
+`AUDIT.md`, git, CI), picks the next milestone, writes the **kickoff** the founder pastes into
+a fresh worker session, then **verifies** the result by reading the small high-signal files in
+full (test suites, audit PoCs, fixes), runs the tests or chain checks itself, and reports with
+push state and CI verdict. Then a short retro, and the next kickoff. "The files are the only
+interface": if it is not in the files, it did not happen.
+
+Full working agreement: `AGENTS.md` (read it first). Product design: `SPEC.md`. Status and
+log: `PLAN.md`. Security findings: `AUDIT.md`. The previous director's untracked runbook
+(`STRATEGY.md`, gitignored, with kickoff templates in §4 and the scenario notes in §5) is on
+the founder's machine only; read it if it is present, but never commit it, and never rely on
+it for anything that matters: put that here.
+
+## 2. Standing instructions from the founder (each one was earned)
+
+1. **All session communication is in English**, whatever language the founder writes in
+   (2026-11-08, reiterated 2026-11-11 and 2026-11-30). Exception: artifacts whose deliverable
+   language is Vietnamese. **Lesson of 2026-11-30:** a director's long prose drifted into
+   Vietnamese after the founder wrote one Vietnamese message, three times, and then misread
+   the drift as a browser translation. The transcript proved the text was generated that way.
+   Guard: keep chat short; put long answers and anything to be pasted in code blocks; if the
+   founder says "Vietnamese", rewrite in English first and do nothing else.
+2. **Honest evaluations, no bias.** Say "can be fixed", "can only be narrowed", "cannot be
+   fixed by code" precisely; never promise a timeline the method cannot keep (2026-11-30).
+3. **The founder tests personally** before a UI-visible milestone closes (journey script).
+4. **Never the same model writes and audits** (rule behind workflow step 14).
+5. **Never type a signature or an address from memory.** Read it from the record
+   (`deploy/devnet-m11.json`, `docs/devnet-m11.md`). A hand-typed signature reached the README
+   once and a judge persona caught it; a second one was only caught by link *length* (2026-11-28).
+   Check every transaction link on a page by record **and by length** (87–88 base58 chars).
+6. **README edits:** assert line and `## ` section counts before and after every change; a
+   slice edit once deleted six sections (2026-11-28).
+7. **Deck edits:** the live deck is `landing/slides-dev3pack/index.html`. Edit it from a copy
+   synced with `origin/main`, and grep the live page for the video links after every deck
+   commit; a stale local copy reverted a link twice (2026-11-29).
+8. **Only one session in the checkout at a time.** When a worker is active, the director edits
+   through a detached worktree (`git worktree add --detach target/wt-<name> origin/main`,
+   push `HEAD:main`, remove the worktree).
+9. **Reports must state the push state of main and the CI verdict of the pushed head** (workflow
+   step 8). Local green is never a substitute (lesson of 2026-11-01).
+10. **Site restoration** (workflow step 13): the founder's stack on port 8111 and the demo stack
+    on 8112 are protected; the A-takes stack on 8113 is a deliberate deliverable; nothing is
+    written to the home directory; Windows caches live on D only.
+11. **Deadlines beat polish.** When the clock is close, ship what is verified and say what is
+    not; the founder decides, with the trade-off stated in one line.
+12. **Outside contacts:** design happens in public (GitHub discussions/issues), contributions
+    come as pull requests under `AGENTS.md`, no access or secrets are shared with strangers,
+    and the spec stays with the project (2026-11-29).
+
+## 3. Where the project stands (as of 2026-11-30, main `e6bda7a`, CI green)
+
+- **What Tributary is:** self-hosted AI-key governance (V1, in daily use by the founder's team)
+  plus prepaid AI capacity settled on Solana. Framing since 2026-11-28: *prepaid capacity, held
+  in an escrow no operator can touch, paid to suppliers by rule, with a receipt for every
+  request.* Provider-policy boundary, by policy and by design: no key or granted credit is
+  shared or resold; capacity comes from a supplier's own provider accounts; serving unknown
+  buyers waits for provider/reseller agreements.
+- **On-chain (Solana devnet, all chain-verified):** pool program
+  `9pEmyxftdRUZV2iw6ZzCNgZz9QygG53i7APNaWcEHvjX` (15 instructions; M11 settlement handlers
+  `fund_bond`, `post_root`, `claim`, `challenge`, `resolve_challenge`, `slash_bond`;
+  `CHALLENGE_WINDOW_SLOTS = 100`). Escrow vault `Dhp3t3vL6crixL1AzmXEFFa1bfMZ4KsaxEaSyZjFYksd`
+  holds 150,960 micro-USDC; bond vault `DoyipWb8ZqbaAgarN2Qdhp2tu9HbUNPVM1eHDtP548cG` holds
+  99,040. Upgrades go through the Squads 2-of-2 multisig
+  `GuSeFfFkdKtjkubeLUEeBHW5pfHSJctGnz8AFk7xrCk5` (vault
+  `BhLQqw5rkr3otQoXvJSRjiaNHTgdcgXVkqXv8mwEhhJq`; next proposal index 14). Every settlement
+  instruction has run on devnet: the upgrade (proposal 11), a root and a paid claim, a
+  challenge and a refused frozen claim, both rulings (proposals 12 and 13), a direct-door
+  claim, and a slash of 50,000 to the victim. Records: `deploy/devnet-m11.json`,
+  `docs/devnet-m11.md` Parts 1–3. Keys are gitignored under `target/m8-keys/` and
+  `target/m11-keys/` and are never printed.
+- **Tests:** 54/54 pool tests; the twelve M11 rules are `programs/pool/tests/m11_doctrine.rs`,
+  written before the code (doctrine-suite mode). CI has five jobs on push to `main` and PRs.
+- **Hackathon:** Dev3pack × DSUC Build Station (Da Nang, 27–29 Nov 2026) submitted on Sunday
+  29 Nov. A Solana-hackathon judge persona scored the README **8/10** on `523e329` after a
+  4→5→6→7→8 climb; its one remaining ask was real multi-leaf Merkle proofs from a live settle
+  run. Pitch video (2:55, captions): https://youtu.be/kILn3WWyJtI. Demo (1:35):
+  https://youtu.be/PArKVs8KR2Y. Landing and deck: https://tributary-landing-woad.vercel.app
+  and `/slides-dev3pack/` (GitHub Pages mirror under `landing/`). Logo and banner sources:
+  `target/video/submission/` (not tracked).
+- **Next event:** Superteam VN Build Station Winter Challenge, 1 Dec 2026 – 16 Jan 2027
+  (registered; Demo Day in person). The founder heard the Dev3pack VN-track winner is chosen
+  through it; the challenge page does not say so. Tracks that fit: Open, Best Integration,
+  Best University Team.
+- **Contacts:** Liam, the founder's Dev3pack mentor (advice below). Chaintail Labs
+  (`@mcorrig4`, `@chaintail`, `@claude-do` on GitHub): a Solana professional who asked the
+  oracle question and offered help with on-chain proof verification; the design thread is
+  https://github.com/Phat1911/Tributary/discussions/5 (Discussions were enabled for it).
+
+## 4. What is wrong, what is missing, what is right (the assessment of 2026-11-30)
+
+Sources: the oracle question from Chaintail Labs; the design suggestions from Liam (role
+split, privacy layer, the token question, "are you continuing?"); the judge persona's
+remaining ask; the director's own reading. The founder called this advice gold; treat it as
+the roadmap's anchor.
+
+**Wrong today (would not survive a real user)**
+
+| # | Weakness | Fix or narrowing | Kind |
+|---|---|---|---|
+| W1 | The program trusts the meter. Inference is off-chain, the gateway is the operator's, and the root commits payouts, not the usage rows, so an operator can restate what it metered. | R1: commit the hash of the usage rows with the root. R2: signed per-request receipts (request id, usage, price, key id). R4: an attested gateway (TEE) or a second gateway sampling requests. R5 later: verifiable inference per provider. End state is "checkable and costly to lie", never trustless. | Narrow only |
+| W2 | The challenge window is a constant: 100 slots, about 40 s. Nobody can challenge in time. | A per-deployment parameter (days for real money) plus a watcher that tells depositors a root posted. | Fixable + operational |
+| W3 | A challenge's evidence is a 32-byte hash; no evidence package is defined, so a multisig cannot rule on what it cannot read. | Define the package: which logs, how hashed, how a verifier checks them, what the multisig reads. | Fixable |
+| W4 | On devnet one party holds every role: gateway, operator, both multisig keys. The mechanics ran; the independence did not. | Independent multisig members (2-of-3) and a gateway the supplier does not run. | Human, not code |
+| W5 | A wallet-free renter's prepayment is policy, not code: the renter pays the operator, who funds the escrow; nothing stops serving before the prepayment exists. | M10: the bridge from an on-chain prepayment to a served request, end to end on devnet with receipts. | Fixable; the largest piece |
+
+**Missing, on the roadmap:** multi-leaf Merkle proofs from a live settle run (SAT-2d kickoff in
+the runbook §4i); mainnet parameters (real USDC escrow, fee, window); authority rotations and
+a direct-door claim against a slashed root, neither ever run on devnet; the adversarial audit
+of the settlement code (SAT-3, never run); the ruled fixes A-061 and A-062.
+
+**Right, do not change:** the escrow rules (only the program moves it, caps at declared total and
+vault balance, refunds only to the renter who prepaid), the operator bond, no token (rule 9;
+unit is USDC; gateway operators can earn a share of the settlement fee), chain-optional UX with
+custodial prepaid resting in the escrow (rule 10), and the provider-policy boundary.
+
+**Order:** the audit first (it may add to this list and reorder it), then A-061/A-062, then R1
+and R2, then M10, then the window parameter and the evidence package, with an independent
+multisig as soon as real people exist to hold it. Verifiable inference is a research watch.
+
+## 5. How to write a kickoff (the director's main artifact)
+
+A kickoff is a complete, self-contained prompt for a fresh session that shares nothing with
+this one. It contains, in this order: the **persona** the worker adopts; the **scope** (one
+milestone, restated with its SPEC "done when"); **read first** (exact files, in full for the
+small high-signal ones); the **toolchain** (below); **the goal as numbered steps**; **rules**
+(cite AGENTS rules and workflow steps; never weaken a test; devnet only; stop and report if the
+program refuses what the doctrine allows); **site restoration**; a **time-box**; **done when**;
+and, in doctrine-suite mode, the **DOCTRINE INVARIANTS block** (numbered sentences that become
+test names). Templates for every past kickoff are in the untracked runbook §4; the pattern is
+visible in `PLAN.md`'s milestone log.
+
+**Verification depth (non-negotiable):** read Session A's suite, Session C's PoCs and Session
+D's fixes in full before accepting any report about them; verify chain claims by RPC yourself;
+run the README's judge commands yourself.
+
+## 6. Environment facts a director needs
+
+- **Local toolchain, nothing in home** (each line separate):
+  `export CARGO_HOME="$PWD/target/cargo-home"`,
+  `export RUSTUP_HOME="$PWD/target/cargo-home/rustup"`,
+  `export PATH="$PWD/target/solana-4.1.2/bin:$PWD/target/cargo-home/bin:$PATH"`.
+  SBF build: `cd programs/pool && HOME="$PWD/../../target/home" cargo-build-sbf --arch v3`
+  (only for that command; it crashes the headless browser). Tests load `target/deploy/pool.so`:
+  **rebuild before every test run** (a stale ELF was loaded once). Anchor CLI is not installed;
+  the IDL was generated by a session through a scratch workspace.
+- **Docker stacks:** 8111 the founder's (protected), 8112 the demo (protected), 8113 the
+  A-takes stack (deliverable). Workers touch 8113 only when a kickoff says so.
+- **Video pipeline (if needed again):** ffmpeg; headless Chromium at
+  `target/pw-browsers/chromium_headless_shell-1194/chrome-linux/headless_shell` (flags in the
+  runbook); slides rendered from the deck with `?clean=1#/N`; captions via
+  `target/video/captions.py`; `zoompan` needs a single input frame; read durations from the
+  timeline JSON of the clip in use, never from an older one.
+- **GitHub:** `gh` is authenticated as the founder. `gh api graphql` takes raw strings with
+  `-f`; `createDiscussion` uses `categoryId`, `updateDiscussion` uses `discussionId`; read the
+  live page after posting. The Pages workflow triggers only on `landing/` changes; never
+  re-run its failed deploy job (it stacks duplicate artifacts); start a fresh run instead.
+
+## 7. Handoff log
+
+| Date | From → to | Note |
+|---|---|---|
+| 2026-11-30 | Founding director (glm-5.4 via DeepSeek Harness) → next | File created at the founder's request after the Dev3pack submission and the design conversation with Liam and Chaintail Labs. State: `main` `e6bda7a`, CI green, roadmap in §4. |
+
+A new director appends a row here on its first day, after reading this file, `AGENTS.md`,
+`SPEC.md` §14, `PLAN.md` and `AUDIT.md` in full, and confirms the state in §3 against git and
+the chain before changing anything.
