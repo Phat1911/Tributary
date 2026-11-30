@@ -175,7 +175,10 @@ run the README's judge commands yourself.
 | Date | From → to | Note |
 |---|---|---|
 | 2026-11-30 | Founding director (glm-5.4 via DeepSeek Harness) → next | File created at the founder's request after the Dev3pack submission and the design conversation with Liam and Chaintail Labs. State: `main` `e6bda7a`, CI green, roadmap in §4. |
+| 2026-11-30 | Second director session opened by the founder; the first stays active | Reason: the first director's prose drifted into Vietnamese repeatedly (standing instruction 1). Coordination rule while two directors exist: **only one session edits the checkout at a time** — ask the founder which session is active before any edit, build or commit; the other reads, plans and writes kickoffs, and commits only through a detached worktree after that confirmation. |
 
 A new director appends a row here on its first day, after reading this file, `AGENTS.md`,
 `SPEC.md` §14, `PLAN.md` and `AUDIT.md` in full, and confirms the state in §3 against git and
-the chain before changing anything.
+the chain before changing anything. **When more than one director session exists,** the
+founder names the active one; the others do not edit the checkout, run builds, or touch the
+docker stacks until told.
