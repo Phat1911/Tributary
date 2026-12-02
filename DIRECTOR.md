@@ -92,10 +92,13 @@ it for anything that matters: put that here.
   https://youtu.be/PArKVs8KR2Y. Landing and deck: https://tributary-landing-woad.vercel.app
   and `/slides-dev3pack/` (GitHub Pages mirror under `landing/`). Logo and banner sources:
   `target/video/submission/` (not tracked).
-- **Next event:** Superteam VN Build Station Winter Challenge, 1 Dec 2026 – 16 Jan 2027
-  (registered; Demo Day in person). The founder heard the Dev3pack VN-track winner is chosen
-  through it; the challenge page does not say so. Tracks that fit: Open, Best Integration,
-  Best University Team.
+- **January 2027, two programs at once:** (1) Superteam VN Build Station Winter Challenge,
+  1 Dec 2026 – 16 Jan 2027, Demo Day in person on 16 Jan (registered). (2) **The Bridge**,
+  Dev3pack's accelerator for first-time and underrepresented founders on Solana: on 2 Dec the
+  founder was invited as a **top-two VN team** (fast track, start in January, eight weeks).
+  The two run concurrently. One roadmap serves both: the audit and M10 before Demo Day, then
+  R1/R2 and the written mainnet-readiness path through the rest of the Bridge. The founder's
+  weekly hours decide how much of R1/R2 lands before 16 Jan.
 - **Contacts:** Liam, the founder's Dev3pack mentor (advice below). Chaintail Labs
   (`@mcorrig4`, `@chaintail`, `@claude-do` on GitHub): a Solana professional who asked the
   oracle question and offered help with on-chain proof verification; the design thread is
@@ -176,6 +179,7 @@ run the README's judge commands yourself.
 |---|---|---|
 | 2026-11-30 | Founding director (glm-5.4 via DeepSeek Harness) → next | File created at the founder's request after the Dev3pack submission and the design conversation with Liam and Chaintail Labs. State: `main` `e6bda7a`, CI green, roadmap in §4. |
 | 2026-11-30 | Second director session opened by the founder; the first stays active | Reason: the first director's prose drifted into Vietnamese repeatedly (standing instruction 1). Coordination rule while two directors exist: **only one session edits the checkout at a time** — ask the founder which session is active before any edit, build or commit; the other reads, plans and writes kickoffs, and commits only through a detached worktree after that confirmation. |
+| 2026-12-02 | State change (first director writes) | The founder was invited to The Bridge accelerator as a top-two VN team (fast track, January, eight weeks), concurrent with the Winter Challenge (Demo Day 16 Jan). §3 updated; §4 order unchanged: audit and M10 first, R1/R2 and the mainnet-readiness path after. |
 
 A new director appends a row here on its first day, after reading this file, `AGENTS.md`,
 `SPEC.md` §14, `PLAN.md` and `AUDIT.md` in full, and confirms the state in §3 against git and
