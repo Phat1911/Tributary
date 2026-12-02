@@ -126,6 +126,19 @@ the runbook §4i); mainnet parameters (real USDC escrow, fee, window); authority
 a direct-door claim against a slashed root, neither ever run on devnet; the adversarial audit
 of the settlement code (SAT-3, never run); the ruled fixes A-061 and A-062.
 
+**Supply, the weakness that matters most (added 2026-12-02; a judge called the project's feasibility
+low because no supplier exists; a tough-host drill the same day confirmed it):**
+
+| Step | What | Done when |
+|---|---|---|
+| S1 | Supplier #1 is the founder: an open-weight model (Qwen/Llama via vLLM or Ollama) behind an OpenAI-compatible endpoint on hardware he controls. No provider to violate. | The gateway routes to it, meters it, and the settlement screen shows his supplier balance. Depends on M10. |
+| S2 | Buyer #1 is someone else: a classmate's agent that prepays devnet USDC with its own key and is served by S1. | Prepayment, served requests, root and claim all linked on devnet; the README's "one key in both roles" limit is removed. |
+| S3 | **Demand before supply, in this order:** the founder's own team (real spend, really saved, today, by moving open-weight workloads onto the pool), then the cohort (student teams building agents need capped capacity), then a supplier who sees that volume. | A cohort team buys; a second team with a GPU supplies; the founder operates only: buyer, supplier and operator are three different people, on devnet, before Demo Day (16 Jan). Report it as kept or missed. |
+| S4 | Terms before promises: read the terms of five inference providers, record the exact clause for each in the repo, ask three for a prepaid rate below list. Never quote a clause that has not been read. | A quote from an email on Demo Day, or the honest statement that none came. |
+| S5 | The supplier value proposition (the cost math): committed prepaid demand without holding float; buyers without cards; billing never built; bounded spend for agents. Not for OpenAI: their terms forbid resale. For mid-size inference companies and GPU owners whose terms allow building on their API. | The proof is one supplier offering a lower prepaid rate through Tributary than its pay-as-you-go price. Real money only after the mainnet gate. |
+
+**The honest line for judges:** the team's own saving comes from self-hosting and needs no chain; the chain earns its place when the seats are different people and the money is real; until then it is a rehearsal with receipts.
+
 **Right, do not change:** the escrow rules (only the program moves it, caps at declared total and
 vault balance, refunds only to the renter who prepaid), the operator bond, no token (rule 9;
 unit is USDC; gateway operators can earn a share of the settlement fee), chain-optional UX with
@@ -180,6 +193,7 @@ run the README's judge commands yourself.
 | 2026-11-30 | Founding director (glm-5.4 via DeepSeek Harness) → next | File created at the founder's request after the Dev3pack submission and the design conversation with Liam and Chaintail Labs. State: `main` `e6bda7a`, CI green, roadmap in §4. |
 | 2026-11-30 | Second director session opened by the founder; the first stays active | Reason: the first director's prose drifted into Vietnamese repeatedly (standing instruction 1). Coordination rule while two directors exist: **only one session edits the checkout at a time** — ask the founder which session is active before any edit, build or commit; the other reads, plans and writes kickoffs, and commits only through a detached worktree after that confirmation. |
 | 2026-12-02 | State change (first director writes) | The founder was invited to The Bridge accelerator as a top-two VN team (fast track, January, eight weeks), concurrent with the Winter Challenge (Demo Day 16 Jan). §3 updated; §4 order unchanged: audit and M10 first, R1/R2 and the mainnet-readiness path after. |
+| 2026-12-02 | Drill (first director) | A tough-host role-play (subagent) attacked supply. Outcome: S1–S5 added to §4; the Demo Day target is now one devnet transaction with buyer, supplier and operator as three different people; terms of five providers to be read and recorded before any claim. |
 
 A new director appends a row here on its first day, after reading this file, `AGENTS.md`,
 `SPEC.md` §14, `PLAN.md` and `AUDIT.md` in full, and confirms the state in §3 against git and
