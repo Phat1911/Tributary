@@ -56,6 +56,12 @@
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
 
+### 2026-12-03 — Supply chain: RUSTSEC-2026-0620 accepted (AUDIT.md A-067)
+
+- **What:** CI's Supply-chain job (`cargo-deny`) failed on `b39ccd0`, a documentation-only commit, because the advisory database issued RUSTSEC-2026-0620 on 2026-11-29: a bug in the AVX-512 backend of `curve25519-dalek`, which our `Cargo.lock` carries as 3.2.0 and 4.1.3 through Solana's `ed25519-dalek`.
+- **Why accepted, not upgraded:** the backend is reachable only on a nightly toolchain; we build on stable with no target-cpu flags, so no build of ours enables it. The patched release is 5.1.0, which Solana's tree does not use, so no 3.x/4.x upgrade exists. Dependency justification (workflow step 10): no dependency version changed; one documented ignore was added to `deny.toml`, with the reasoning recorded as A-067 in `AUDIT.md`.
+- **Evidence:** advisory https://rustsec.org/advisories/RUSTSEC-2026-0620; the failing run 47033013185; the build-flag checks listed in A-067.
+
 ### 2026-11-28 — SAT-2c: the slash on devnet — a false ruling, an executed slash, a refused claim
 
 **Scope (kickoff SAT-2c).** Branch `m11/devnet-slash` from main `1069d44`.
