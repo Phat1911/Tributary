@@ -285,15 +285,17 @@ docker exec -it -e TRIBUTARY_DATABASE_URL=sqlite:///data/tributary.db \
         tokenizer is the model's dictionary that cuts text into the pieces
         you pay for; a recount is the buyer counting those pieces themselves,
         from the request they sent and the answer they received.</p>
-        <p><em>A swapped model.</em> Three things make it expensive. Token
-        counts follow the model's tokenizer, so when the receipt names the
-        model and its tokenizer, the buyer's recount is a fingerprint that
-        exposes a different model behind a premium label (blind to models that
-        share a tokenizer). Periodic canaries, fixed prompts with known
-        answers run on a schedule and published, catch crude substitution.
-        And for open-weight models the inference proof commits to the weights
-        themselves. Every provider agreement must carry audit rights over
-        per-model logs, which no gateway can forge.</p>
+        <p><em>A swapped model.</em> The buyer's recount checks the token
+        count, not the model; it cannot expose a swap, and we do not claim it
+        can. What narrows it: an attested gateway that does its own TLS inside
+        the enclave proves the request reached the AI provider's real endpoint,
+        so the label on the receipt is as good as a direct call to that
+        provider. What the provider runs behind its own endpoint is its word,
+        for everyone, us included. Periodic canaries, fixed prompts with known
+        answers run on a schedule and published, catch a crude swap. For open
+        weights served on the supplier's own machine, the inference proof
+        commits to the weights themselves, the only full answer. And every
+        provider agreement must carry audit rights over per-model logs.</p>
         <p><em>A rewritten answer.</em> Three things narrow it. An attested
         gateway (R4) proves the forwarding code is the unmodified open-source
         binary, so the gateway itself cannot edit the stream. A second,

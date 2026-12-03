@@ -530,16 +530,18 @@ tokenizer is the model's dictionary that cuts text into the pieces you pay
 for; a recount is the buyer counting those pieces themselves, from the
 request they sent and the answer they received.)
 
-*A swapped model.* Three things make it expensive. The receipt (R2) names
-the model and its tokenizer, and token counts follow the tokenizer, so a
-buyer's recount of the response (R7) is a fingerprint that exposes a
-different model behind a premium label; it is blind to models that share a
-tokenizer, and we say that too. Periodic canaries, fixed prompts with known
-answers run on a schedule and published, catch crude substitution. For
-open-weight models, the inference proof (R5) commits to the weights
-themselves, which is the only full answer. And every provider or reseller
-agreement must carry audit rights over per-model logs, which no gateway can
-forge.
+*A swapped model.* The buyer's recount (R7) checks the token count, not the
+model; the operator writes the receipt, so a swap that recounts its own
+answer under the claimed tokenizer is invisible to it. We do not claim the
+recount exposes a swap. What narrows it: an attested gateway (R4b) that does
+its own TLS inside the enclave proves the request reached the AI provider's
+real endpoint, so the label on the receipt (R2) is as good as a direct call
+to that provider; what the provider runs behind its own endpoint is its
+word, for everyone. Periodic canaries, fixed prompts with known answers run
+on a schedule and published, catch a crude swap. For open weights served on
+the supplier's own machine, the inference proof (R5) commits to the weights
+themselves, the only full answer. And every provider or reseller agreement
+must carry audit rights over per-model logs, which no gateway can forge.
 
 *A rewritten answer.* Three things narrow it. An attested gateway (R4)
 proves the forwarding code is the unmodified open-source binary, so the
