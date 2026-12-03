@@ -525,16 +525,30 @@ root, a multisig the operator does not hold slashes the bond.
 **And if the pool rewrote the answer, or served a cheaper model under a
 premium name?**
 For a closed provider, which model answered is today the operator's word,
-relayed to the buyer; no buyer can prove otherwise, and we say so. Three
-things make the swap expensive. The receipt (R2) names the model and its
-tokenizer, and token counts follow the tokenizer, so a buyer's recount of
-the response (R7) is a fingerprint that exposes a different model behind a
-premium label; it is blind to models that share a tokenizer, and we say
-that too. Periodic canaries, fixed prompts with known answers run on a
-schedule and published, catch crude substitution. For open-weight models,
-the inference proof (R5) commits to the weights themselves, which is the
-only full answer. And every provider or reseller agreement must carry audit
-rights over per-model logs, which no gateway can forge.
+relayed to the buyer; no buyer can prove otherwise, and we say so. (A
+tokenizer is the model's dictionary that cuts text into the pieces you pay
+for; a recount is the buyer counting those pieces themselves, from the
+request they sent and the answer they received.)
+
+*A swapped model.* Three things make it expensive. The receipt (R2) names
+the model and its tokenizer, and token counts follow the tokenizer, so a
+buyer's recount of the response (R7) is a fingerprint that exposes a
+different model behind a premium label; it is blind to models that share a
+tokenizer, and we say that too. Periodic canaries, fixed prompts with known
+answers run on a schedule and published, catch crude substitution. For
+open-weight models, the inference proof (R5) commits to the weights
+themselves, which is the only full answer. And every provider or reseller
+agreement must carry audit rights over per-model logs, which no gateway can
+forge.
+
+*A rewritten answer.* Three things narrow it. An attested gateway (R4)
+proves the forwarding code is the unmodified open-source binary, so the
+gateway itself cannot edit the stream. A second, independent gateway
+recounts a sample of requests, and the answers must match. For open-weight
+models, the inference proof (R5) covers the answer itself, so any edit
+fails the check. For a closed provider, none of this is available to a
+buyer today; that is a limit we name, and the attested gateway is the first
+thing we would build for it.
 
 **You cannot get an AI provider, so feasibility is low.**
 Correct today. The first supplier is the founder: an open-weight model on
