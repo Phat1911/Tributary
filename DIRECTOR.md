@@ -137,6 +137,16 @@ low because no supplier exists; a tough-host drill the same day confirmed it):**
 | S4 | Terms before promises: read the terms of five inference providers, record the exact clause for each in the repo, ask three for a prepaid rate below list. Never quote a clause that has not been read. | A quote from an email on Demo Day, or the honest statement that none came. |
 | S5 | The supplier value proposition (the cost math): committed prepaid demand without holding float; buyers without cards; billing never built; bounded spend for agents. Not for OpenAI: their terms forbid resale. For mid-size inference companies and GPU owners whose terms allow building on their API. | The proof is one supplier offering a lower prepaid rate through Tributary than its pay-as-you-go price. Real money only after the mainnet gate. |
 
+
+**Two items the second tough-host drill added (2026-12-03; scores 6/5/5/7, overall 5: "your answers are better than your facts")**
+
+| Item | What | Why it matters |
+|---|---|---|
+| T1 | **The liar test.** An end-to-end staged lie, as a test or a devnet run: the operator posts a false root; the victim's own log becomes a challenge that freezes the root; a multisig the operator does not hold rules it false and slashes the bond. No test so far had a liar in it. | Until it exists, the challenge window and the bond are mechanics, not protection. The three-people transaction (S3) is its devnet form. |
+| P1 | **Policy in code.** The provider-terms line (no prepaid stranger reaches a provider endpoint without an agreement on file) is in the README, not the program. Make the gateway enforce it: a supplier's upstream is tagged open-weight or agreement-backed, with the agreement recorded, and prepaid renters are routed only to tagged capacity. | A line in a README protects nobody; the host's sharpest point. |
+
+**What the host wanted to hear, in the past tense:** "A supplier I do not control served a buyer I have never met, and the only key I held was the operator's." Every item above exists to make that sentence true.
+
 **The honest line for judges:** the team's own saving comes from self-hosting and needs no chain; the chain earns its place when the seats are different people and the money is real; until then it is a rehearsal with receipts.
 
 **Right, do not change:** the escrow rules (only the program moves it, caps at declared total and
@@ -194,6 +204,7 @@ run the README's judge commands yourself.
 | 2026-11-30 | Second director session opened by the founder; the first stays active | Reason: the first director's prose drifted into Vietnamese repeatedly (standing instruction 1). Coordination rule while two directors exist: **only one session edits the checkout at a time** — ask the founder which session is active before any edit, build or commit; the other reads, plans and writes kickoffs, and commits only through a detached worktree after that confirmation. |
 | 2026-12-02 | State change (first director writes) | The founder was invited to The Bridge accelerator as a top-two VN team (fast track, January, eight weeks), concurrent with the Winter Challenge (Demo Day 16 Jan). §3 updated; §4 order unchanged: audit and M10 first, R1/R2 and the mainnet-readiness path after. |
 | 2026-12-02 | Drill (first director) | A tough-host role-play (subagent) attacked supply. Outcome: S1–S5 added to §4; the Demo Day target is now one devnet transaction with buyer, supplier and operator as three different people; terms of five providers to be read and recorded before any claim. |
+| 2026-12-03 | Drill 2 (first director) | Four judged questions (token, oracle, supplier, policy): 6/5/5/7, overall 5. Added T1 (the liar test) and P1 (policy in code) to §4. README/landing update of the four answers is drafted and awaits the founder's agreement. |
 
 A new director appends a row here on its first day, after reading this file, `AGENTS.md`,
 `SPEC.md` §14, `PLAN.md` and `AUDIT.md` in full, and confirms the state in §3 against git and
