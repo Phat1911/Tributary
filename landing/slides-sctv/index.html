@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Tributary — Dev3pack</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b1020;color:#e8eef7;
+    font-family:'Segoe UI',system-ui,'Noto Sans','Liberation Sans','DejaVu Sans',sans-serif;overflow:hidden}
+  .slide{display:none;height:100%;flex-direction:column;justify-content:center;
+    align-items:center;text-align:center;padding:0 7vw;gap:2.4vh}
+  .slide.active{display:flex}
+  .kicker{color:#14b8a6;font-size:clamp(14px,2vw,22px);letter-spacing:.35em;text-transform:uppercase;font-weight:600}
+  h1{font-size:clamp(40px,7vw,96px);margin:0;font-weight:800}
+  h2{font-size:clamp(40px,6.4vw,88px);margin:0;font-weight:700;line-height:1.2}
+  .sub{color:#94a3b8;font-size:clamp(18px,2.6vw,32px);line-height:1.5}
+  .accent{color:#14b8a6}
+  .en{font-style:italic;color:#cbd5e1}
+  .bullets{display:flex;flex-direction:column;gap:1.5vh;align-items:flex-start;text-align:left;
+    font-size:clamp(17px,2.1vw,30px);line-height:1.4;color:#cbd5e1;max-width:76vw}
+  .bullets div::before{content:"▸";color:#14b8a6;margin-right:.7em}
+  table{border-collapse:collapse;font-size:clamp(12px,1.3vw,22px);color:#cbd5e1;margin-top:1vh}
+  th,td{padding:0.9vh 1.2vw;border-bottom:1px solid #1e293b;text-align:center}
+  th:first-child,td:first-child{text-align:left;color:#e8eef7}
+  th{color:#94a3b8;font-weight:600;border-bottom:1px solid #334155}
+  th.trib,td.trib{color:#e8eef7;font-weight:700}
+  .no{color:#64748b}
+  .small h2{font-size:clamp(34px,5vw,70px)}
+  .tiny{position:fixed;bottom:3vh;left:0;right:0;text-align:center;color:#475569;font-size:14px}
+</style>
+</head>
+<body>
+
+<div class="slide active">
+  <div class="kicker">Problem</div>
+  <h2>AI capacity is expensive.<br><span class="accent">A stranger holds your money.</span></h2>
+</div>
+
+<div class="slide">
+  <div class="kicker">What exists today</div>
+  <h2>Web2 credit markets:<br>the operator holds <span class="accent">your money and your ledger</span>.</h2>
+</div>
+
+<div class="slide">
+  <div class="kicker">Tributary · Winter 2026–27</div>
+  <h1>TRIBUTARY</h1>
+  <div class="sub">AI capacity pools,<br><span class="accent">settled on Solana</span>.</div>
+</div>
+
+<div class="slide">
+  <div class="kicker">Our solution · 1 of 2</div>
+  <h2>A pool for AI capacity,<br><span class="accent">prepaid and metered to the micro-unit</span>.</h2>
+  <div class="sub">A <b>supplier</b> runs the pool on its own capacity: its own provider accounts,<br>or open weights on its own machine. <span class="accent">The keys never leave it.</span></div>
+</div>
+
+<div class="slide">
+  <div class="kicker">Our solution · 2 of 2</div>
+  <h2>Paid out on Solana,<br><span class="accent">by rules, not by trust</span>.</h2>
+  <div class="sub">At settle, the supplier is paid from the escrow <b>by proof</b>.<br><span class="accent">An operator who posts a false root loses its bond.</span></div>
+</div>
+
+<div class="slide">
+  <div class="kicker">See it work</div>
+  <h2>A 95-second demo,<br><span class="accent">captioned, no voice needed</span>.</h2>
+  <div style="display:flex;align-items:center;gap:56px;margin-top:2vh">
+    <img src="qr-demo.png" alt="QR code to the demo video" width="300" height="300" style="border-radius:14px;background:#0b1020">
+    <div style="text-align:left;font-size:clamp(22px,2.4vw,34px);line-height:1.5">
+      <div><span class="accent" style="font-weight:700">youtu.be/PArKVs8KR2Y</span></div>
+      <div style="color:#cbd5e1">A request metered · a settle run · eight on-chain receipts,<br>each with its transaction link</div>
+      <div style="color:#64748b;font-size:0.75em">Also linked in the README, under “Built at Dev3pack”</div>
+    </div>
+  </div>
+</div>
+
+<div class="slide">
+  <div class="kicker">The team</div>
+  <h2>Built by <span class="accent">one engineer</span><br>and a team of AI agents.</h2>
+  <div class="sub"><b>Hong Phat</b> · Rust, Solana, ledger · second-year IT student, Da Nang<br><span style="color:#94a3b8">The agents work from a written spec and tests they must pass; everything is public.</span></div>
+</div>
+
+<div class="slide">
+  <div class="kicker">Go to market</div>
+  <h2>Where the <span class="accent">first dollar</span> starts.</h2>
+  <div class="sub" style="margin-top:4vh"><b>And who is the first supplier, if no AI provider has joined?</b><br><span style="color:#94a3b8">Us: an open-weight model on our own machine. Then a team with a GPU.<br>Then a provider who sees the volume and quotes a prepaid rate.</span></div>
+</div>
+
+<div class="slide">
+  <div class="kicker">Why now</div>
+  <h2>Built now, because buying<br>capacity still means<br><span class="accent">trusting a stranger</span>.</h2>
+</div>
+
+<div class="slide">
+  <h2 class="en">"Verifiable rules<br>instead of trust."</h2>
+  <div class="sub"><span class="accent">Pitch video, 2:55</span> · youtu.be/kILn3WWyJtI<br><span class="accent">Full demo, 1:35</span> · youtu.be/PArKVs8KR2Y<br>github.com/Phat1911/Tributary · tributary-landing-woad.vercel.app</div>
+</div>
+
+<div class="tiny">→ / ← to navigate · F11 fullscreen</div>
+
+<script>
+  const s=[...document.querySelectorAll('.slide')];let i=0;
+  function go(n){i=Math.max(0,Math.min(s.length-1,n));
+    s.forEach((x,k)=>x.classList.toggle('active',k===i));
+    if(location.hash!=='#/'+(i+1)) history.replaceState(null,'','#/'+(i+1));}
+  addEventListener('keydown',e=>{
+    if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown')go(i+1);
+    if(e.key==='ArrowLeft'||e.key==='PageUp')go(i-1);});
+  addEventListener('click',()=>go(i+1));
+  const m=location.hash.match(/^#\/?(\d+)/); go(m ? +m[1]-1 : 0);
+  if(location.search.includes('clean')) document.querySelector('.tiny').style.display='none';
+</script>
+</body>
+</html>
