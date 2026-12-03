@@ -191,29 +191,31 @@ docker exec -it -e TRIBUTARY_DATABASE_URL=sqlite:///data/tributary.db \
         <p>They are hosted routers — one company's pipes. Your keys, traffic,
         and usage data pass through <em>their</em> building. Tributary is the
         building you own: self-hosted, source-available, your rules, your data.
-        And on the market side they route spend — they don't settle
-        <em>surplus</em> credits between strangers.</p>
+        And they only route spend; Tributary also settles prepaid capacity by
+        rule on Solana: an escrow only the program moves, payouts to suppliers
+        by proof, a receipt for every request.</p>
       </details>
 
       <details>
-        <summary>Why does reselling credits need a blockchain?</summary>
-        <p>Between friends, trust is fine. Between strangers, someone has to
-        hold the receipts — and if the operator holds them, the operator
-        grades their own homework. The optional V2 layer makes escrow a
-        program no single person can move, payouts un-rewritable, and every
-        money moment a public record. Inside one org you never see it.</p>
+        <summary>Why does prepaid capacity need a blockchain?</summary>
+        <p>Inside one team, trust is fine. Once a buyer prepays for capacity,
+        someone has to hold the money and the receipts — and if the operator
+        holds them, the operator grades their own homework. The settlement
+        layer makes the escrow a program no single person can move, payouts
+        provable, and every money moment a public record. Inside one org you
+        never see it.</p>
       </details>
 
       <details>
-        <summary>Why would anyone sell below the official price?</summary>
-        <p>Nobody resells credits they bought at face value — and we say so
-        publicly. The market lives on credits nobody bought: grants,
-        hackathon prizes, education allocations, expiring promos, and
-        committed spend a team has already paid for but won't consume. For
-        that supply the cost basis is zero or sunk — selling at half of face
-        is salvage, not a price war. Same economics as the gift-card resale
-        industry. A pool of N keys also serves N× the rate limits — for AI
-        agents, speed runs out before money.</p>
+        <summary>Why would a supplier offer a prepaid rate below list?</summary>
+        <p>For certainty, the way reserved capacity always works: a prepaid
+        pool is load a supplier can schedule, so every GPU hour it fills is
+        cheaper per token, and the money is committed without the supplier
+        holding anyone's float. Nothing in this market is a resold key or a
+        granted credit: provider terms forbid that, and so do we. Capacity
+        comes from a supplier's own provider accounts or from open-weight
+        models on hardware it controls; a supplier serves only its own team
+        until a provider or reseller agreement exists.</p>
       </details>
 
       <details>
@@ -248,6 +250,47 @@ docker exec -it -e TRIBUTARY_DATABASE_URL=sqlite:///data/tributary.db \
         is append-only at the database level — direct UPDATE or DELETE is
         refused by the engine itself.</p>
       </details>
+
+      <details>
+        <summary>A token would make it grow. Why is there no token?</summary>
+        <p>A token pays people for holding, not for serving, and the project's
+        claim is that every number in it is real. Operators are paid a share
+        of the settlement fee, in USDC, for work the chain can see. Growth is
+        a sequence, not a slide: real spend first, then agents that need
+        capped capacity, then a supplier who sees that volume.</p>
+      </details>
+
+      <details>
+        <summary>How can the program prove the provider did not lie about usage?</summary>
+        <p>It cannot. The gateway that counts is the operator's. What exists
+        makes a lie small, slow, visible and expensive: caps on every root, a
+        challenge window, the buyer's own log of every response, and an
+        operator bond that a false ruling slashes. Committing the usage rows
+        with the root and signing every receipt come next; proof of usage
+        itself is the roadmap, not a claim.</p>
+      </details>
+
+      <details>
+        <summary>Who is the first supplier, if no AI provider has joined?</summary>
+        <p>The founder: an open-weight model on his own machine behind an
+        OpenAI-compatible endpoint, with no provider to violate. A provider
+        joins later for what it cannot get alone: demand it did not buy, load
+        that fills GPU hours it already paid for, and prepaid balances without
+        holding anyone's money. No provider has said yes in writing yet.</p>
+      </details>
+
+      <details>
+        <summary>Provider terms forbid reselling keys. Is this resale in disguise?</summary>
+        <p>No, and the case that would be resale is the one the design
+        refuses: paying strangers served from a provider's API behind one
+        account. Until a provider or reseller agreement exists, only two
+        kinds of capacity may enter a pool: the account holder's own team,
+        and open-weight models on hardware the supplier controls. Today that
+        line is policy; making the gateway enforce it is on the roadmap.</p>
+      </details>
+
+      <p class="faq-more">The four answers in full, with what is code and
+      what is a paragraph: <a href="https://github.com/Phat1911/Tributary#questions-we-were-asked">README, "Questions we were asked"</a>.</p>
     </section>
 
     <!-- ================= next (one line, D35) ================= -->

@@ -492,6 +492,56 @@ provider keys are envelope-encrypted at rest, with the master key never in
 the database; the ledger is append-only, enforced at the database; quota and
 rate-limit checks always run at the gateway before any upstream call.
 
+## Questions we were asked
+
+Four questions from mentors and judges during Dev3pack, and our answers as
+they stand. Each one names what is code today and what is a paragraph.
+
+**A token would make it grow. Why no token?**
+Because a token pays people for holding, not for serving, and the project's
+claim is that every number in it is real. Incentives for operators are a
+share of the settlement fee, in USDC, for work the chain can see. Growth is
+a sequence, not a slide: our own team's spend first, then the cohort's agents
+that need capped capacity, then a supplier who sees that volume and quotes a
+prepaid rate below list. Status: user one is still our own team.
+
+**How can the program prove the provider did not lie about usage?**
+It cannot. The gateway that counts is the operator's; the accused is the
+witness. What exists makes a lie small (a root cannot exceed the escrow or
+its own declaration), slow (a challenge window; the frozen claim was refused
+on devnet), visible (every response carries its usage, so a buyer holds
+their own log) and expensive (the bond; 50,000 micro-USDC slashed on
+devnet). What narrows it next: committing the usage rows with the root, and
+signed per-request receipts (weeks). After that, **R4**: the metering code
+made trustworthy, either by an attested gateway (a secure enclave proves the
+open-source binary produced the count) or by a second independent gateway
+sampling requests; and **R5**: verifiable inference, a proof that a given
+model on a given prompt produced a given answer with N tokens, open-weight
+models only (zkML, opML, attested inference), research-grade for large
+models. R4 and R5 are paragraphs today, not code. No test yet has a liar in
+it; the next one will: the operator cheats, the victim's log freezes the
+root, a multisig the operator does not hold slashes the bond.
+
+**You cannot get an AI provider, so feasibility is low.**
+Correct today. The first supplier is the founder: an open-weight model on
+his own machine behind an OpenAI-compatible endpoint, with no provider to
+violate. Then demand in order: his own team's spend, the cohort, then a
+supplier who sees that volume. A provider lets us sit in front of its API
+for what it cannot get alone: demand it did not buy, in regions it cannot
+bill; load that fills GPU hours it has already paid for; and prepaid balances
+without holding anyone's money. Status: no provider has said yes in writing;
+five providers' terms are being read and three asked, with every answer,
+including silence, recorded here.
+
+**Provider terms forbid reselling keys and credits. Is this resale in
+disguise?**
+The case that would be resale is the one the design refuses: paying strangers
+served from a provider's API behind one account. Until a provider or reseller
+agreement exists, only two kinds of capacity may enter a pool: the account
+holder's own team, and open-weight models on hardware the supplier controls.
+Today that line is policy, written here, not code; making the gateway enforce
+it is on the roadmap. The project does not depend on hackathon grants.
+
 ## Business model, plainly
 
 V1 is free forever, by strategy: adoption first, zero recurring cost. The
