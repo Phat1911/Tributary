@@ -205,6 +205,7 @@ run the README's judge commands yourself.
 | 2026-12-02 | State change (first director writes) | The founder was invited to The Bridge accelerator as a top-two VN team (fast track, January, eight weeks), concurrent with the Winter Challenge (Demo Day 16 Jan). §3 updated; §4 order unchanged: audit and M10 first, R1/R2 and the mainnet-readiness path after. |
 | 2026-12-02 | Drill (first director) | A tough-host role-play (subagent) attacked supply. Outcome: S1–S5 added to §4; the Demo Day target is now one devnet transaction with buyer, supplier and operator as three different people; terms of five providers to be read and recorded before any claim. |
 | 2026-12-03 | Drill 2 (first director) | Four judged questions (token, oracle, supplier, policy): 6/5/5/7, overall 5. Added T1 (the liar test) and P1 (policy in code) to §4. README/landing update of the four answers is drafted and awaits the founder's agreement. |
+| 2026-12-03 | Published (first director) | With the founder's agreement: README 'Questions we were asked' (section 14) and the landing FAQ reframed from the old granted-credits resale story to prepaid capacity, plus the four answers. Lesson: the landing had kept the pre-pivot framing for five days while the README moved; grep every public page for 'surplus', 'gift-card', 'grants', 'prizes' after any framing change. |
 
 A new director appends a row here on its first day, after reading this file, `AGENTS.md`,
 `SPEC.md` §14, `PLAN.md` and `AUDIT.md` in full, and confirms the state in §3 against git and
