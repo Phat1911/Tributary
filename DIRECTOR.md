@@ -90,7 +90,7 @@ it for anything that matters: put that here.
   4→5→6→7→8 climb; its one remaining ask was real multi-leaf Merkle proofs from a live settle
   run. Pitch video (2:55, captions): https://youtu.be/kILn3WWyJtI. Demo (1:35):
   https://youtu.be/PArKVs8KR2Y. Landing and deck: https://tributary-landing-woad.vercel.app
-  and `/slides-dev3pack/` (GitHub Pages mirror under `landing/`). Logo and banner sources:
+  and `/slides-dev3pack/`; a second deck route `/slides-sctv/` (2026-12-03, same slides, its own title kicker; the founder to define the SCTV label); GitHub Pages mirror under `landing/`. Logo and banner sources:
   `target/video/submission/` (not tracked).
 - **January 2027, two programs at once:** (1) Superteam VN Build Station Winter Challenge,
   1 Dec 2026 – 16 Jan 2027, Demo Day in person on 16 Jan (registered). (2) **The Bridge**,
@@ -211,6 +211,7 @@ run the README's judge commands yourself.
 | 2026-12-02 | Drill (first director) | A tough-host role-play (subagent) attacked supply. Outcome: S1–S5 added to §4; the Demo Day target is now one devnet transaction with buyer, supplier and operator as three different people; terms of five providers to be read and recorded before any claim. |
 | 2026-12-03 | Drill 2 (first director) | Four judged questions (token, oracle, supplier, policy): 6/5/5/7, overall 5. Added T1 (the liar test) and P1 (policy in code) to §4. README/landing update of the four answers is drafted and awaits the founder's agreement. |
 | 2026-12-03 | Design note (first director) | R7 buyer-side recount added (§4, W6): the founder's idea that a buyer can recount both sides of a request with the public tokenizer, turning "reported usage far above the buyer's own count" into mechanically verifiable evidence. |
+| 2026-12-03 | Deck (first director) | Solution slides 4–5 now name the supplier; go-to-market slide carries 'And who is the first supplier, if no AI provider has joined?'; new route /slides-sctv/. Narration line c3-s7b added to the scenario (runbook §5i); the Dev3pack video stays as submitted. |
 | 2026-12-03 | Published (first director) | With the founder's agreement: README 'Questions we were asked' (section 14) and the landing FAQ reframed from the old granted-credits resale story to prepaid capacity, plus the four answers. Lesson: the landing had kept the pre-pivot framing for five days while the README moved; grep every public page for 'surplus', 'gift-card', 'grants', 'prizes' after any framing change. |
 
 A new director appends a row here on its first day, after reading this file, `AGENTS.md`,
