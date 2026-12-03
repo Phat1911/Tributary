@@ -278,6 +278,18 @@ docker exec -it -e TRIBUTARY_DATABASE_URL=sqlite:///data/tributary.db \
         with N tokens, so the count becomes a computation anyone can check
         instead of a claim; possible first for open-weight models, and
         research-grade for large ones.</p>
+        <p><strong>And if the pool rewrote the answer, or served a cheaper
+        model under a premium name?</strong> For a closed provider, which
+        model answered is today the operator's word relayed to the buyer, and
+        no buyer can prove otherwise; we say so rather than hide it. Three
+        things make the swap expensive. The receipt names the model and its
+        tokenizer, and token counts follow the tokenizer, so a buyer's recount
+        of the response is a fingerprint that exposes a different model behind
+        a premium label. Periodic canaries, fixed prompts with known answers
+        run on a schedule and published, catch crude substitution. And for
+        open-weight models the inference proof commits to the weights
+        themselves. Every provider agreement must carry audit rights over
+        per-model logs, which no gateway can forge.</p>
       </details>
 
       <details>
