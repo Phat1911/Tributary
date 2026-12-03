@@ -262,12 +262,22 @@ docker exec -it -e TRIBUTARY_DATABASE_URL=sqlite:///data/tributary.db \
 
       <details>
         <summary>How can the program prove the provider did not lie about usage?</summary>
-        <p>It cannot. The gateway that counts is the operator's. What exists
-        makes a lie small, slow, visible and expensive: caps on every root, a
-        challenge window, the buyer's own log of every response, and an
-        operator bond that a false ruling slashes. Committing the usage rows
-        with the root and signing every receipt come next; proof of usage
-        itself is the roadmap, not a claim.</p>
+        <p>It cannot. The gateway that counts is the operator's, so the
+        accused is the witness. What exists today makes a lie small, slow,
+        visible and expensive: caps on every root, a challenge window, the
+        buyer's own log of every response, and an operator bond that a false
+        ruling slashes. Two steps narrow it next: committing the usage rows
+        with the root, and a signed receipt for every request, so a buyer's
+        evidence no longer depends on the operator's records. Then two
+        further steps, plans rather than code today. <strong>R4, trustworthy
+        metering:</strong> run the counting code inside a secure enclave whose
+        attestation proves which binary produced the count, or let a second,
+        independent gateway recount a sample of requests and compare.
+        <strong>R5, verifiable inference:</strong> a cryptographic proof that
+        a given open-weight model, on a given prompt, produced a given answer
+        with N tokens, so the count becomes a computation anyone can check
+        instead of a claim; possible first for open-weight models, and
+        research-grade for large ones.</p>
       </details>
 
       <details>
