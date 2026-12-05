@@ -104,4 +104,23 @@ pub enum PoolError {
     /// declared `total_payout`.
     #[msg("Claim would pay out more than the root's declared total")]
     PayoutExceedsTotal,
+    // ---- M11-A2 (2026-12-05): appended, unused until the fix session ----
+    /// A-070 / R2 — the live bond is smaller than the root's declared total.
+    #[msg("Root declared total exceeds the operator bond")]
+    BondBelowRoot,
+    /// A-071 / R3 — the backend tried to challenge its own root.
+    #[msg("The backend may not challenge its own root")]
+    OperatorSelfChallenge,
+    /// A-072 / R4 — a refund would take the vault below the unpaid totals
+    /// reserved by all Active and Challenged roots.
+    #[msg("Refund would spend USDC reserved by a live settlement root")]
+    ReservedByRoot,
+    /// A-073 / R5 — this challenger already had its challenge on this root
+    /// ruled; one challenger may not freeze the same root twice.
+    #[msg("This challenger's challenge on the root was already ruled")]
+    ChallengeAlreadyRuled,
+    /// A-074 / R6 — the victim is the backend, or the supplied token account
+    /// is not owned by the victim on the pool's USDC mint.
+    #[msg("Victim must not be the backend and must own a pool USDC token account")]
+    VictimInvalid,
 }
