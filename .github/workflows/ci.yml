@@ -8,7 +8,9 @@ on:
     # Drop each branch from this list when its milestone closes on main.
     # m9/doctrine-suite: M9-A (2026-11-11). m11/doctrine-suite: M11-A
     # (2026-11-26) — red on the Rust job ONLY because of the M11 tests.
-    branches: [main, m9/doctrine-suite, m11/doctrine-suite]
+    # m11/audit-c: SAT-3 (2026-12-05) — added so the audit's pushed head
+    # gets a CI verdict (workflow step 8); drop it when SAT-3 closes.
+    branches: [main, m9/doctrine-suite, m11/doctrine-suite, m11/audit-c]
   pull_request:
 
 env:
