@@ -492,6 +492,29 @@ provider keys are envelope-encrypted at rest, with the master key never in
 the database; the ledger is append-only, enforced at the database; quota and
 rate-limit checks always run at the gateway before any upstream call.
 
+### The adversarial audit (5 December 2026): one high finding, open
+
+An independent audit session (a different model from the implementer) attacked
+the settlement program and its suite; every finding ships with a proof-of-concept
+test in `programs/pool/tests/m11_audit_c.rs`, and the rows are A-068 to A-077 in
+[`AUDIT.md`](AUDIT.md). **A-068 is HIGH and is in the bytes deployed on devnet:**
+a Merkle proof is bound to its leaf index only modulo the tree depth, so one leaf
+with its own valid proof can pay at every index that shares its low bits, and a
+depositor whose leaf is at least half of a root's declared total can take the whole
+root after the challenge window; the other depositors then have no on-chain
+recourse. It has not been exploitable in the devnet runs above only because every
+root so far declared a total equal to its single leaf, which one honest claim
+exhausts. The medium findings: a paused pool still pays out of its vault (A-069);
+the bond need not cover the root, so a one-micro-USDC bond can back a whole-vault
+lie, and a paid claim is final (A-070); a "stands" ruling waives the window and the
+operator may challenge its own root (A-071); a renter refund can empty the vault
+under a live root (A-072); and two program mutants pass all twelve doctrine tests
+(A-077). The fix loop is the doctrine-suite one: the founder rules on each
+doctrine question, a suite session writes the sentences as failing tests, a fix
+session implements to green, a fresh audit re-attacks. Until A-068 is fixed, no
+root with more than one leaf should be posted on any network, and the "every
+instruction has run on devnet" receipts above should be read with this paragraph.
+
 ## Questions we were asked
 
 Four questions from mentors and judges during Dev3pack, and our answers as
