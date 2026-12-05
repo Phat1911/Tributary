@@ -201,6 +201,17 @@ run the README's judge commands yourself.
   live page after posting. The Pages workflow triggers only on `landing/` changes; never
   re-run its failed deploy job (it stacks duplicate artifacts); start a fresh run instead.
 
+## 6b. The model roster (who may run what)
+
+Rule behind it: never the same model writes and audits (AGENTS.md, workflow step 14). The founder chooses the model per session; the director records which model did what.
+
+| Model | Known here from | Fit |
+|---|---|---|
+| Kimi K3.1-Pro | wrote M11-B (the settlement implementation) and ran the SAT-2c slash session (precise, honest, clean English) | workers on code-heavy milestones; a director candidate (passed the slash session's discipline); **never the auditor of M11-B** |
+| GLM-5.4 | the founding director; strong on code-adjacent writing; its prose drifted into Vietnamese three times on 2026-11-30 | director; kickoff writing; reviewing suites; may audit M11-B (different family from Kimi); keep its chat short |
+| DeepSeek V4.1 Flash | the harness's own family; a speed tier | workers on mechanical milestones; the judge persona that re-reads documents; not the director (depth over speed for verification) |
+| MiniMax M4 | added by the founder 2026-12-05; **untested here** | unknown; test before trusting: one Vietnamese message from the founder (must answer in English), one state confirmation with no invented facts |
+
 ## 7. Handoff log
 
 | Date | From → to | Note |
