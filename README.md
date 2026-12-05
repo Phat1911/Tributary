@@ -563,6 +563,17 @@ without holding anyone's money. Status: no provider has said yes in writing;
 five providers' terms are being read and three asked, with every answer,
 including silence, recorded here.
 
+**Is the demand for an escrow proven?**
+No. Fifteen million developers leave deposits with a router and most never
+think about it (OpenRouter, as of December 2026). The pain exists at the
+margin: credits expiring after a year, a 24-hour refund window, accounts
+suspended with the balance lost. And as a preference: bring-your-own-key is
+the cheapest and a popular way to use a router, which means many users
+choose to hold no balance with it at all. But an escrow only matters when
+the supplier is untrusted, and no router lets a stranger supply, so the
+demand cannot show up there. It is latent, not absent; the second trade, a
+cohort team buying from a team we do not control, is what would prove it.
+
 **Provider terms forbid reselling keys and credits. Is this resale in
 disguise?**
 The case that would be resale is the one the design refuses: paying strangers
