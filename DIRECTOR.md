@@ -159,7 +159,7 @@ vault balance, refunds only to the renter who prepaid), the operator bond, no to
 unit is USDC; gateway operators can earn a share of the settlement fee), chain-optional UX with
 custodial prepaid resting in the escrow (rule 10), and the provider-policy boundary.
 
-**Order:** the audit first (it may add to this list and reorder it), then A-061/A-062, then R1
+**Order:** the audit first (kickoff SAT-3, revised 2026-12-05, in the runbook §4h': four-hour box, PoCs in `programs/pool/tests/m11_audit_c.rs`, ids from A-068, attacks J–L added) (it may add to this list and reorder it), then A-061/A-062, then R1
 and R2, then M10, then the window parameter and the evidence package, with an independent
 multisig as soon as real people exist to hold it. Verifiable inference is a research watch.
 
