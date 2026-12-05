@@ -304,6 +304,7 @@ impl Fixture {
             window,
             tree.root(),
             declared_total,
+            u32::try_from(tree.leaf_count()).expect("fixture leaf count fits u32"),
         )
     }
 
@@ -352,6 +353,7 @@ impl Fixture {
             &self.admin.pubkey(),
             &addrs::root(window),
             &addrs::bond(),
+            &self.victim_wallet,
             window,
             ruling,
         )
@@ -1110,10 +1112,11 @@ async fn payout_reaches_only_the_leafs_named_depositor_through_either_door() {
 /// `Challenged` — B's claim is `RootFrozen` through both doors (a freeze,
 /// not merely the window's delay), and neither the challenger nor the
 /// operator can lift it. The admin's "stands" ruling returns the root to
-/// `Active` AND puts the ruling on record — and that ruling waives the rest
-/// of the window, so B is paid while the clock has not moved. The
-/// complement closes it: on a second root the clock is warped PAST the
-/// window, a challenge is `ChallengeWindowClosed`, and that root pays.
+/// `Active` AND puts the ruling on record — but ruling R3 (2026-12-05) keeps
+/// the original window in force, so B's claim still refuses until it elapses
+/// and pays afterwards. The complement closes it: on a second root the clock
+/// is warped PAST the window, a challenge is `ChallengeWindowClosed`, and
+/// that root pays.
 #[tokio::test]
 async fn challenge_inside_the_window_freezes_that_roots_payouts_until_the_multisig_rules() {
     const LABEL: &str = "invariant 5";
@@ -1187,6 +1190,7 @@ async fn challenge_inside_the_window_freezes_that_roots_payouts_until_the_multis
             &who.pubkey(), // not the admin: `has_one = admin_authority` must refuse this
             &addrs::root(1),
             &addrs::bond(),
+            &f.victim_wallet,
             1,
             ixs::Ruling::Stands,
         );
@@ -1198,8 +1202,9 @@ async fn challenge_inside_the_window_freezes_that_roots_payouts_until_the_multis
         );
     }
 
-    // The multisig rules: the root stands. The ruling is ON RECORD, and it
-    // waives the rest of the window (invariant 11) — the clock has not moved.
+    // The multisig rules: the root stands. The ruling is ON RECORD and
+    // unfreezes the root, but ruling R3 (2026-12-05) keeps the ORIGINAL
+    // challenge window in force — the clock has not moved.
     f.resolve(
         LABEL,
         "the multisig rules the root STANDS",
@@ -1215,18 +1220,31 @@ async fn challenge_inside_the_window_freezes_that_roots_payouts_until_the_multis
     );
     assert!(
         root.stands_ruled,
-        "{LABEL} — the ruling is on record: it waives the rest of the window"
+        "{LABEL} — the ruling is on record, without waiving the window"
     );
+    let step = "B claims leaf 1 after the ruling, still INSIDE the original window";
+    let err = refused(LABEL, step, f.claim(b, 1, &tree, 1, &f.dep_wallets[1])).await;
+    assert_code(LABEL, step, &err, CHALLENGE_WINDOW_OPEN);
+    assert_eq!(
+        f.wallet(&f.dep_wallets[1]).await,
+        0,
+        "{LABEL} — stands did not waive the original window"
+    );
+
+    // Once the ORIGINAL window has passed, the unfrozen root pays. Rebind B
+    // after the mutable clock borrow; the earlier direct-door borrow ends above.
+    f.pass_challenge_window(1).await;
+    let b = &f.depositors[1];
     lands(
         LABEL,
-        "B claims leaf 1 after the ruling, still INSIDE the window (payouts resumed)",
+        "B claims leaf 1 after the original window (payouts resumed)",
         f.claim(b, 1, &tree, 1, &f.dep_wallets[1]),
     )
     .await;
     assert_eq!(
         f.wallet(&f.dep_wallets[1]).await,
         2 * USDC,
-        "{LABEL} — the unfrozen root paid B"
+        "{LABEL} — the unfrozen root paid B after the window"
     );
 
     // The complement: AFTER the window, a challenge is refused.
@@ -2444,16 +2462,18 @@ impl Fixture {
         victim: &Pubkey,
         victim_token_account: &Pubkey,
     ) -> Instruction {
-        let mut ix = self.resolve_ix(
+        ixs::resolve_challenge(
+            &addrs::pool(),
+            &self.admin.pubkey(),
+            &addrs::root(window),
+            &addrs::bond(),
+            victim_token_account,
             window,
             ixs::Ruling::False {
                 slash_amount,
                 victim,
             },
-        );
-        ix.accounts
-            .push(AccountMeta::new_readonly(*victim_token_account, false));
-        ix
+        )
     }
 
     /// Sends a false ruling with its victim token account, signed by admin.
