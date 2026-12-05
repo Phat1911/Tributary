@@ -981,8 +981,8 @@ pub mod events {
         pub evidence: [u8; 32],
         pub ruled_slash: u64,
         pub victim: Pubkey,
-        /// True once the multisig ruled the latest challenge to stand — the
-        /// ruling that waives the rest of the window (invariant 11).
+        /// True once the multisig ruled the latest challenge to stand. R3:
+        /// this is the ruling record and replay guard, never a window waiver.
         pub stands_ruled: bool,
         /// Micro-USDC this root has paid out: the running sum of its claims
         /// (invariant 12).
@@ -1309,10 +1309,9 @@ pub mod ixs {
         )
     }
 
-    /// `post_root(window, merkle_root, total_payout)` — signer: backend.
-    /// The vault is READ-ONLY in this list: posting a root cannot move it.
-    // Eight parameters — one per account the instruction names, in wire
-    // order (the harness convention: builders mirror their Accounts struct).
+    /// `post_root(window, merkle_root, total_payout, leaf_count)` — signer:
+    /// backend. The vault is READ-ONLY: posting reserves accounting capacity,
+    /// not token funds. `leaf_count` is the new A-068 index-binding argument.
     #[allow(clippy::too_many_arguments)]
     pub fn post_root(
         pool: &Pubkey,
@@ -1323,12 +1322,14 @@ pub mod ixs {
         window: u64,
         merkle_root: [u8; 32],
         total_payout: u64,
+        leaf_count: u32,
     ) -> Instruction {
         ix(
             "post_root",
-            (window, merkle_root, total_payout),
+            (window, merkle_root, total_payout, leaf_count),
             vec![
-                AccountMeta::new_readonly(*pool, false),
+                // Writable: posting adds total_payout to reserved_by_roots.
+                AccountMeta::new(*pool, false),
                 AccountMeta::new(*backend, true), // backend_authority (mut, signer)
                 AccountMeta::new(*settlement_root, false),
                 AccountMeta::new_readonly(*vault, false),
@@ -1363,7 +1364,8 @@ pub mod ixs {
             "claim",
             (window, leaf_index, depositor, amount, proof),
             vec![
-                AccountMeta::new_readonly(*pool, false),
+                // Writable: a paid claim releases its reservation on the pool.
+                AccountMeta::new(*pool, false),
                 AccountMeta::new_readonly(*authority, true), // the one signer (either door)
                 // Writable: `claim` counts the payout on the root (`paid_out`,
                 // invariant 12) — the M11-A GO gate added `paid_out` without
@@ -1402,11 +1404,13 @@ pub mod ixs {
     }
 
     /// `resolve_challenge(window, ruling)` — signer: the admin (multisig).
+    /// The final readonly account is R6's victim-owned pool-USDC proof.
     pub fn resolve_challenge(
         pool: &Pubkey,
         admin: &Pubkey,
         settlement_root: &Pubkey,
         bond: &Pubkey,
+        victim_token_account: &Pubkey,
         window: u64,
         ruling: Ruling<'_>,
     ) -> Instruction {
@@ -1414,10 +1418,12 @@ pub mod ixs {
             "resolve_challenge",
             (window, ruling),
             vec![
-                AccountMeta::new_readonly(*pool, false),
+                // Writable: a false ruling updates both pool accounting totals.
+                AccountMeta::new(*pool, false),
                 AccountMeta::new_readonly(*admin, true), // admin_authority
                 AccountMeta::new(*settlement_root, false),
                 AccountMeta::new_readonly(*bond, false),
+                AccountMeta::new_readonly(*victim_token_account, false),
             ],
         )
     }
@@ -1436,7 +1442,8 @@ pub mod ixs {
             "slash_bond",
             (window,),
             vec![
-                AccountMeta::new_readonly(*pool, false),
+                // Writable: executing a slash releases its pending reservation.
+                AccountMeta::new(*pool, false),
                 AccountMeta::new(*settlement_root, false),
                 AccountMeta::new(*bond_vault, false),
                 AccountMeta::new(*bond, false),

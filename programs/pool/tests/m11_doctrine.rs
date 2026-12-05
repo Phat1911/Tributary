@@ -89,6 +89,8 @@ use std::future::Future;
 /// One USDC, in integer micro-units (1 minor unit == 1 micro-USDC).
 const USDC: u64 = 1_000_000;
 
+const PAUSED: u32 = 6000;
+const ZERO_AMOUNT: u32 = 6001;
 const EXIT_AUTHORITY: u32 = 6009;
 const WRONG_DESTINATION_OWNER: u32 = 6005;
 const ROOT_EXCEEDS_VAULT: u32 = 6012;
@@ -100,8 +102,13 @@ const ROOT_NOT_PROVEN_FALSE: u32 = 6017;
 const SLASH_EXCEEDS_BOND: u32 = 6018;
 const CHALLENGE_WINDOW_OPEN: u32 = 6019;
 const PAYOUT_EXCEEDS_TOTAL: u32 = 6020;
+const BOND_BELOW_ROOT: u32 = 6021;
+const OPERATOR_SELF_CHALLENGE: u32 = 6022;
+const RESERVED_BY_ROOT: u32 = 6023;
+const CHALLENGE_ALREADY_RULED: u32 = 6024;
+const VICTIM_INVALID: u32 = 6025;
 /// The highest `PoolError` code this branch declares.
-const LAST_POOL_ERROR: u32 = PAYOUT_EXCEEDS_TOTAL;
+const LAST_POOL_ERROR: u32 = VICTIM_INVALID;
 
 /// Anchor's framework code for an instruction name the dispatcher does not
 /// know — a public constant of the `ErrorCode` enum.
@@ -112,6 +119,8 @@ const TOKEN_OWNER_MISMATCH: u32 = 4;
 
 const _: () = {
     use pool::PoolError as E;
+    assert!(E::Paused as u32 + 6000 == PAUSED);
+    assert!(E::ZeroAmount as u32 + 6000 == ZERO_AMOUNT);
     assert!(E::ExitAuthority as u32 + 6000 == EXIT_AUTHORITY);
     assert!(E::WrongDestinationOwner as u32 + 6000 == WRONG_DESTINATION_OWNER);
     assert!(E::RootExceedsVault as u32 + 6000 == ROOT_EXCEEDS_VAULT);
@@ -123,6 +132,11 @@ const _: () = {
     assert!(E::SlashExceedsBond as u32 + 6000 == SLASH_EXCEEDS_BOND);
     assert!(E::ChallengeWindowOpen as u32 + 6000 == CHALLENGE_WINDOW_OPEN);
     assert!(E::PayoutExceedsTotal as u32 + 6000 == PAYOUT_EXCEEDS_TOTAL);
+    assert!(E::BondBelowRoot as u32 + 6000 == BOND_BELOW_ROOT);
+    assert!(E::OperatorSelfChallenge as u32 + 6000 == OPERATOR_SELF_CHALLENGE);
+    assert!(E::ReservedByRoot as u32 + 6000 == RESERVED_BY_ROOT);
+    assert!(E::ChallengeAlreadyRuled as u32 + 6000 == CHALLENGE_ALREADY_RULED);
+    assert!(E::VictimInvalid as u32 + 6000 == VICTIM_INVALID);
 };
 
 // ---------------------------------------------------------------------------
@@ -290,6 +304,7 @@ impl Fixture {
             window,
             tree.root(),
             declared_total,
+            u32::try_from(tree.leaf_count()).expect("fixture leaf count fits u32"),
         )
     }
 
@@ -338,6 +353,7 @@ impl Fixture {
             &self.admin.pubkey(),
             &addrs::root(window),
             &addrs::bond(),
+            &self.victim_wallet,
             window,
             ruling,
         )
@@ -1096,10 +1112,11 @@ async fn payout_reaches_only_the_leafs_named_depositor_through_either_door() {
 /// `Challenged` — B's claim is `RootFrozen` through both doors (a freeze,
 /// not merely the window's delay), and neither the challenger nor the
 /// operator can lift it. The admin's "stands" ruling returns the root to
-/// `Active` AND puts the ruling on record — and that ruling waives the rest
-/// of the window, so B is paid while the clock has not moved. The
-/// complement closes it: on a second root the clock is warped PAST the
-/// window, a challenge is `ChallengeWindowClosed`, and that root pays.
+/// `Active` AND puts the ruling on record — but ruling R3 (2026-12-05) keeps
+/// the original window in force, so B's claim still refuses until it elapses
+/// and pays afterwards. The complement closes it: on a second root the clock
+/// is warped PAST the window, a challenge is `ChallengeWindowClosed`, and
+/// that root pays.
 #[tokio::test]
 async fn challenge_inside_the_window_freezes_that_roots_payouts_until_the_multisig_rules() {
     const LABEL: &str = "invariant 5";
@@ -1173,6 +1190,7 @@ async fn challenge_inside_the_window_freezes_that_roots_payouts_until_the_multis
             &who.pubkey(), // not the admin: `has_one = admin_authority` must refuse this
             &addrs::root(1),
             &addrs::bond(),
+            &f.victim_wallet,
             1,
             ixs::Ruling::Stands,
         );
@@ -1184,8 +1202,9 @@ async fn challenge_inside_the_window_freezes_that_roots_payouts_until_the_multis
         );
     }
 
-    // The multisig rules: the root stands. The ruling is ON RECORD, and it
-    // waives the rest of the window (invariant 11) — the clock has not moved.
+    // The multisig rules: the root stands. The ruling is ON RECORD and
+    // unfreezes the root, but ruling R3 (2026-12-05) keeps the ORIGINAL
+    // challenge window in force — the clock has not moved.
     f.resolve(
         LABEL,
         "the multisig rules the root STANDS",
@@ -1201,18 +1220,31 @@ async fn challenge_inside_the_window_freezes_that_roots_payouts_until_the_multis
     );
     assert!(
         root.stands_ruled,
-        "{LABEL} — the ruling is on record: it waives the rest of the window"
+        "{LABEL} — the ruling is on record, without waiving the window"
     );
+    let step = "B claims leaf 1 after the ruling, still INSIDE the original window";
+    let err = refused(LABEL, step, f.claim(b, 1, &tree, 1, &f.dep_wallets[1])).await;
+    assert_code(LABEL, step, &err, CHALLENGE_WINDOW_OPEN);
+    assert_eq!(
+        f.wallet(&f.dep_wallets[1]).await,
+        0,
+        "{LABEL} — stands did not waive the original window"
+    );
+
+    // Once the ORIGINAL window has passed, the unfrozen root pays. Rebind B
+    // after the mutable clock borrow; the earlier direct-door borrow ends above.
+    f.pass_challenge_window(1).await;
+    let b = &f.depositors[1];
     lands(
         LABEL,
-        "B claims leaf 1 after the ruling, still INSIDE the window (payouts resumed)",
+        "B claims leaf 1 after the original window (payouts resumed)",
         f.claim(b, 1, &tree, 1, &f.dep_wallets[1]),
     )
     .await;
     assert_eq!(
         f.wallet(&f.dep_wallets[1]).await,
         2 * USDC,
-        "{LABEL} — the unfrozen root paid B"
+        "{LABEL} — the unfrozen root paid B after the window"
     );
 
     // The complement: AFTER the window, a challenge is refused.
@@ -2391,4 +2423,861 @@ async fn a_root_never_pays_out_more_than_its_declared_total() {
         USDC,
         "{LABEL} — C was paid once"
     );
+}
+
+// ===========================================================================
+// SESSION A2 — the SAT-3 fixes as doctrine (2026-12-05)
+// ===========================================================================
+
+/// Additive A2 builders. They extend the existing fixture without changing
+/// any of the twelve original tests or their helpers.
+impl Fixture {
+    /// A renter refund through either existing door, to the renter's own
+    /// USDC source account. The root-reservation rule must hold on both.
+    fn refund_ix(&self, authority: &Pubkey, amount: u64) -> Instruction {
+        ixs::refund_renter(
+            &addrs::pool(),
+            authority,
+            &self.renter_source,
+            &addrs::vault(),
+            &addrs::prepaid(&self.renter.pubkey()),
+            &self.renter.pubkey(),
+            amount,
+        )
+    }
+
+    /// Sends the renter refund with whichever door `authority` opens.
+    async fn refund(&self, authority: &Keypair, amount: u64) -> Result<(), BanksClientError> {
+        self.send(self.refund_ix(&authority.pubkey(), amount), &[authority])
+            .await
+    }
+
+    /// A false ruling carrying the victim's token account after the existing
+    /// account list. This is the A-074/R6 input: the program can check that
+    /// the account belongs to the named victim on the pool's USDC mint.
+    fn resolve_false_ix(
+        &self,
+        window: u64,
+        slash_amount: u64,
+        victim: &Pubkey,
+        victim_token_account: &Pubkey,
+    ) -> Instruction {
+        ixs::resolve_challenge(
+            &addrs::pool(),
+            &self.admin.pubkey(),
+            &addrs::root(window),
+            &addrs::bond(),
+            victim_token_account,
+            window,
+            ixs::Ruling::False {
+                slash_amount,
+                victim,
+            },
+        )
+    }
+
+    /// Sends a false ruling with its victim token account, signed by admin.
+    async fn resolve_false(
+        &self,
+        window: u64,
+        slash_amount: u64,
+        victim: &Pubkey,
+        victim_token_account: &Pubkey,
+    ) -> Result<(), BanksClientError> {
+        self.send(
+            self.resolve_false_ix(window, slash_amount, victim, victim_token_account),
+            &[&self.admin],
+        )
+        .await
+    }
+}
+
+// ===========================================================================
+// INVARIANT 13 — A-068
+// ===========================================================================
+
+/// Finding A-068; pure fix, no ruling required. **A leaf verifies at exactly
+/// ONE index.** The root stores its leaf count at posting, so every index is
+/// below that count and the proof walk consumes the index exactly. The honest
+// index still pays; a one-leaf tree's empty proof pays once, not everywhere.
+// RED on main at 1492a115: index 2^d+i pays the same leaf again, the odd
+// tree's self-paired leaf pays at its phantom index, and an empty proof pays
+// at u32::MAX; no leaf-count or consumed-index refusal exists.
+#[tokio::test]
+async fn a_leaf_verifies_at_exactly_one_index() {
+    const LABEL: &str = "invariant 13 (A-068)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 40 * USDC).await;
+    f.fund_bond(LABEL, 40 * USDC).await;
+
+    // Extra declared headroom ensures the old program's missing index check,
+    // not invariant 12's payout ceiling, is what these attack legs exercise.
+    let two = merkle::Tree::new(&[f.leaf(0, USDC), f.leaf(1, 3 * USDC)]);
+    f.post_declaring(LABEL, 1, &two, 8 * USDC).await;
+    let five_leaves = [
+        f.leaf(0, USDC),
+        f.leaf(1, USDC),
+        f.leaf(2, USDC),
+        f.leaf(3, USDC),
+        f.leaf(0, 2 * USDC),
+    ];
+    let five = merkle::Tree::new(&five_leaves);
+    f.post_declaring(LABEL, 2, &five, 10 * USDC).await;
+    let one = merkle::Tree::new(&[f.leaf(2, 2 * USDC)]);
+    f.post_declaring(LABEL, 3, &one, 4 * USDC).await;
+    assert_eq!(two.proof(0).len(), 1, "the two-leaf tree has depth 1");
+    assert_eq!(five.proof(4).len(), 3, "the five-leaf tree has depth 3");
+    assert_eq!(
+        five.proof(4)[0],
+        merkle::leaf_hash(&five_leaves[4]),
+        "leaf 4 is self-paired"
+    );
+    assert!(one.proof(0).is_empty(), "a one-leaf proof is empty");
+    // All three roots were posted in one program-test slot, so this passes
+    // every window without making any challenged root payable.
+    f.pass_challenge_window(1).await;
+
+    let a = &f.depositors[0];
+    lands(
+        LABEL,
+        "honest control: leaf 0 at its own index 0",
+        f.claim(a, 1, &two, 0, &f.dep_wallets[0]),
+    )
+    .await;
+    let step = "the SAME leaf and proof at index 2^1 + 0 = 2";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim_forged(a, 1, 2, &a.pubkey(), &f.dep_wallets[0], USDC, &two.proof(0)),
+    )
+    .await;
+    assert_code(LABEL, step, &err, INVALID_PROOF);
+    assert!(
+        common::claim_marker(f.banks(), &addrs::root(1), 2)
+            .await
+            .is_none(),
+        "{LABEL} — the phantom index has no marker"
+    );
+    lands(
+        LABEL,
+        "the other honest leaf still pays at index 1",
+        f.claim(&f.depositors[1], 1, &two, 1, &f.dep_wallets[1]),
+    )
+    .await;
+
+    lands(
+        LABEL,
+        "honest control: the five-leaf tree's last leaf at index 4",
+        f.claim(a, 2, &five, 4, &f.dep_wallets[0]),
+    )
+    .await;
+    let step = "the self-paired leaf at phantom index 5 (below 2^3)";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim_forged(
+            a,
+            2,
+            5,
+            &a.pubkey(),
+            &f.dep_wallets[0],
+            2 * USDC,
+            &five.proof(4),
+        ),
+    )
+    .await;
+    assert_code(LABEL, step, &err, INVALID_PROOF);
+    assert!(
+        common::claim_marker(f.banks(), &addrs::root(2), 5)
+            .await
+            .is_none(),
+        "{LABEL} — a self-pair creates no sixth leaf"
+    );
+
+    let c = &f.depositors[2];
+    lands(
+        LABEL,
+        "honest control: a one-leaf tree's EMPTY proof pays at index 0",
+        f.claim(c, 3, &one, 0, &f.dep_wallets[2]),
+    )
+    .await;
+    let step = "the one-leaf tree's empty proof at u32::MAX";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim_forged(
+            c,
+            3,
+            u32::MAX,
+            &c.pubkey(),
+            &f.dep_wallets[2],
+            2 * USDC,
+            &[],
+        ),
+    )
+    .await;
+    assert_code(LABEL, step, &err, INVALID_PROOF);
+    let step = "replay the one leaf at its honest index 0";
+    let err = refused(LABEL, step, f.claim(c, 3, &one, 0, &f.dep_wallets[2])).await;
+    assert_structural_refusal(LABEL, step, &err);
+    assert_eq!(
+        f.wallet(&f.dep_wallets[2]).await,
+        2 * USDC,
+        "{LABEL} — the one leaf paid exactly once"
+    );
+    assert_eq!(
+        f.vault().await,
+        32 * USDC,
+        "{LABEL} — only the four honest leaves paid (1 + 3 + 2 + 2 USDC)"
+    );
+}
+
+// ===========================================================================
+// INVARIANT 14 — A-069 / R1
+// ===========================================================================
+
+/// Finding A-069, ruling R1. **A pause halts `post_root`, both `claim`
+/// doors, `prepay_renter`, `refund_renter` and `fund_bond` with `Paused`;
+/// `challenge`, `resolve_challenge` and `slash_bond` still land so a dispute
+/// can be resolved during an incident.**
+// RED on main at 1492a115: prepay, refund and fund_bond obey Paused, but a
+// paused claim still pays and post_root still posts. Dispute calls land today.
+#[tokio::test]
+async fn a_pause_halts_money_movement_but_leaves_dispute_resolution_usable() {
+    const LABEL: &str = "invariant 14 (A-069/R1)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 20 * USDC).await;
+    let claims = f
+        .post(LABEL, 1, &[f.leaf(0, 2 * USDC), f.leaf(1, 2 * USDC)])
+        .await;
+    f.pass_challenge_window(1).await;
+    // Posted after the warp: this root is inside its own window and can be
+    // challenged, ruled and slashed while the pool is paused.
+    f.post(LABEL, 2, &[f.leaf(2, USDC)]).await;
+    lands(
+        LABEL,
+        "the admin pauses the pool",
+        f.send(
+            ixs::toggle("pause", &addrs::pool(), &f.admin.pubkey()),
+            &[&f.admin],
+        ),
+    )
+    .await;
+
+    for (step, outcome) in [
+        (
+            "prepay_renter while paused",
+            f.send(f.prepay_ix(USDC), &[&f.backend, &f.renter]),
+        ),
+        (
+            "fund_bond while paused",
+            f.send(f.fund_bond_ix(USDC), &[&f.backend]),
+        ),
+    ] {
+        let err = refused(LABEL, step, outcome).await;
+        assert_code(LABEL, step, &err, PAUSED);
+    }
+    let step = "refund_renter through the DIRECT door while paused";
+    let err = refused(LABEL, step, f.refund(&f.renter, USDC)).await;
+    assert_code(LABEL, step, &err, PAUSED);
+
+    // The incident-response half remains usable, including the bond payout.
+    f.challenge(LABEL, &f.rogue, 2).await;
+    lands(
+        LABEL,
+        "resolve_challenge while paused",
+        f.resolve_false(2, USDC, &f.victim.pubkey(), &f.victim_wallet),
+    )
+    .await;
+    lands(
+        LABEL,
+        "slash_bond while paused",
+        f.slash(2, &f.victim_wallet),
+    )
+    .await;
+    assert_eq!(f.bond().await, 19 * USDC, "the dispute slash executed");
+    assert_eq!(f.wallet(&f.victim_wallet).await, USDC);
+
+    for (door, authority, leaf, destination) in [
+        ("direct", &f.depositors[0], 0, &f.dep_wallets[0]),
+        ("assisted", &f.backend, 1, &f.dep_wallets[1]),
+    ] {
+        let step = format!("claim through the {door} door while paused");
+        let err = refused(
+            LABEL,
+            &step,
+            f.claim(authority, 1, &claims, leaf, destination),
+        )
+        .await;
+        assert_code(LABEL, &step, &err, PAUSED);
+    }
+    let paused_post = merkle::Tree::new(&[f.leaf(3, USDC)]);
+    let step = "post_root while paused";
+    let err = refused(
+        LABEL,
+        step,
+        f.send(f.post_root_ix(3, &paused_post, USDC), &[&f.backend]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, PAUSED);
+    assert!(
+        common::settlement_root(f.banks(), 3).await.is_none(),
+        "{LABEL} — a paused post creates no root"
+    );
+}
+
+// ===========================================================================
+// INVARIANT 15 — A-070 / R2
+// ===========================================================================
+
+/// Finding A-070, ruling R2. **A root whose declared total exceeds the bond
+/// refuses at posting with `BondBelowRoot`; a zero bond refuses with
+/// `ZeroAmount`.** The window-length parameter is separate pre-mainnet work.
+// RED on main at 1492a115: a 1-USDC bond backs a 10-USDC root, and a real
+// bond record reduced to zero by a full slash still backs another root.
+#[tokio::test]
+async fn a_root_may_not_exceed_its_bond_and_a_zero_bond_refuses() {
+    const LABEL: &str = "invariant 15 (A-070/R2)";
+    let f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, USDC).await;
+    let too_large = merkle::Tree::new(&[f.leaf(0, 10 * USDC)]);
+    let step = "post a 10-USDC root over a 1-USDC bond";
+    let err = refused(
+        LABEL,
+        step,
+        f.send(f.post_root_ix(1, &too_large, 10 * USDC), &[&f.backend]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, BOND_BELOW_ROOT);
+    assert!(
+        common::settlement_root(f.banks(), 1).await.is_none(),
+        "{LABEL} — an underbonded root is not born"
+    );
+
+    let exact = merkle::Tree::new(&[f.leaf(0, USDC)]);
+    lands(
+        LABEL,
+        "boundary control: declared total exactly equals the bond",
+        f.send(f.post_root_ix(2, &exact, USDC), &[&f.backend]),
+    )
+    .await;
+
+    // Make a REAL zero-bond record through the public instructions: fund 1,
+    // post and rule a 1-USDC root false, then execute its full slash.
+    let z = fixture().await;
+    z.prepay(LABEL, 10 * USDC).await;
+    z.fund_bond(LABEL, USDC).await;
+    z.post(LABEL, 9, &[z.leaf(0, USDC)]).await;
+    z.challenge(LABEL, &z.rogue, 9).await;
+    lands(
+        LABEL,
+        "fixture: rule 1 USDC false so the whole bond can be slashed",
+        z.resolve_false(9, USDC, &z.victim.pubkey(), &z.victim_wallet),
+    )
+    .await;
+    lands(
+        LABEL,
+        "fixture: slash the whole bond, leaving a live record of ZERO",
+        z.slash(9, &z.victim_wallet),
+    )
+    .await;
+    assert_eq!(z.bond().await, 0, "the zero-bond record really exists");
+    let tree = merkle::Tree::new(&[z.leaf(0, USDC)]);
+    let step = "post a root with a ZERO bond";
+    let err = refused(
+        LABEL,
+        step,
+        z.send(z.post_root_ix(1, &tree, USDC), &[&z.backend]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ZERO_AMOUNT);
+}
+
+// ===========================================================================
+// INVARIANT 16 — A-071 / R3
+// ===========================================================================
+
+/// Finding A-071, ruling R3. **A `RootStands` ruling unfreezes the root but
+/// does NOT waive its original `posted_at + window`; the challenger is
+/// recorded, and the backend may not challenge its own root.**
+// RED on main at 1492a115: stands_ruled waives the window and pays at once;
+// the backend's own challenge lands. The challenger is recorded today.
+#[tokio::test]
+async fn a_stands_ruling_unfreezes_without_waiving_the_window_and_the_backend_may_not_self_challenge()
+ {
+    const LABEL: &str = "invariant 16 (A-071/R3)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = f.post(LABEL, 1, &[f.leaf(0, 3 * USDC)]).await;
+    f.challenge(LABEL, &f.rogue, 1).await;
+    assert_eq!(
+        f.root(1).await.challenger,
+        f.rogue.pubkey(),
+        "{LABEL} — the challenger is recorded on the root"
+    );
+    f.resolve(
+        LABEL,
+        "the multisig rules the root STANDS",
+        1,
+        ixs::Ruling::Stands,
+    )
+    .await;
+    assert_eq!(
+        f.root(1).await.status,
+        pool::RootStatus::Active,
+        "{LABEL} — stands unfreezes the root"
+    );
+
+    let step = "claim after stands but still INSIDE the original window";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim(&f.depositors[0], 1, &tree, 0, &f.dep_wallets[0]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, CHALLENGE_WINDOW_OPEN);
+    assert_eq!(f.vault().await, 10 * USDC, "no early payout leaked");
+    f.pass_challenge_window(1).await;
+    lands(
+        LABEL,
+        "the SAME claim after the original posted_at + window",
+        f.claim(&f.depositors[0], 1, &tree, 0, &f.dep_wallets[0]),
+    )
+    .await;
+    assert_eq!(f.wallet(&f.dep_wallets[0]).await, 3 * USDC);
+
+    f.post(LABEL, 2, &[f.leaf(1, USDC)]).await;
+    let step = "the backend challenges its OWN root";
+    let err = refused(
+        LABEL,
+        step,
+        f.send(
+            f.challenge_ix(&f.backend.pubkey(), 2, EVIDENCE),
+            &[&f.backend],
+        ),
+    )
+    .await;
+    assert_code(LABEL, step, &err, OPERATOR_SELF_CHALLENGE);
+    assert_eq!(
+        f.root(2).await.status,
+        pool::RootStatus::Active,
+        "{LABEL} — self-challenge does not freeze the root"
+    );
+}
+
+// ===========================================================================
+// INVARIANT 17 — A-072 / R4
+// ===========================================================================
+
+/// Finding A-072, ruling R4. **A root's unpaid declared total is reserved:
+/// a refund may not take the vault below the sum reserved by all Active and
+/// Challenged roots; money a root promised cannot be refunded.** Paying the
+/// roots in full releases that reservation.
+// RED on main at 1492a115: the breaching refund lands under one Active and
+// one Challenged root; refunds consult only the renter's prepaid record.
+#[tokio::test]
+async fn money_a_root_has_promised_cannot_be_refunded() {
+    const LABEL: &str = "invariant 17 (A-072/R4)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 20 * USDC).await;
+    let active = f.post(LABEL, 1, &[f.leaf(0, 6 * USDC)]).await;
+    let challenged = f.post(LABEL, 2, &[f.leaf(1, 4 * USDC)]).await;
+    f.challenge(LABEL, &f.rogue, 2).await;
+    assert_eq!(
+        (f.root(1).await.status, f.root(2).await.status),
+        (pool::RootStatus::Active, pool::RootStatus::Challenged),
+        "{LABEL} — the reservation covers BOTH live statuses"
+    );
+
+    lands(
+        LABEL,
+        "control: a 5-USDC refund leaves 15 >= the reserved 6 + 4",
+        f.refund(&f.renter, 5 * USDC),
+    )
+    .await;
+    let step = "refund 6 USDC: it would leave 9 below the reserved 10";
+    let err = refused(LABEL, step, f.refund(&f.renter, 6 * USDC)).await;
+    assert_code(LABEL, step, &err, RESERVED_BY_ROOT);
+    assert_eq!(
+        f.vault().await,
+        15 * USDC,
+        "the refused refund moved nothing"
+    );
+
+    f.pass_challenge_window(1).await;
+    f.resolve(
+        LABEL,
+        "rule the second root stands after its window",
+        2,
+        ixs::Ruling::Stands,
+    )
+    .await;
+    lands(
+        LABEL,
+        "pay the Active root in full (6 USDC)",
+        f.claim(&f.depositors[0], 1, &active, 0, &f.dep_wallets[0]),
+    )
+    .await;
+    lands(
+        LABEL,
+        "pay the formerly Challenged root in full (4 USDC)",
+        f.claim(&f.depositors[1], 2, &challenged, 0, &f.dep_wallets[1]),
+    )
+    .await;
+    assert_eq!(f.root(1).await.paid_out, 6 * USDC);
+    assert_eq!(f.root(2).await.paid_out, 4 * USDC);
+    assert_eq!(f.vault().await, 5 * USDC);
+    lands(
+        LABEL,
+        "with both roots paid in full the reservation is released: refund 5",
+        f.refund(&f.backend, 5 * USDC),
+    )
+    .await;
+    assert_eq!(f.vault().await, 0, "only the unreserved remainder refunded");
+}
+
+// ===========================================================================
+// INVARIANT 18 — A-073 / R5
+// ===========================================================================
+
+/// Finding A-073, ruling R5. **One challenge per challenger per root: after
+/// a `RootStands` ruling the same key's second challenge on that root refuses
+/// with `ChallengeAlreadyRuled`; a first challenge lands, and no challenge
+/// expires by the clock.**
+// RED on main at 1492a115: stands resets Active and the same key immediately
+// re-freezes the same root. An unanswered challenge already survives the clock.
+#[tokio::test]
+async fn one_challenge_per_challenger_per_root_and_no_challenge_expires_by_the_clock() {
+    const LABEL: &str = "invariant 18 (A-073/R5)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    f.post(LABEL, 1, &[f.leaf(0, 3 * USDC)]).await;
+    f.challenge(LABEL, &f.rogue, 1).await;
+    f.resolve(
+        LABEL,
+        "the multisig rules the first challenge STANDS",
+        1,
+        ixs::Ruling::Stands,
+    )
+    .await;
+    let step = "the SAME challenger's SECOND challenge on the SAME root";
+    let err = refused(
+        LABEL,
+        step,
+        f.send(f.challenge_ix(&f.rogue.pubkey(), 1, EVIDENCE), &[&f.rogue]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, CHALLENGE_ALREADY_RULED);
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Active);
+
+    // The same challenger has a FIRST challenge on a different root. A million
+    // slots do not answer it, expire it, or make its claim payable.
+    let later = f.post(LABEL, 2, &[f.leaf(1, USDC)]).await;
+    f.challenge(LABEL, &f.rogue, 2).await;
+    let posted_at = f.root(2).await.posted_at;
+    f.ctx
+        .warp_to_slot(u64::try_from(posted_at + 1_000_000).expect("positive slot"))
+        .expect("the clock warps far beyond the window");
+    let step = "claim on an unanswered challenge a million slots later";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim(&f.depositors[1], 2, &later, 0, &f.dep_wallets[1]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ROOT_FROZEN);
+    f.resolve(
+        LABEL,
+        "the multisig can still rule after a million slots",
+        2,
+        ixs::Ruling::Stands,
+    )
+    .await;
+}
+
+// ===========================================================================
+// INVARIANT 19 — A-074 / R6
+// ===========================================================================
+
+/// Finding A-074, ruling R6. **At ruling time the victim may not be the
+/// backend and must own a USDC token account on the pool's mint; the ruling
+/// receives that account so its owner can be checked.** A stuck ProvenFalse
+/// recovery instruction is follow-up work, not part of this sentence.
+// RED on main at 1492a115: a valid extra token-account meta is ignored, and
+// rulings naming the backend, an accountless key, or a foreign-mint account
+// all land without a victim check.
+#[tokio::test]
+async fn a_rulings_victim_must_not_be_the_backend_and_must_own_a_pool_usdc_account() {
+    const LABEL: &str = "invariant 19 (A-074/R6)";
+    let f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    for window in 1..=4 {
+        f.post(LABEL, window, &[f.leaf(0, USDC)]).await;
+        f.challenge(LABEL, &f.rogue, window).await;
+    }
+
+    lands(
+        LABEL,
+        "valid control: a false ruling naming the victim and ITS USDC account",
+        f.resolve_false(1, USDC, &f.victim.pubkey(), &f.victim_wallet),
+    )
+    .await;
+    lands(
+        LABEL,
+        "the valid ruling's slash pays that victim",
+        f.slash(1, &f.victim_wallet),
+    )
+    .await;
+    assert_eq!(f.wallet(&f.victim_wallet).await, USDC);
+
+    let step = "a ruling naming the BACKEND as victim";
+    let err = refused(
+        LABEL,
+        step,
+        f.resolve_false(2, USDC, &f.backend.pubkey(), &f.backend_wallet),
+    )
+    .await;
+    assert_code(LABEL, step, &err, VICTIM_INVALID);
+    assert_eq!(f.root(2).await.status, pool::RootStatus::Challenged);
+
+    // This fresh key owns no USDC account. Passing somebody else's account
+    // must not manufacture the required ownership proof.
+    let accountless = Keypair::new();
+    let step = "a ruling whose victim owns NO USDC account on the pool mint";
+    let err = refused(
+        LABEL,
+        step,
+        f.resolve_false(3, USDC, &accountless.pubkey(), &f.rogue_wallet),
+    )
+    .await;
+    assert_code(LABEL, step, &err, VICTIM_INVALID);
+    assert_eq!(f.root(3).await.status, pool::RootStatus::Challenged);
+
+    // Owner alone is insufficient: the account must also be on the POOL's
+    // mint, not merely a same-decimals token account owned by the victim.
+    let foreign_mint = common::create_usdc_mint(f.banks(), &f.ctx.payer).await;
+    let foreign_wallet =
+        common::create_token_account(f.banks(), &f.ctx.payer, &f.victim.pubkey(), &foreign_mint)
+            .await;
+    let step = "a ruling supplied with the victim's account on a FOREIGN mint";
+    let err = refused(
+        LABEL,
+        step,
+        f.resolve_false(4, USDC, &f.victim.pubkey(), &foreign_wallet),
+    )
+    .await;
+    assert_code(LABEL, step, &err, VICTIM_INVALID);
+    assert_eq!(f.root(4).await.status, pool::RootStatus::Challenged);
+}
+
+// ===========================================================================
+// INVARIANT 20 — A-075
+// ===========================================================================
+
+/// Finding A-075; pure fix, no ruling required. **A ruling's slash amount is
+/// checked against the LIVE bond, net of amounts already ruled on unexecuted
+/// ProvenFalse roots; excess is `SlashExceedsBond`, and a ruling within it
+/// lands.**
+// RED on main at 1492a115: both roots read their stale 10-USDC snapshots, so
+// a 6-USDC pending ruling followed by another 5-USDC ruling lands.
+#[tokio::test]
+async fn a_ruling_is_capped_by_live_bond_net_of_unexecuted_rulings() {
+    const LABEL: &str = "invariant 20 (A-075)";
+    let f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    for window in 1..=2 {
+        f.post(LABEL, window, &[f.leaf(0, USDC)]).await;
+        f.challenge(LABEL, &f.rogue, window).await;
+    }
+    lands(
+        LABEL,
+        "rule window 1 false for 6 USDC (not executed yet)",
+        f.resolve_false(1, 6 * USDC, &f.victim.pubkey(), &f.victim_wallet),
+    )
+    .await;
+    assert_eq!(f.bond().await, 10 * USDC, "a ruling alone moves no bond");
+
+    let step = "rule window 2 false for 5: live 10 net of pending 6 leaves 4";
+    let err = refused(
+        LABEL,
+        step,
+        f.resolve_false(2, 5 * USDC, &f.victim.pubkey(), &f.victim_wallet),
+    )
+    .await;
+    assert_code(LABEL, step, &err, SLASH_EXCEEDS_BOND);
+    assert_eq!(f.root(2).await.status, pool::RootStatus::Challenged);
+    lands(
+        LABEL,
+        "boundary control: a 4-USDC ruling fits the unreserved live bond",
+        f.resolve_false(2, 4 * USDC, &f.victim.pubkey(), &f.victim_wallet),
+    )
+    .await;
+    lands(
+        LABEL,
+        "slash the 6-USDC ruling",
+        f.slash(1, &f.victim_wallet),
+    )
+    .await;
+    lands(
+        LABEL,
+        "slash the 4-USDC ruling",
+        f.slash(2, &f.victim_wallet),
+    )
+    .await;
+    assert_eq!(
+        f.bond().await,
+        0,
+        "the two valid rulings total the live bond"
+    );
+    assert_eq!(f.wallet(&f.victim_wallet).await, 10 * USDC);
+}
+
+// ===========================================================================
+// INVARIANT 21 — A-076
+// ===========================================================================
+
+/// Finding A-076; pure fix, no ruling required. **A zero-amount claim and a
+/// zero-total root both refuse with `ZeroAmount`.**
+// RED on main at 1492a115: the zero claim lands and writes a marker, and the
+// zero-total root posts; neither handler has its ZeroAmount check.
+#[tokio::test]
+async fn a_zero_amount_claim_and_a_zero_total_root_refuse_with_zeroamount() {
+    const LABEL: &str = "invariant 21 (A-076)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = f.post(LABEL, 1, &[f.leaf(0, 0), f.leaf(1, USDC)]).await;
+    f.pass_challenge_window(1).await;
+    let step = "claim a zero-amount leaf";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim(&f.depositors[0], 1, &tree, 0, &f.dep_wallets[0]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ZERO_AMOUNT);
+    assert!(
+        common::claim_marker(f.banks(), &addrs::root(1), 0)
+            .await
+            .is_none(),
+        "{LABEL} — zero writes no paid marker"
+    );
+    lands(
+        LABEL,
+        "honest control: the nonzero leaf still pays",
+        f.claim(&f.depositors[1], 1, &tree, 1, &f.dep_wallets[1]),
+    )
+    .await;
+
+    let hollow = merkle::Tree::new(&[f.leaf(2, 0)]);
+    let step = "post a root whose declared total is ZERO";
+    let err = refused(
+        LABEL,
+        step,
+        f.send(f.post_root_ix(2, &hollow, 0), &[&f.backend]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ZERO_AMOUNT);
+    assert!(
+        common::settlement_root(f.banks(), 2).await.is_none(),
+        "{LABEL} — a zero-total root is not born"
+    );
+}
+
+// ===========================================================================
+// INVARIANT 22 — A-077 (the two moved regression pins)
+// ===========================================================================
+
+/// Finding A-077; pure suite pins. **A challenged root stays frozen after
+/// its window until ruled; `resolve_challenge` on a non-challenged root
+/// refuses with `RootFrozen`.** Both A-077 sentences move here unchanged in
+/// substance from `m11_audit_c.rs`; that file's originals remain untouched.
+// GREEN on main at 1492a115 BY DESIGN: these are regression pins, not new
+// refusals. They are red respectively on SAT-3 mutants m1 and m3.
+#[tokio::test]
+async fn a_challenged_root_stays_frozen_until_ruled_and_resolve_challenge_requires_a_challenge() {
+    const LABEL: &str = "invariant 22 (A-077 pins)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+
+    // Pin 1: neither claim door opens merely because the window ended.
+    let tree = f.post(LABEL, 1, &[f.leaf(0, 3 * USDC)]).await;
+    f.challenge(LABEL, &f.rogue, 1).await;
+    f.pass_challenge_window(1).await;
+    for (door, authority) in [("direct", &f.depositors[0]), ("assisted", &f.backend)] {
+        let step = format!("{door} claim on a challenged root AFTER its window");
+        let err = refused(
+            LABEL,
+            &step,
+            f.claim(authority, 1, &tree, 0, &f.dep_wallets[0]),
+        )
+        .await;
+        assert_code(LABEL, &step, &err, ROOT_FROZEN);
+    }
+    assert_eq!(f.vault().await, 10 * USDC);
+    f.resolve(
+        LABEL,
+        "a stands ruling still lands after the window",
+        1,
+        ixs::Ruling::Stands,
+    )
+    .await;
+    lands(
+        LABEL,
+        "and the ruled root unfreezes",
+        f.claim(&f.depositors[0], 1, &tree, 0, &f.dep_wallets[0]),
+    )
+    .await;
+
+    // The false-ruling half also survives the clock and executes normally.
+    f.post(LABEL, 3, &[f.leaf(2, USDC)]).await;
+    f.challenge(LABEL, &f.rogue, 3).await;
+    f.pass_challenge_window(3).await;
+    lands(
+        LABEL,
+        "a false ruling after the window",
+        f.resolve_false(3, USDC, &f.victim.pubkey(), &f.victim_wallet),
+    )
+    .await;
+    lands(LABEL, "and its slash", f.slash(3, &f.victim_wallet)).await;
+
+    // Pin 2: an Active, never-challenged root has nothing to resolve. Neither
+    // ruling may rewrite it or open its still-running challenge window.
+    let unchallenged = f.post(LABEL, 2, &[f.leaf(1, USDC)]).await;
+    let step = "resolve STANDS on an Active root";
+    let err = refused(
+        LABEL,
+        step,
+        f.send(f.resolve_ix(2, ixs::Ruling::Stands), &[&f.admin]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ROOT_FROZEN);
+    let step = "resolve FALSE on an Active root";
+    let err = refused(
+        LABEL,
+        step,
+        f.resolve_false(2, USDC, &f.victim.pubkey(), &f.victim_wallet),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ROOT_FROZEN);
+    let step = "claim after the refused rulings, still inside the window";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim(&f.depositors[1], 2, &unchallenged, 0, &f.dep_wallets[1]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, CHALLENGE_WINDOW_OPEN);
+    let root = f.root(2).await;
+    assert_eq!(root.status, pool::RootStatus::Active);
+    assert!(!root.stands_ruled, "no waiver leaked in");
+    assert_eq!(root.ruled_slash, 0, "no slash was recorded");
 }

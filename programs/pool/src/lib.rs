@@ -17,10 +17,10 @@
 //! §12) lives in `settlement.rs` and is dispatched from the six handlers at
 //! the bottom of this file: `fund_bond`, `post_root`, `claim`, `challenge`,
 //! `resolve_challenge`, `slash_bond`. Session A (doctrine-suite mode, step
-//! 14) shipped the declarations and the twelve-test suite with `todo!()`
-//! bodies; Session B implemented the handlers and the four Merkle helpers
-//! (SHA-256 by the `sol_sha256` syscall — AUDIT A-063) to green. The twelve
-//! doctrine tests in `tests/m11_doctrine.rs` all pass.
+//! 14) shipped the declarations and the doctrine suite with `todo!()` bodies;
+//! Session B implemented the handlers and Merkle helpers (SHA-256 by the
+//! `sol_sha256` syscall — AUDIT A-063). Session D (2026-12-05) added the SAT-3
+//! refusals and accounting reservations; all 22 doctrine tests pass.
 //!
 //! # Why the vault never holds depositor principal (D40 teaching story)
 //!
@@ -172,11 +172,10 @@ fn require_exit_authority(
 
 /// # Instructions
 ///
-/// Nine implemented instructions: initialize, record_contribution,
-/// burn_claims, prepay_renter, refund_renter, pause, resume, and two
-/// authority rotations — plus six M11 settlement handlers that are
-/// DECLARED with `todo!()` bodies (M11-A stubs, at the bottom of this
-/// module). There is intentionally no `transfer_claim`, no `close_claim`,
+/// Nine custody instructions: initialize, record_contribution, burn_claims,
+/// prepay_renter, refund_renter, pause, resume, and two authority rotations —
+/// plus six implemented M11 settlement handlers at the bottom of this module.
+/// There is intentionally no `transfer_claim`, no `close_claim`,
 /// no instruction that takes depositor USDC as principal — the absence of
 /// an instruction IS a security property here (rules 1, 9 and 10).
 #[program]
@@ -268,8 +267,12 @@ pub mod pool_program {
         // storing it lets later instructions re-derive the PDA signer
         // without recomputing (and without trusting a passed-in bump).
         pool.bump = ctx.bumps.pool;
-        // Reserved bytes start zeroed. Still unused: M11-A keeps settlement
-        // state in its own PDA family (`settlement.rs`), not in this field.
+        // Session D accounting starts empty: no posted root has reserved
+        // escrow, and no false ruling has reserved any of the bond.
+        pool.reserved_by_roots = 0;
+        pool.pending_slash = 0;
+        // Reserved bytes start zeroed; settlement state still lives in its own
+        // PDA family (`settlement.rs`), with only the two totals cached here.
         pool.reserved = [0u8; 64];
 
         // ---- Claim mint bootstrap: Token-2022 + NonTransferable ----
@@ -536,6 +539,21 @@ pub mod pool_program {
         // actually prepaid on-chain — the record, not an attestation.
         let prepaid = &mut ctx.accounts.prepaid;
         require!(amount <= prepaid.amount, PoolError::PrepaidInsufficient);
+
+        // A-072 / R4: the prepaid record is necessary but not sufficient once
+        // roots exist. This SHARED handler protects both refund doors: the
+        // post-refund vault must still cover every unpaid Active/Challenged
+        // root. Check before mutating the record or transferring any USDC.
+        let vault_after = ctx
+            .accounts
+            .vault
+            .amount
+            .checked_sub(amount)
+            .ok_or(PoolError::ReservedByRoot)?;
+        require!(
+            vault_after >= pool.reserved_by_roots,
+            PoolError::ReservedByRoot
+        );
         prepaid.amount = prepaid
             .amount
             .checked_sub(amount)
@@ -666,38 +684,61 @@ pub mod pool_program {
     /// `RootExceedsVault` and NOTHING is created or moved; invariant 7 — a
     /// second root for the same window dies at account creation (the
     /// `SettlementRoot` PDA is plain `init`), so roots are append-only.
-    /// A fresh root starts `Active` with `stands_ruled = false` and
-    /// `paid_out = 0` (invariants 11 and 12 read both). Emits `RootPosted`.
+    /// A fresh root stores `leaf_count` for exact index binding (A-068),
+    /// requires a nonzero total and bond with `bond >= total_payout` (R2),
+    /// reserves the total against refunds (R4), and starts `Active` with
+    /// `stands_ruled = false` and `paid_out = 0`. Emits `RootPosted`.
     pub fn post_root(
         ctx: Context<PostRoot>,
         window: u64,
         merkle_root: [u8; 32],
         total_payout: u64,
+        leaf_count: u32,
     ) -> Result<()> {
+        // R1: pausing incident response stops new money promises as well as
+        // payouts. Challenge/ruling/slash deliberately remain ungated.
+        require!(!ctx.accounts.pool.paused, PoolError::Paused);
+        // A-076: a hollow root would create meaningless paid markers/events.
+        require!(total_payout > 0, PoolError::ZeroAmount);
         // Invariant 1 — fail CLOSED: the declared total may not exceed the
-        // vault's USDC, checked BEFORE any field is written. Solana
-        // instructions are atomic, so a refusal here also rolls back the
-        // `init` above: no root account is born and no balance moves.
-        // `<=` (not `<`): a root paying EXACTLY the vault's balance posts.
+        // vault's USDC, checked BEFORE any field is written. Keep this before
+        // the bond check so an impossible vault total names the vault ceiling.
         require!(
             total_payout <= ctx.accounts.vault.amount,
             PoolError::RootExceedsVault
         );
 
+        // A-070 / R2: the operator must have real, currently live bond at
+        // least equal to the promise. Zero is checked separately so a fully
+        // slashed bond record refuses with ZeroAmount rather than BondBelowRoot.
+        let bond = ctx.accounts.bond.amount;
+        require!(bond > 0, PoolError::ZeroAmount);
+        require!(bond >= total_payout, PoolError::BondBelowRoot);
+
+        // A-072 / R4: reserve the whole declared total until claims pay it or
+        // a false ruling releases the unpaid remainder. Checked arithmetic
+        // makes an aggregate-accounting overflow fail the transaction loudly.
+        let pool = &mut ctx.accounts.pool;
+        pool.reserved_by_roots = pool
+            .reserved_by_roots
+            .checked_add(total_payout)
+            .ok_or(PoolError::Overflow)?;
+
         // The slot is where the challenge window starts; slots never
         // approach i64::MAX, but convert checked anyway (no silent wrap).
         let posted_at = i64::try_from(ctx.accounts.clock.slot).map_err(|_| PoolError::Overflow)?;
-        // Snapshot the bond backing THIS root: a later ruling may not slash
-        // more than this (invariant 6), even if other roots slash it down.
-        let bond = ctx.accounts.bond.amount;
-
         let root = &mut ctx.accounts.settlement_root;
-        root.pool = ctx.accounts.pool.key();
+        root.pool = pool.key();
         root.window = window;
         root.merkle_root = merkle_root;
         root.total_payout = total_payout;
+        // A-068: this bound distinguishes real leaves from high-bit aliases
+        // and from the phantom position made by an odd level's self-pairing.
+        root.leaf_count = leaf_count;
         root.status = RootStatus::Active;
         root.posted_at = posted_at;
+        // Keep the historical snapshot for reconciliation; A-075 rulings use
+        // the CURRENT bond net of pending rulings, never this stale ceiling.
         root.bond = bond;
         root.challenger = Pubkey::default();
         root.evidence = [0u8; 32];
@@ -729,8 +770,8 @@ pub mod pool_program {
     /// `depositor`'s own key — anything else is `ExitAuthority`) and the
     /// destination must be owned by `depositor`; invariant 5 — a root that
     /// is not `Active` refuses with `RootFrozen`; invariant 11 — a root
-    /// whose challenge window is still open refuses with
-    /// `ChallengeWindowOpen`, unless the multisig ruled it stands; invariant
+    /// whose ORIGINAL challenge window is still open refuses with
+    /// `ChallengeWindowOpen`, even after a stands ruling (R3); invariant
     /// 12 — a claim that would push `paid_out` past `total_payout` refuses
     /// with `PayoutExceedsTotal`. Emits `ClaimPaid`.
     ///
@@ -748,6 +789,11 @@ pub mod pool_program {
         amount: u64,
         proof: Vec<[u8; 32]>,
     ) -> Result<()> {
+        // R1: pause is the custody gate and therefore precedes every settlement
+        // refusal below. Both doors share this one handler, so neither can pay.
+        require!(!ctx.accounts.pool.paused, PoolError::Paused);
+        // A-076: a zero claim must not create a marker or a misleading event.
+        require!(amount > 0, PoolError::ZeroAmount);
         // (1) Invariant 5 — the status gate FIRST: a root that is not
         //     `Active` (challenged, proven false, slashed) is FROZEN, not
         //     merely delayed — so this refusal precedes the window check.
@@ -755,15 +801,20 @@ pub mod pool_program {
             ctx.accounts.settlement_root.status == RootStatus::Active,
             PoolError::RootFrozen
         );
-        // (2) Invariant 11 — no payout before the challenge window has
-        //     passed, unless the multisig ruled the root stands
-        //     (`stands_ruled` waives the rest of the window).
+        // (2) R3: stands unfreezes but NEVER waives time. Only the original
+        //     posting slot plus CHALLENGE_WINDOW_SLOTS opens this gate.
         let window_end = ctx.accounts.settlement_root.posted_at + CHALLENGE_WINDOW_SLOTS;
         require!(
-            ctx.accounts.settlement_root.stands_ruled
-                || ctx.accounts.clock.slot
-                    >= u64::try_from(window_end).map_err(|_| PoolError::Overflow)?,
+            ctx.accounts.clock.slot
+                >= u64::try_from(window_end).map_err(|_| PoolError::Overflow)?,
             PoolError::ChallengeWindowOpen
+        );
+        // A-068: the index must name a real leaf, not merely share the low
+        // bits accepted by the proof walk. `verify_proof` additionally
+        // requires the walk to consume every index bit.
+        require!(
+            leaf_index < ctx.accounts.settlement_root.leaf_count,
+            PoolError::InvalidProof
         );
         // Invariant 2 — the inclusion proof, bound to the leaf's INDEX: the
         //     leaf hashes the named depositor and amount, so a tampered
@@ -821,6 +872,15 @@ pub mod pool_program {
 
         // Invariant 12's ledger: count the payout on the root.
         ctx.accounts.settlement_root.paid_out = paid_out;
+        // R4: paying a leaf converts its reserved promise into an actual
+        // payout, so release exactly this amount from the shared refund guard.
+        // A checked subtraction makes any counter drift fail closed.
+        ctx.accounts.pool.reserved_by_roots = ctx
+            .accounts
+            .pool
+            .reserved_by_roots
+            .checked_sub(amount)
+            .ok_or(PoolError::Overflow)?;
 
         // A-042: reload the vault copy (deserialized at entry, mutated by the
         // transfer CPI) so the event reports the POST-transfer balance.
@@ -849,6 +909,18 @@ pub mod pool_program {
         // root is already out of the payout game, so there is nothing new to
         // freeze. (The suite challenges only `Active` roots.)
         require!(root.status == RootStatus::Active, PoolError::RootFrozen);
+        // R3: the operator may not manufacture a dispute over its own root.
+        require!(
+            ctx.accounts.challenger.key() != ctx.accounts.pool.backend_authority,
+            PoolError::OperatorSelfChallenge
+        );
+        // R5: after a stands ruling, the RECORDED challenger cannot pay one
+        // more fee to freeze the same root again. A different key may still
+        // challenge; no clock-based expiry is introduced here.
+        require!(
+            !(root.stands_ruled && root.challenger == ctx.accounts.challenger.key()),
+            PoolError::ChallengeAlreadyRuled
+        );
         // Invariant 5 (complement) — inside the window ONLY. The window is
         // `clock.slot < posted_at + CHALLENGE_WINDOW_SLOTS`; at or past it a
         // challenge can no longer freeze the root.
@@ -861,8 +933,8 @@ pub mod pool_program {
         root.status = RootStatus::Challenged;
         root.challenger = ctx.accounts.challenger.key();
         root.evidence = evidence;
-        // A new challenge outranks an earlier "stands": the multisig must
-        // rule on the LATEST challenge, so the waiver is cleared.
+        // A different challenger's new dispute outranks an earlier "stands":
+        // the multisig must rule on the LATEST challenge, so its record clears.
         root.stands_ruled = false;
 
         emit!(RootChallenged {
@@ -874,14 +946,14 @@ pub mod pool_program {
     }
 
     /// The multisig rules on a challenge. `Ruling::RootStands` returns the
-    /// root to `Active` and sets `stands_ruled` — the ruling waives the rest
-    /// of the challenge window (invariant 11); `Ruling::RootFalse {
-    /// slash_amount, victim }` marks it `ProvenFalse` and records the exact
-    /// slash and the victim.
+    /// root to `Active` and records `stands_ruled` WITHOUT waiving the original
+    /// window (R3); `Ruling::RootFalse { slash_amount, victim }` marks it
+    /// `ProvenFalse`, validates the victim's readonly token account, and records
+    /// the exact slash.
     ///
-    /// Doctrine: invariant 6 — a ruling may not exceed the bond that backs
-    /// the root (`SlashExceedsBond`); a ruling that the root stands
-    /// slashes nothing, ever. Emits `ChallengeResolved`.
+    /// Doctrine: a false ruling may not exceed LIVE bond net of pending rulings
+    /// (`SlashExceedsBond`, A-075), releases its unpaid root reservation (R4),
+    /// and adds to pending slash; stands slashes nothing. Emits `ChallengeResolved`.
     pub fn resolve_challenge(
         ctx: Context<ResolveChallenge>,
         window: u64,
@@ -895,10 +967,10 @@ pub mod pool_program {
         require!(root.status == RootStatus::Challenged, PoolError::RootFrozen);
 
         match ruling {
-            // The root STANDS: back to `Active`, and the ruling waives the
-            // rest of the challenge window (invariant 11). A stand slashes
-            // nothing and names no victim, so both are cleared — the event
-            // subscriber mirrors exactly these values.
+            // The root STANDS: back to `Active` with the ruling on record.
+            // R3 keeps the ORIGINAL window in force; `stands_ruled` is history
+            // and replay protection, never a payout-time waiver. A stand
+            // slashes nothing and names no victim, so those fields are cleared.
             Ruling::RootStands => {
                 root.status = RootStatus::Active;
                 root.stands_ruled = true;
@@ -911,15 +983,51 @@ pub mod pool_program {
                     victim: Pubkey::default(),
                 });
             }
-            // The root is FALSE: record the EXACT slash and the victim. The
-            // ruling may not exceed the bond that backs this root (the
-            // posting-time snapshot, invariant 6) — and it only RECORDS; the
-            // USDC moves when `slash_bond` cranks it.
+            // The root is FALSE: validate a payable victim, cap the slash by
+            // CURRENT unreserved bond, and atomically release the root's unpaid
+            // escrow reservation. This only RECORDS the slash; `slash_bond`
+            // moves the USDC later through its permissionless crank.
             Ruling::RootFalse {
                 slash_amount,
                 victim,
             } => {
-                require!(slash_amount <= root.bond, PoolError::SlashExceedsBond);
+                let pool = &mut ctx.accounts.pool;
+                // R6: the victim is a KEY, never the backend. The extra readonly
+                // account proves that key already owns an SPL Token-v3 account
+                // on this pool's mint, so the later slash has a valid destination.
+                require!(victim != pool.backend_authority, PoolError::VictimInvalid);
+                require!(
+                    ctx.accounts.victim_token_account.owner == victim
+                        && ctx.accounts.victim_token_account.mint == pool.usdc_mint,
+                    PoolError::VictimInvalid
+                );
+
+                // A-075: all accepted-but-unexecuted false rulings reserve the
+                // live bond. Reject the next one when it exceeds what remains,
+                // rather than accepting a slash that can never execute.
+                let available = ctx
+                    .accounts
+                    .bond
+                    .amount
+                    .checked_sub(pool.pending_slash)
+                    .ok_or(PoolError::SlashExceedsBond)?;
+                require!(slash_amount <= available, PoolError::SlashExceedsBond);
+                pool.pending_slash = pool
+                    .pending_slash
+                    .checked_add(slash_amount)
+                    .ok_or(PoolError::Overflow)?;
+
+                // R4: a false root no longer reserves a future payout. Claims
+                // already paid remain spent; only the unpaid remainder releases.
+                let unpaid = root
+                    .total_payout
+                    .checked_sub(root.paid_out)
+                    .ok_or(PoolError::Overflow)?;
+                pool.reserved_by_roots = pool
+                    .reserved_by_roots
+                    .checked_sub(unpaid)
+                    .ok_or(PoolError::Overflow)?;
+
                 root.status = RootStatus::ProvenFalse;
                 root.ruled_slash = slash_amount;
                 root.victim = victim;
@@ -992,6 +1100,14 @@ pub mod pool_program {
         // The bond record mirrors the vault: it falls by exactly the slash.
         let bond = &mut ctx.accounts.bond;
         bond.amount = bond.amount.checked_sub(amount).ok_or(PoolError::Overflow)?;
+        // A-075: this ruling is no longer pending, so its reservation leaves
+        // with the payment. Live bond and pending_slash fall together, keeping
+        // the next ruling's available capacity exact.
+        let pool = &mut ctx.accounts.pool;
+        pool.pending_slash = pool
+            .pending_slash
+            .checked_sub(amount)
+            .ok_or(PoolError::Overflow)?;
         // Terminal state: the slash executed once (see (1)).
         root.status = RootStatus::Slashed;
 

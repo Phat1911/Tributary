@@ -267,7 +267,13 @@ impl F {
         )
     }
 
-    fn post_ix(&self, window: u64, root: [u8; 32], declared_total: u64) -> Instruction {
+    fn post_ix(
+        &self,
+        window: u64,
+        root: [u8; 32],
+        declared_total: u64,
+        leaf_count: u32,
+    ) -> Instruction {
         ixs::post_root(
             &addrs::pool(),
             &self.backend.pubkey(),
@@ -277,6 +283,7 @@ impl F {
             window,
             root,
             declared_total,
+            leaf_count,
         )
     }
 
@@ -381,6 +388,7 @@ impl F {
             &self.admin.pubkey(),
             &addrs::root(window),
             &addrs::bond(),
+            &self.victim_w,
             window,
             ruling,
         )
@@ -430,7 +438,12 @@ impl F {
         lands(
             step,
             self.send(
-                self.post_ix(window, tree.root(), declared_total),
+                self.post_ix(
+                    window,
+                    tree.root(),
+                    declared_total,
+                    u32::try_from(tree.leaf_count()).expect("fixture leaf count fits u32"),
+                ),
                 &[&self.backend],
             ),
         )
@@ -499,15 +512,15 @@ impl F {
             .expect("the clock must warp");
     }
 
-    /// Reads the chain's clock WITHOUT a bank API: posts a throwaway root
-    /// (declared total 0, a zero leaf) and returns its `posted_at`.
+    /// Reads the chain's clock WITHOUT a bank API: posts a one-leaf, one-unit
+    /// throwaway root (nonzero as A-076 now requires) and returns `posted_at`.
     async fn probe_slot(&mut self) -> i64 {
         self.probe += 1;
         let window = 9_000_000_000_000 + self.probe;
-        let tree = merkle::Tree::new(&[self.leaf(3, 0)]);
+        let tree = merkle::Tree::new(&[self.leaf(3, 1)]);
         lands(
             "clock probe: post a throwaway root",
-            self.send(self.post_ix(window, tree.root(), 0), &[&self.backend]),
+            self.send(self.post_ix(window, tree.root(), 1, 1), &[&self.backend]),
         )
         .await;
         self.posted_at(window).await
@@ -2043,7 +2056,7 @@ async fn clean_clock_boundary_a_spoofed_clock_and_the_slashed_root_gates() {
         f.send(create, &[&fake]),
     )
     .await;
-    let mut spoofed = f.post_ix(3, t1.root(), 0);
+    let mut spoofed = f.post_ix(3, t1.root(), 0, 1);
     spoofed.accounts[6] = AccountMeta::new_readonly(fake.pubkey(), false);
     let err = refused(
         "post_root with a spoofed clock",
@@ -2154,6 +2167,7 @@ async fn clean_clock_boundary_a_spoofed_clock_and_the_slashed_root_gates() {
             &who.pubkey(),
             &addrs::root(4),
             &addrs::bond(),
+            &f.victim_w,
             4,
             ixs::Ruling::Stands,
         );
@@ -2247,7 +2261,7 @@ async fn clean_numbers_bond_doors_and_the_absent_unbond_instruction() {
         "declare u64::MAX",
         &refused(
             "post u64::MAX",
-            f.send(f.post_ix(2, t1.root(), u64::MAX), &[&f.backend]),
+            f.send(f.post_ix(2, t1.root(), u64::MAX, 1), &[&f.backend]),
         )
         .await,
         ROOT_EXCEEDS_VAULT,
@@ -2256,7 +2270,7 @@ async fn clean_numbers_bond_doors_and_the_absent_unbond_instruction() {
         "declare the vault plus one",
         &refused(
             "post vault + 1",
-            f.send(f.post_ix(2, t1.root(), 10 * USDC + 1), &[&f.backend]),
+            f.send(f.post_ix(2, t1.root(), 10 * USDC + 1, 1), &[&f.backend]),
         )
         .await,
         ROOT_EXCEEDS_VAULT,
@@ -2364,7 +2378,7 @@ async fn clean_events_rebuild_the_state_on_paths_the_doctrine_suite_never_walks(
     observed(
         &f,
         "post W1",
-        f.post_ix(1, w1.root(), 5 * USDC),
+        f.post_ix(1, w1.root(), 5 * USDC, 2),
         &[&f.backend],
         &mut sub,
         &mut names,
@@ -2411,7 +2425,7 @@ async fn clean_events_rebuild_the_state_on_paths_the_doctrine_suite_never_walks(
     observed(
         &f,
         "post W2",
-        f.post_ix(2, w2.root(), USDC),
+        f.post_ix(2, w2.root(), USDC, 1),
         &[&f.backend],
         &mut sub,
         &mut names,
