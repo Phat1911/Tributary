@@ -90,7 +90,7 @@ it for anything that matters: put that here.
   4→5→6→7→8 climb; its one remaining ask was real multi-leaf Merkle proofs from a live settle
   run. Pitch video (2:55, captions): https://youtu.be/kILn3WWyJtI. Demo (1:35):
   https://youtu.be/PArKVs8KR2Y. Landing and deck: https://tributary-landing-woad.vercel.app
-  and `/slides-dev3pack/`; a second deck route `/slides-sctv/` (2026-12-03, same slides, its own title kicker; the founder to define the SCTV label). A deck route is three files: `index.html`, `architecture.png`, `qr-demo.png` (the first clone of slides-sctv forgot the QR; the live page showed a broken image, 2026-12-03). Both decks are **11 slides** since 2026-12-03: the architecture diagram is its own slide after solution 2, with the spoken line c2-s5b in the runbook; GitHub Pages mirror under `landing/`. Logo and banner sources:
+  and `/slides-dev3pack/`; a second deck route `/slides-sctv/` (2026-12-03, same slides, its own title kicker; the founder to define the SCTV label). A deck route is three files: `index.html`, `architecture.png`, `qr-demo.png` (the first clone of slides-sctv forgot the QR; the live page showed a broken image, 2026-12-03). Both decks are **12 slides** since 2026-12-05 (a title-only 'Who it is for' slide sits after 'See it work'; its narration is c2-s7b in the runbook). They were 11 slides from 2026-12-03: the architecture diagram is its own slide after solution 2, with the spoken line c2-s5b in the runbook; GitHub Pages mirror under `landing/`. Logo and banner sources:
   `target/video/submission/` (not tracked).
 - **January 2027, two programs at once:** (1) Superteam VN Build Station Winter Challenge,
   1 Dec 2026 – 16 Jan 2027, Demo Day in person on 16 Jan (registered). (2) **The Bridge**,
