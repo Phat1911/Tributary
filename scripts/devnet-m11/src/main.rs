@@ -231,6 +231,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             window,
             tree.root(),
             total,
+            tree.leaf_count(),
         )],
         &backend.pubkey(),
         &[&backend],
@@ -408,8 +409,8 @@ fn fund_bond_ix(
     )
 }
 
-/// `post_root(window, merkle_root, total_payout)` — the vault is READ-ONLY
-/// (posting measures it, never moves it). Accounts mirror `PostRoot`.
+/// `post_root(window, merkle_root, total_payout, leaf_count)` — the vault is
+/// READ-ONLY; the pool is writable for its refund reservation (A-068/R4).
 #[allow(clippy::too_many_arguments)]
 fn post_root_ix(
     program: &Pubkey,
@@ -421,17 +422,19 @@ fn post_root_ix(
     window: u64,
     merkle_root: [u8; 32],
     total_payout: u64,
+    leaf_count: u32,
 ) -> Instruction {
-    let mut args = Vec::with_capacity(48);
+    let mut args = Vec::with_capacity(52);
     args.extend_from_slice(&window.to_le_bytes());
     args.extend_from_slice(&merkle_root);
     args.extend_from_slice(&total_payout.to_le_bytes());
+    args.extend_from_slice(&leaf_count.to_le_bytes());
     pool_ix(
         program,
         "post_root",
         args,
         vec![
-            AccountMeta::new_readonly(*pool, false),
+            AccountMeta::new(*pool, false),
             AccountMeta::new(backend.pubkey(), true),
             AccountMeta::new(*root, false),
             AccountMeta::new_readonly(*vault, false),
@@ -477,7 +480,8 @@ fn claim_ix(
         "claim",
         args,
         vec![
-            AccountMeta::new_readonly(*pool, false),
+            // Writable: a paid leaf releases its root reservation on the pool.
+            AccountMeta::new(*pool, false),
             AccountMeta::new_readonly(*authority, true),
             AccountMeta::new(*root, false),
             AccountMeta::new(*destination, false),

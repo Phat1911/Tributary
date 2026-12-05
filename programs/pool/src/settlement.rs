@@ -7,10 +7,10 @@
 //! `leaf_hash`, `node_hash`, `verify_proof`). The six INSTRUCTION HANDLERS
 //! live in `lib.rs`'s dispatcher (`#[program] mod pool_program` — Anchor 1.2
 //! registers only handlers written directly inside that module). Session A
-//! shipped these as `todo!()` stubs; Session B implemented them, and the
-//! twelve-test doctrine suite (`tests/m11_doctrine.rs`) is green.
+//! shipped these as `todo!()` stubs; Session B implemented them, and Session D
+//! closed the SAT-3 findings. The 22-test doctrine suite is green.
 //!
-//! # The doctrine this module encodes (twelve sentences — the test names)
+//! # The doctrine this module encodes (the test names)
 //!
 //! 1. A root whose total payout exceeds the vault's USDC fails closed and
 //!    moves nothing.
@@ -38,26 +38,23 @@
 //! The operator posts one Merkle root per settlement WINDOW. Every leaf names
 //! one depositor and a micro-USDC amount. The vault (renter prepaid USDC —
 //! the only on-chain money, D40) pays each leaf ONCE, to a wallet the leaf's
-//! named depositor owns — but NOT YET: a root pays nothing until its
-//! challenge window has passed, unless the multisig has ruled the root
-//! stands (invariant 11), and it never pays more than the total it declared
-//! (invariant 12). Anyone may challenge a root while its challenge window is
-//! open; a challenge FREEZES that root's payouts until the multisig rules.
-//! A ruling that the root stands unfreezes it and waives the rest of its
-//! window; a ruling that the root is false records the exact slash and the
-//! victim, and the slash then executes as that exact number — never more,
+//! named depositor owns — but NOT YET: a root pays nothing until its original
+//! challenge window has passed, and it never pays more than the total it
+//! declared (invariant 12). Anyone except the backend may challenge a root
+//! while its challenge window is open; a challenge FREEZES that root's payouts
+//! until the multisig rules. A stands ruling unfreezes it WITHOUT waiving the
+//! original window (R3); a false ruling records the exact slash and victim,
+//! and the slash then executes as that exact number — never more,
 //! never less, never without such a ruling.
 //!
 //! # The claim rule, in one line (invariants 5 and 11)
 //!
-//! A claim succeeds iff the root is `Active` AND (the challenge window has
-//! passed OR the multisig ruled the root stands). The handler therefore
-//! checks, IN THIS ORDER: (1) the status, else `RootFrozen`; (2) the window,
-//! else `ChallengeWindowOpen`. The order is load-bearing: a root challenged
-//! while still INSIDE its window must refuse with `RootFrozen` (the suite
-//! pins it) — a freeze is not a delay. `challenge` clears `stands_ruled`,
-//! so "the multisig ruled it stands" always means the LATEST challenge, if
-//! any.
+//! A claim succeeds iff the root is `Active` AND the ORIGINAL challenge window
+//! has passed. The handler checks, IN THIS ORDER: (1) pause and zero amount;
+//! (2) status, else `RootFrozen`; (3) window, else `ChallengeWindowOpen`.
+//! The status/window order is load-bearing: a challenged root stays frozen even
+//! after its window. `stands_ruled` only records the latest stands outcome and
+//! blocks that challenger's replay; it is deliberately absent from claim time.
 //!
 //! # Why each invariant is STRUCTURAL where it can be
 //!
@@ -71,7 +68,7 @@
 //! | 4 (named depositor only) | `destination.owner == depositor` as an account constraint | which door the signer opens |
 //! | 10 (no key moves the vault) | the vault's token authority is the pool PDA (M8) — no key can sign for it | nothing |
 //! | 6 (nothing without a ruling) | the ruled amount and victim come from the ROOT account — `slash_bond` takes neither as an argument | refuse unless `ProvenFalse`; check the destination's owner AFTER that (so the refusal names its reason) |
-//! | 11 (no payout before the window passes) | a check, not an address | `claim`: refuse `ChallengeWindowOpen` unless the window has passed or the multisig ruled the root stands |
+//! | 11 (no payout before the window passes) | a check, not an address | `claim`: refuse `ChallengeWindowOpen` until `posted_at + CHALLENGE_WINDOW_SLOTS`; stands never waives it (R3) |
 //! | 12 (never more than the declared total) | a check, not an address | `claim`: refuse `PayoutExceedsTotal` unless `paid_out + amount ≤ total_payout`; then add `amount` to `paid_out` |
 //!
 //! `init` (not `init_if_needed`) is a deliberate choice on both markers: a
@@ -99,7 +96,8 @@
 //! * Verification walks the proof TOGETHER WITH the leaf's index:
 //!   `h = leaf; idx = leaf_index; for sib in proof { h = if idx is even
 //!   { node_hash(h, sib) } else { node_hash(sib, h) }; idx >>= 1 }`, and
-//!   succeeds iff `h == root`.
+//!   succeeds iff `h == root` AND `idx == 0`. The claim also requires
+//!   `leaf_index < SettlementRoot.leaf_count`, closing odd-tree self-pairs.
 //!
 //! # Why the proof is bound to the leaf's INDEX
 //!
@@ -159,9 +157,8 @@ pub const CHALLENGE_WINDOW_SLOTS: i64 = 100;
 /// variant ordinal) — mirrors the way `Pool` stores `paused`.
 #[derive(InitSpace, AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug)]
 pub enum RootStatus {
-    /// Posted, or challenged and then ruled to stand. Leaves pay once the
-    /// challenge window has passed — or at once, if the multisig ruled the
-    /// root stands (`stands_ruled`).
+    /// Posted, or challenged and then ruled to stand. Leaves pay only once the
+    /// ORIGINAL challenge window has passed; stands never waives it (R3).
     Active,
     /// Challenged inside the window, awaiting the multisig: payouts frozen.
     Challenged,
@@ -176,8 +173,8 @@ pub enum RootStatus {
 /// so the derive below is what puts it on the wire.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug)]
 pub enum Ruling {
-    /// The root stands: it returns to `Active`, nothing is slashed, and the
-    /// ruling waives the rest of its challenge window (`stands_ruled`).
+    /// The root stands: it returns to `Active`, nothing is slashed, and
+    /// `stands_ruled` records the outcome without waiving the window (R3).
     RootStands,
     /// The root is proven false: EXACTLY `slash_amount` micro-USDC of the
     /// bond goes to `victim`. No amount, no victim, no ruling.
@@ -202,14 +199,14 @@ pub struct SettlementRoot {
     /// The SHA-256 Merkle root over the window's payout leaves.
     pub merkle_root: [u8; 32],
     /// Sum of the leaf amounts, as attested by the operator. Checked against
-    /// the vault at posting (invariant 1).
+    /// the vault and the live bond at posting (invariants 1 and 15).
     pub total_payout: u64,
     /// Lifecycle: Active → Challenged → Active | ProvenFalse → Slashed.
     pub status: RootStatus,
     /// Slot the root was posted in — where the challenge window starts.
     pub posted_at: i64,
-    /// The operator bond backing THIS root, snapshotted at posting. A later
-    /// ruling may not slash more than this (invariant 6).
+    /// The operator bond backing THIS root, snapshotted at posting for
+    /// reconciliation. Rulings instead use live bond net of pending slashes.
     pub bond: u64,
     /// Who challenged the root (default pubkey while unchallenged).
     pub challenger: Pubkey,
@@ -221,14 +218,19 @@ pub struct SettlementRoot {
     /// Whom the ruled slash pays (default pubkey until ruled).
     pub victim: Pubkey,
     /// True once the multisig has ruled the LATEST challenge (if any) to
-    /// stand: that ruling waives the rest of the challenge window for this
-    /// root (invariant 11). `challenge` clears it.
+    /// stand. This records the ruling and blocks that challenger's replay;
+    /// it never waives the window (R3). A different key's challenge clears it.
     pub stands_ruled: bool,
     /// Micro-USDC this root has paid out so far. A claim requires
     /// `paid_out + amount <= total_payout` (invariant 12).
     pub paid_out: u64,
     /// Bump of this PDA.
     pub bump: u8,
+    /// Number of leaves committed by this tree. A claim's index must be below
+    /// this bound; together with the fully-consumed proof walk this prevents
+    /// high-bit aliases and odd-tree self-pairing from creating phantom leaves.
+    /// Appended after every legacy field so existing read-back offsets stay put.
+    pub leaf_count: u32,
 }
 
 /// Proof that leaf `leaf_index` of one root has been paid. Created by `claim`
@@ -326,7 +328,8 @@ pub struct FundBond<'info> {
 // `#[instruction(window: u64)]` exposes `window` to the seed expression below.
 #[instruction(window: u64)]
 pub struct PostRoot<'info> {
-    #[account(seeds = [SEED_POOL], bump = pool.bump, has_one = backend_authority)]
+    /// Mutable because posting reserves its declared total against refunds.
+    #[account(mut, seeds = [SEED_POOL], bump = pool.bump, has_one = backend_authority)]
     pub pool: Account<'info, Pool>,
 
     /// The operator posts roots: a root is the operator's ATTESTATION of
@@ -381,7 +384,9 @@ pub struct PostRoot<'info> {
 // the leaf pays: it also binds the destination's owner below.
 #[instruction(window: u64, leaf_index: u32, depositor: Pubkey)]
 pub struct Claim<'info> {
-    #[account(seeds = [SEED_POOL], bump = pool.bump)]
+    /// Mutable because every paid leaf releases its amount from the pool's
+    /// root reservation; the pause and two-door checks read the same account.
+    #[account(mut, seeds = [SEED_POOL], bump = pool.bump)]
     pub pool: Account<'info, Pool>,
 
     /// The one signer — WHICH door it opens is decided in the handler.
@@ -477,7 +482,9 @@ pub struct Challenge<'info> {
 #[derive(Accounts)]
 #[instruction(window: u64)]
 pub struct ResolveChallenge<'info> {
-    #[account(seeds = [SEED_POOL], bump = pool.bump, has_one = admin_authority)]
+    /// Mutable because a false ruling reserves its slash and releases the
+    /// root's unpaid payout reservation atomically with the status change.
+    #[account(mut, seeds = [SEED_POOL], bump = pool.bump, has_one = admin_authority)]
     pub pool: Account<'info, Pool>,
 
     /// The multisig vault PDA on devnet (a plain key in tests).
@@ -491,9 +498,16 @@ pub struct ResolveChallenge<'info> {
     )]
     pub settlement_root: Account<'info, SettlementRoot>,
 
-    /// Read here so the handler can refuse a ruling larger than the bond.
+    /// Read here so the handler can refuse a ruling larger than the live bond
+    /// net of other pending rulings.
     #[account(seeds = [SEED_POOL, SEED_BOND], bump)]
     pub bond: Account<'info, OperatorBond>,
+
+    /// R6 proof of a payable victim. Readonly: the ruling only verifies that
+    /// this Token-v3 account is owned by `victim` on the pool's USDC mint; the
+    /// later permissionless slash moves the funds. Handler checks return
+    /// `VictimInvalid` for a backend victim, wrong owner, or wrong mint.
+    pub victim_token_account: Account<'info, TokenAccount>,
 }
 
 /// Accounts for `slash_bond` — EXECUTES a ruling that already exists. No
@@ -503,7 +517,8 @@ pub struct ResolveChallenge<'info> {
 #[derive(Accounts)]
 #[instruction(window: u64)]
 pub struct SlashBond<'info> {
-    #[account(seeds = [SEED_POOL], bump = pool.bump)]
+    /// Mutable because executing a ruling releases its pending-slash amount.
+    #[account(mut, seeds = [SEED_POOL], bump = pool.bump)]
     pub pool: Account<'info, Pool>,
 
     #[account(
@@ -742,8 +757,9 @@ pub fn node_hash(left: [u8; 32], right: [u8; 32]) -> [u8; 32] {
 
 /// True iff `leaf`, hashed up through `proof` while walking the bits of
 /// `leaf_index` (even index: the running hash goes on the LEFT of its
-/// sibling), reaches `root`. Pure: reads nothing but its arguments. One
-/// `node_hash` per sibling, exactly the off-chain builder's `apply_proof`.
+/// sibling), reaches `root` with the index FULLY consumed. Pure: reads nothing
+/// but its arguments. One `node_hash` per sibling, exactly the off-chain
+/// builder's `apply_proof`; `at == 0` rejects aliases with bits above the proof.
 pub fn verify_proof(root: [u8; 32], leaf_index: u32, leaf: [u8; 32], proof: &[[u8; 32]]) -> bool {
     let mut h = leaf;
     let mut at = leaf_index;
@@ -755,7 +771,10 @@ pub fn verify_proof(root: [u8; 32], leaf_index: u32, leaf: [u8; 32], proof: &[[u
         };
         at >>= 1;
     }
-    h == root
+    // A-068: matching only the low `proof.len()` bits would let one leaf pay at
+    // every index sharing them. The claim handler separately enforces the
+    // stored leaf count, which also rejects an odd tree's self-paired phantom.
+    at == 0 && h == root
 }
 
 // ---------------------------------------------------------------------------

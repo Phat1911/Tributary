@@ -596,9 +596,10 @@ async fn post_root_single(
     let merkle_root = single_leaf_root(&ctx.depositor.pubkey(), amount);
     let ix = pool_ix(
         "post_root",
-        (window, merkle_root, amount),
+        (window, merkle_root, amount, 1u32),
         vec![
-            AccountMeta::new_readonly(pool_pda, false),
+            // Writable: posting reserves its total against renter refunds.
+            AccountMeta::new(pool_pda, false),
             AccountMeta::new(ctx.backend.pubkey(), true),
             AccountMeta::new(root, false),
             AccountMeta::new_readonly(vault_ta, false),
@@ -820,15 +821,19 @@ async fn resolve_stands(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error
     }
     let pool_pda = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
     let bond = Pubkey::find_program_address(&[SEED_POOL, SEED_BOND], &ctx.pool).0;
+    // Stands names no victim, but the shared account list still requires a
+    // readonly Token-v3 account; use the known depositor's canonical USDC ATA.
+    let victim_proof = ata(&ctx.depositor.pubkey(), &ctx.usdc, &ctx.token_v3)?;
     // Borsh enum Ruling::RootStands is the single variant byte 0.
     let ix = pool_ix(
         "resolve_challenge",
         (window, 0u8),
         vec![
-            AccountMeta::new_readonly(pool_pda, false),
+            AccountMeta::new(pool_pda, false),
             AccountMeta::new_readonly(ctx.vault, true),
             AccountMeta::new(root, false),
             AccountMeta::new_readonly(bond, false),
+            AccountMeta::new_readonly(victim_proof, false),
         ],
     );
     let ms_state = squads::get_multisig(&ctx.rpc, &ctx.ms).await?;
@@ -891,10 +896,12 @@ async fn resolve_false(
         "resolve_challenge",
         (window, 1u8, slash_amount, victim),
         vec![
-            AccountMeta::new_readonly(pool_pda, false),
+            AccountMeta::new(pool_pda, false),
             AccountMeta::new_readonly(ctx.vault, true),
             AccountMeta::new(root, false),
             AccountMeta::new_readonly(bond, false),
+            // R6: ruling-time proof that the victim key owns this pool-USDC ATA.
+            AccountMeta::new_readonly(victim_ata, false),
         ],
     );
     // Cross-check the serialization against a hand-built byte string — the
@@ -988,7 +995,8 @@ async fn slash_bond(
         "slash_bond",
         window,
         vec![
-            AccountMeta::new_readonly(pool_pda, false),
+            // Writable: executing the ruling releases its pending-slash amount.
+            AccountMeta::new(pool_pda, false),
             AccountMeta::new(root, false),
             AccountMeta::new(bond_vault, false),
             AccountMeta::new(bond_rec, false),
@@ -1236,7 +1244,8 @@ fn single_leaf_claim_ixs(
             Vec::<[u8; 32]>::new(),
         ),
         vec![
-            AccountMeta::new_readonly(pool_pda, false),
+            // Writable: the paid claim releases its escrow reservation.
+            AccountMeta::new(pool_pda, false),
             AccountMeta::new_readonly(*payer_and_authority, true),
             AccountMeta::new(root, false),
             AccountMeta::new(destination, false),

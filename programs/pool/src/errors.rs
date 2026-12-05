@@ -5,9 +5,12 @@ use anchor_lang::prelude::*;
 
 #[error_code]
 pub enum PoolError {
-    /// Pool is paused (admin circuit breaker) — every registry and custody
-    /// movement is refused until the multisig resumes.
-    #[msg("Pool is paused: all registry and custody movements are disabled by admin")]
+    /// Pool is paused: contributions, burns, prepay, refunds, bond funding,
+    /// root posting and claims refuse. Challenges, rulings and ruled slashes
+    /// remain available so the multisig can resolve an incident (R1).
+    #[msg(
+        "Pool is paused: custody movements and root posting are disabled; dispute resolution remains available"
+    )]
     Paused,
     /// Amount must be strictly positive — zero-value legs are noise.
     #[msg("Amount must be greater than zero")]
