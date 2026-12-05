@@ -629,10 +629,12 @@ async fn fixture() -> F {
 ///   index 1 (which flips the parity), and in its tree a second claim does
 ///   not fit the declared total either (leg 3 below shows both facts).
 /// * Fix: store the leaf count on `SettlementRoot` at posting and require
-///   `leaf_index < leaf_count` (this also kills the phantom duplicate of an
-///   odd tree's self-paired last leaf); require the walk to consume the index
-///   (`at == 0`, proof length == depth); add the sentence "a leaf verifies
-///   at exactly ONE index" with indices `2^d + i` and `u32::MAX`.
+///   `leaf_index < leaf_count`; require the walk to consume the index as
+///   well (`at == 0`, proof length == depth); add the sentence "a leaf
+///   verifies at exactly ONE index" with indices `2^d + i`, the odd tree's
+///   phantom index and `u32::MAX`. The count is the load-bearing half: leg
+///   4 shows an odd tree's self-paired last leaf verifying at the NEXT index
+///   too — below `2^depth`, where a consumed-index check alone would pass it.
 #[tokio::test]
 async fn poc_a068_high_one_leaf_verifies_at_every_index_sharing_its_low_bits_so_it_funds_many_claims()
  {
@@ -775,6 +777,54 @@ async fn poc_a068_high_one_leaf_verifies_at_every_index_sharing_its_low_bits_so_
         )
         .await,
         PAYOUT_EXCEEDS_TOTAL,
+    );
+
+    // ---- Why "the index must be fully consumed" is NOT enough of a fix. ----
+    // A FIVE-leaf tree (depth 3) pairs its last leaf with itself. That leaf
+    // then verifies at index 4 AND at index 5 — an index BELOW 2^3 that a
+    // consumed-index check would accept. Only a leaf COUNT on the root
+    // refuses it.
+    let five = [
+        f.leaf(0, USDC),
+        f.leaf(1, USDC),
+        f.leaf(2, USDC),
+        f.leaf(3, USDC),
+        f.leaf(0, 2 * USDC),
+    ];
+    let t5 = f
+        .post_tree("window 4: FIVE leaves, declared 6 USDC", 4, &five, 6 * USDC)
+        .await;
+    assert_eq!(
+        t5.proof(4)[0],
+        merkle::leaf_hash(&five[4]),
+        "the last leaf is its own sibling"
+    );
+    f.past_window(4).await;
+    lands(
+        "leaf 4 of the five-leaf tree pays at index 4",
+        f.claim(&f.deps[0], 4, &t5, 4, &aw),
+    )
+    .await;
+    let a_key = f.deps[0].pubkey();
+    lands(
+        "leaf 4 pays AGAIN at index 5 — below 2^3, so a consumed-index check would pass it",
+        f.claim_at(&f.deps[0], 4, 5, &a_key, &aw, 2 * USDC, &t5.proof(4)),
+    )
+    .await;
+    for index in [4u32, 5] {
+        let marker = common::claim_marker(f.banks(), &addrs::root(4), index)
+            .await
+            .unwrap_or_else(|| panic!("index {index} must have a marker"));
+        assert_eq!(
+            (marker.depositor, marker.amount),
+            (a_key, 2 * USDC),
+            "marker {index}"
+        );
+    }
+    assert_eq!(
+        f.vault().await,
+        5 * USDC,
+        "the self-paired leaf was paid twice"
     );
 }
 
