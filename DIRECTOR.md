@@ -126,6 +126,18 @@ the roadmap's anchor.
 | W7 | The pool can rewrite the model's answer (truncate, substitute, edit): the gateway sits between buyer and provider. | R4 (attested gateway forwards verbatim; or a second gateway sampling), canaries (fixed prompts, known answers, published on a schedule), R5 for open weights. For closed providers the buyer cannot prove it today; said so in the README and the landing. |
 | W8 | The pool can serve a cheaper model under a premium name and charge the premium rate. | **Corrected 2026-12-03 (founder):** the recount (R7) checks the count, not the model; the operator writes the receipt, so a swap that recounts under the claimed tokenizer is invisible. What narrows it: R4b with in-enclave TLS (the request provably reached the AI provider's real endpoint; what runs behind it is the provider's word), canaries (crude swaps), R5 for open weights on the supplier's own machine (commits to the weights; the only full answer), audit rights over per-model logs in every provider agreement. Receipts still carry model id and tokenizer id, for the count check, not for identity. |
 
+**The founder's rulings on the SAT-3 findings (2026-12-05; agreed in full; Session A2 encodes them as tests 13–22):**
+
+| Ruling | Decision |
+|---|---|
+| R1 (A-069) | A pause halts post_root, both claim doors, prepay, refund and fund_bond with Paused; challenge, resolve_challenge and slash_bond stay usable during a pause. |
+| R2 (A-070) | post_root refuses when the bond is below the root's declared total, and refuses a zero bond. The window length becomes a parameter before any mainnet use. |
+| R3 (A-071) | A RootStands ruling unfreezes but does not waive the window; the challenger is recorded and the backend may not challenge its own root. |
+| R4 (A-072) | A root's unpaid declared total is reserved against refunds until paid or ruled false. |
+| R5 (A-073) | One challenge per challenger per root; after a stands ruling a second challenge refuses; no challenge expiry. |
+| R6 (A-074) | At ruling time the victim may not be the backend and must own a USDC account on the pool's mint; a stuck ProvenFalse root gets no new instruction yet (follow-up). |
+| Pure fixes | A-068 leaf count on the root and a consumed-index check; A-075 slash against the live bond net of ruled amounts; A-076 zero checks; A-077 the two pins into the suite. |
+
 **Missing, on the roadmap:** multi-leaf Merkle proofs from a live settle run (SAT-2d kickoff in
 the runbook §4i); mainnet parameters (real USDC escrow, fee, window); authority rotations and
 a direct-door claim against a slashed root, neither ever run on devnet; the adversarial audit
