@@ -4,7 +4,8 @@
 
 ## Current state
 
-- **Date:** 2026-12-06 · **Spec:** v0.3 (decisions D1–D46)
+- **Date:** 2026-12-06 · **Spec:** v0.3 (decisions D1–D47)
+- **M11-D2: SECOND-ROUND IMPLEMENTATION on `m11/fix2` (2026-12-06, doctrine-suite Session B; model Kimi K3.1-Pro).** Doctrine 30/30 green on the real SBF ELF. R7–R9, the final layouts, R9 markers, expiry and legacy migration are implemented with the IDL and offline clients. Full verification, final push/CI state and one obsolete C2 counter-fixture conflict are recorded in the Session D2 entry below.
 - **M11-A3: THE SECOND ROUND OF FIXES AS FAILING TESTS on `m11/fix2-suite` (2026-12-06, doctrine-suite Session A; model kimi-k3.1-pro).** Eight appended tests (23–30) encode A-078..A-084 and founder rulings R7–R9. Test 23's two A-080 pins are GREEN by design; tests 24–30 are RED for the intended missing field, refusal or instruction. Suite head `379413354514e1a1a64610ba5642ee3b6625eeb1`; CI run [47601351385](https://github.com/Phat1911/Tributary/actions/runs/47601351385) is the intended EXPECTED RED: Rust fails only doctrine tests 24–30; the other four jobs are green. Full entry below.
 - **M11-C2: SAT-3 RE-ATTACKED AND THE AUDIT FILE CLOSED on `m11/audit-c2` (2026-12-05, doctrine-suite Session C2; model GLM 5.4).** The cc49476 fixes hold against the original surface; the re-attack adds seven PoC-backed findings — **A-080 MED** (two more program mutants pass all 22 doctrine tests: the release halves of R4 and of the A-075 fix are unpinned), **A-083 MED** (an unclaimed remainder is reserved for good, so the operator can block every renter refund at no bond risk), **A-079 MED** (a regression of invariant 8: `leaf_count` is emitted by no event), and four low (A-078, A-081, A-082, and A-084 — the upgrade hazard: an in-place upgrade bricks every legacy account and needs a migration instruction first). The audit file is closed as the kickoff authorized: the nine fixed PoCs are `#[ignore]`d with their doctrine mapping, and the three structural tests pass under the new rules without a weakened assertion. Pool set green locally: doctrine 22/22, audit file 20 green / 9 ignored. Re-attack commit `6a5a881`; head and CI in the log entry below. Nothing fixed here — findings route back through the user (step 14).
 - **M11-D: SAT-3 FIXES IMPLEMENTED on `m11/fix` (2026-12-05, doctrine-suite Session D; model kimi-k3.1-pro).** Doctrine 22/22 green; all nine exploit PoCs red for the fixed flaws; three old-doctrine audit fixtures also red without assertion edits. Implementation head `cc49476`, draft PR #8; CI and limitations in the Session D log below.
@@ -60,6 +61,38 @@
 | M12–M14 | pending | V3 — Operator network |
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
+
+### 2026-12-06 — M11-D2: the second round implemented to green (doctrine-suite Session B, step 14; model Kimi K3.1-Pro)
+
+**Scope and commits.** Branch `m11/fix2`, cut from `origin/m11/fix2-suite` `2655e10117b2e75ba7e263cda59172dbd8908cd3`. Session D2 changed product behavior and mechanical instruction builders only; no doctrine assertion was edited. The implementation, SPEC D47, and the six founder-authorized C2 PoC retirements land in separate commits. No dependency changed and DIRECTOR.md was not touched.
+
+**What changed per sentence.**
+| # | Implementation |
+|---|---|
+| 23 | The false-ruling and executed-slash releases remain intact and both pins stay green; false rulings now also release `live_declared`. |
+| 24 | `RootPosted` appends `leaf_count: u32` (68-byte body), and the event mirror reconstructs it. |
+| 25 | `resolve_challenge` requires `victim.is_on_curve()` in addition to the R6 non-backend/owner/mint checks; `m11_sync` prechecks both. |
+| 26 | `SEED_RULED = b"ruled"`; challenge reads `[SEED_RULED, root, challenger]`, and stands alone manually creates it from the explicit payer. RootFalse accepts the same accounts without creating a marker. |
+| 27 | Pause records `paused_at`; resume accumulates checked elapsed slots and clears it; posting snapshots `paused_before`. One checked `effective_window_end` function serves challenge, claim, expiry and migration validation. |
+| 28 | Permissionless `expire_root` waits for effective end + `CLAIM_GRACE_SLOTS`, releases unpaid reservation and declared bond capacity, sets terminal `Expired`, refuses repeat expiry/claims with `RootExpired`, and emits one `RootExpired`. |
+| 29 | Posting checks aggregate declared totals against bond and declared total against vault minus live reservation; `live_declared` grows at posting and leaves at false ruling/expiry. Claims shrink only the unpaid refund reservation. |
+| 30 | Admin-gated `migrate_v1` manually parses legacy prefixes, validates every supplied root, recomputes all counters, takes realloc rent from the explicit payer, goes directly 234/219 → 274/231, and returns a byte/lamport no-op on rerun. One `AccountsMigrated` event fires per success, including the no-op. |
+
+**Final layout and parameter.** Pool is 274 bytes: existing `reserved_by_roots`@234 and `pending_slash`@242, then `live_declared`@250, `total_paused_slots`@258, `paused_at`@266. SettlementRoot is 231 bytes: existing `leaf_count`@219, then `paused_before`@223. `RootStatus::Expired` is ordinal 4. `CLAIM_GRACE_SLOTS = 432_000`, documented beside `CHALLENGE_WINDOW_SLOTS` as a governed parameter-to-be before mainnet.
+
+**Test-file edits, exactly.** Shared raw builders append the R9 marker/payer/system metas and read the new fields; `m11_audit_c` builders carry the same shapes and final struct fields. Six lines in three doctrine fixture builder expressions pass the explicit challenger and fixture payer; no assertion or scenario changed. The event decoder knows the two new event names. After the first implementation run exposed that six active C2 PoCs assert the exact old flaws, the founder explicitly authorized retiring those six in their own commit, assertions byte-identical: A-078 → test 26; A-079 → 24; A-081 → 27; A-082 → 25; A-083 → 28 and 29; A-084 → 30. The two `c2_pin_*` tests, two `obs_c2_*` observations, and nine previously ignored PoCs were not touched.
+
+**IDL and offline clients.** `programs/pool/idl/pool.json` is generated with the pinned Anchor CLI 1.2.2 in the repo-documented scratch workspace. `scripts/devnet-m11` and `scripts/devnet-soak` carry the new account shapes, effective-window waits and event layouts; `m11_sync` now uses live bond net of pending slash and refuses off-curve/backend victims before spending a proposal. No devnet or mainnet call was made.
+
+**Local verification.** Fresh SBF before the run: doctrine **30/30 green**. Full pool: **85 green / 1 red / 15 ignored** = unit 9, adversarial 20, audit_session_c 9, journey 4, doctrine 30, and audit_c 13 green / 1 red / 15 ignored. The sole red is `clean_c2_counters_equal_the_balances_they_summarise_and_a_paused_dispute_strands_nothing`: its pre-R7 setup requires 10 + 4 + 1 USDC of simultaneous live roots over a 10-USDC bond, so sentence 29 correctly refuses W2 with `BondBelowRoot`. It was not rewritten or retired without authorization (AUDIT D2 routing note). `cargo fmt --all -- --check`, workspace clippy `-D warnings`, and the geoip clippy leg are green. IDL validation: 17 instructions, 16 events, 27 errors and all final fields. Both standalone ops clients compile `--locked`. Dashboard lint, typecheck and production build are green. Full-workspace and remaining CI-equivalent results are updated below where available; local green never substitutes for the pushed-head CI verdict.
+
+**Branch head and CI verdict (workflow step 8).** Implementation head **`75099748a0970e2337727013967a58e7b13f11ef`** is **pushed** on `m11/fix2` (code `fd41896`, SPEC D47 `b683598`, six-PoC retirement `7509974`), never merged; `main` was not pushed. CI run [47621835163](https://github.com/Phat1911/Tributary/actions/runs/47621835163) on that exact head is **RED only in Rust's Test step**, on `clean_c2_counters_equal_the_balances_they_summarise_and_a_paused_dispute_strands_nothing` at W2 with `BondBelowRoot`—the same pre-R7 fixture conflict described above. SBF build, fmt, both clippy legs, Dashboard, Dashboard E2E, OpenAI SDK contract and Supply chain are **GREEN**. The later PLAN head's CI verdict is stated in the session report; local green never substitutes for it.
+
+**Known limitations.** Migration accepts the ruled known-unpaused devnet input only; paused legacy accounts still need a pause-history ruling. Window and grace remain demo constants. The migration/upgrade is not executed on chain in this session. Fully paid Active roots remain in `live_declared` until false ruling or expiry, as tests 29–30 pin their declared bond capacity. The C3 re-attack must audit the six ignore mappings and the two new events.
+
+**Site restoration (workflow step 13).** No container, volume, network, database, bound port, docker-stack change or chain call was created. The session-created IDL scratch tree (1.8 GB), offline-ops check cache (1.4 GB), and disposable `/tmp` dashboard home were removed. Only small `target/d2-*` verification logs remain inside the gitignored repo target. No tool was installed into the home directory. Final process inventory and clean-worktree state are in the session report.
+
+**Fast jump.** `programs/pool/src/{lib,settlement,state,errors}.rs` · `programs/pool/tests/{common/mod.rs,m11_doctrine.rs,m11_audit_c.rs}` · `programs/pool/idl/pool.json` · `scripts/devnet-m11/src/main.rs` · `scripts/devnet-soak/src/bin/m11_sync.rs` · `SPEC.md` D47 · `AUDIT.md` A-078..A-084 · `.github/workflows/ci.yml` · `PLAN.md`.
 
 ### 2026-12-06 — M11-A3: the second round of fixes as failing tests (doctrine-suite Session A, step 14; model kimi-k3.1-pro)
 
