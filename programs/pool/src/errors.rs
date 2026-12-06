@@ -126,4 +126,10 @@ pub enum PoolError {
     /// is not owned by the victim on the pool's USDC mint.
     #[msg("Victim must not be the backend and must own a pool USDC token account")]
     VictimInvalid,
+    // ---- M11-A3 (2026-12-06): appended, unused until Session D2 ----
+    /// A-083 / R7a — the root's unpaid remainder has lapsed after its
+    /// effective challenge window plus `CLAIM_GRACE_SLOTS`; no claim or repeat
+    /// expiry may touch that terminal reservation again.
+    #[msg("Root expired after its effective challenge window and claim grace")]
+    RootExpired,
 }
