@@ -4457,12 +4457,20 @@ async fn clean_c2_a_victim_account_closed_before_the_slash_is_recreatable_and_a_
 /// and one micro-unit more refuses; when the last root settles, every
 /// micro-unit of the 20 USDC prepaid is accounted for — refunded, paid, or
 /// slashed — and both counters are zero.
+///
+/// R7b scenario (Session D2): the operator bonds 20 USDC so the 10 + 4 + 1
+/// USDC of simultaneous live roots is fully covered with headroom. After the
+/// original 15-USDC counter observation, an independent fixture-only root
+/// slashes the other 10 USDC of bond to depositor D. The three original roots
+/// still slash exactly 10 to the original victim, so every balance/counter
+/// assertion below remains byte-identical and every clean property is retained.
 #[tokio::test]
 async fn clean_c2_counters_equal_the_balances_they_summarise_and_a_paused_dispute_strands_nothing()
 {
     let mut f = fixture().await;
     f.prepay("renter prepays 20 USDC", 20 * USDC).await;
-    f.fund_bond("operator bonds 10 USDC", 10 * USDC).await;
+    f.fund_bond("operator bonds 20 USDC (R7b covers 15 live)", 20 * USDC)
+        .await;
     let w1 = f
         .post_tree("W1: [A 10 USDC]", 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
         .await;
@@ -4487,6 +4495,52 @@ async fn clean_c2_counters_equal_the_balances_they_summarise_and_a_paused_disput
         (15 * USDC, 0),
         "three live roots promise 10 + 4 + 1 USDC"
     );
+
+    // Fixture-only R7b balancing leg: after the observation above, add one
+    // more 1-USDC root (16 live <= 20 bond; 1 <= unreserved vault 5), rule it
+    // false for 10, and pay that slash to D rather than the original victim.
+    // Its false ruling releases its own reservation, and the executed slash
+    // leaves pending_slash at zero; the original roots' counters stay exact.
+    let other_victim = f.deps[3].pubkey();
+    f.post_tree(
+        "fixture: independent 1-USDC root to balance the 20-USDC bond",
+        5,
+        &[f.leaf(3, USDC)],
+        USDC,
+    )
+    .await;
+    lands(
+        "fixture: challenge the balancing root",
+        f.challenge(&f.rogue, 5),
+    )
+    .await;
+    lands(
+        "fixture: rule the balancing root false for 10 USDC to D",
+        f.send(
+            ixs::resolve_challenge(
+                &addrs::pool(),
+                &f.admin.pubkey(),
+                &addrs::root(5),
+                &addrs::bond(),
+                &f.dep_w[3],
+                &f.rogue.pubkey(),
+                &f.ctx.payer.pubkey(),
+                5,
+                ixs::Ruling::False {
+                    slash_amount: 10 * USDC,
+                    victim: &other_victim,
+                },
+            ),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    lands(
+        "fixture: execute the balancing slash, leaving 10 USDC of live bond",
+        f.slash(5, &f.dep_w[3]),
+    )
+    .await;
+
     lands("challenge W2", f.challenge(&f.rogue, 2)).await;
     lands("challenge W3", f.challenge(&f.rogue, 3)).await;
     let victim = f.victim.pubkey();
