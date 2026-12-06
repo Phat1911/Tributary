@@ -86,8 +86,9 @@ const OPERATOR_SELF_CHALLENGE: u32 = 6022;
 const RESERVED_BY_ROOT: u32 = 6023;
 const CHALLENGE_ALREADY_RULED: u32 = 6024;
 const VICTIM_INVALID: u32 = 6025;
+const ROOT_EXPIRED: u32 = 6026;
 /// The highest `PoolError` code this branch declares.
-const LAST_POOL_ERROR: u32 = VICTIM_INVALID;
+const LAST_POOL_ERROR: u32 = ROOT_EXPIRED;
 /// Anchor's framework code for an account whose bytes do not deserialize
 /// into the declared type (`ErrorCode::AccountDidNotDeserialize`).
 const ANCHOR_ACCOUNT_DID_NOT_DESERIALIZE: u32 = 3003;
@@ -122,6 +123,7 @@ const _: () = {
     assert!(E::ReservedByRoot as u32 + 6000 == RESERVED_BY_ROOT);
     assert!(E::ChallengeAlreadyRuled as u32 + 6000 == CHALLENGE_ALREADY_RULED);
     assert!(E::VictimInvalid as u32 + 6000 == VICTIM_INVALID);
+    assert!(E::RootExpired as u32 + 6000 == ROOT_EXPIRED);
 };
 
 /// A challenger's commitment to an off-chain fraud proof (recorded, never
@@ -424,12 +426,25 @@ impl F {
     }
 
     fn resolve_ix(&self, window: u64, ruling: ixs::Ruling<'_>) -> Instruction {
+        self.resolve_ix_for(&self.rogue.pubkey(), window, ruling)
+    }
+
+    /// R9 ruling shape with the marker of the root's current challenger and
+    /// the fixture fee payer as explicit marker-rent payer.
+    fn resolve_ix_for(
+        &self,
+        challenger: &Pubkey,
+        window: u64,
+        ruling: ixs::Ruling<'_>,
+    ) -> Instruction {
         ixs::resolve_challenge(
             &addrs::pool(),
             &self.admin.pubkey(),
             &addrs::root(window),
             &addrs::bond(),
             &self.victim_w,
+            challenger,
+            &self.ctx.payer.pubkey(),
             window,
             ruling,
         )
@@ -521,8 +536,12 @@ impl F {
     }
 
     async fn resolve(&self, window: u64, ruling: ixs::Ruling<'_>) -> Result<(), BanksClientError> {
-        self.send(self.resolve_ix(window, ruling), &[&self.admin])
-            .await
+        let challenger = self.root(window).await.challenger;
+        self.send(
+            self.resolve_ix_for(&challenger, window, ruling),
+            &[&self.admin],
+        )
+        .await
     }
 
     async fn slash(&self, window: u64, destination: &Pubkey) -> Result<(), BanksClientError> {
@@ -2230,6 +2249,8 @@ async fn clean_clock_boundary_a_spoofed_clock_and_the_slashed_root_gates() {
             &addrs::root(4),
             &addrs::bond(),
             &f.victim_w,
+            &f.rogue.pubkey(),
+            &f.ctx.payer.pubkey(),
             4,
             ixs::Ruling::Stands,
         );
@@ -2479,7 +2500,7 @@ async fn clean_events_rebuild_the_state_on_paths_the_doctrine_suite_never_walks(
         observed(
             &f,
             "rule W1 stands",
-            f.resolve_ix(1, ixs::Ruling::Stands),
+            f.resolve_ix_for(&challenger.pubkey(), 1, ixs::Ruling::Stands),
             &[&f.admin],
             &mut sub,
             &mut names,
@@ -3471,6 +3492,8 @@ async fn poc_c2_a082_low_r6_checks_ownership_not_spendability_a_pda_victim_passe
         &addrs::root(1),
         &addrs::bond(),
         &sink,
+        &f.rogue.pubkey(),
+        &f.ctx.payer.pubkey(),
         1,
         ixs::Ruling::False {
             slash_amount: 4 * USDC,
@@ -3706,6 +3729,9 @@ fn new_pool_bytes(f: &F, bump: u8, reserved_by_roots: u64, pending_slash: u64) -
         reserved: [0u8; 64],
         reserved_by_roots,
         pending_slash,
+        live_declared: 0,
+        total_paused_slots: 0,
+        paused_at: 0,
     };
     let mut out = <pool::Pool as Discriminator>::DISCRIMINATOR.to_vec();
     out.extend(borsh::to_vec(&value).expect("Pool serializes"));
@@ -3738,6 +3764,7 @@ fn new_root_bytes(
         paid_out: 0,
         bump,
         leaf_count,
+        paused_before: 0,
     };
     let mut out = <pool::SettlementRoot as Discriminator>::DISCRIMINATOR.to_vec();
     out.extend(borsh::to_vec(&value).expect("a root serializes"));
@@ -4365,6 +4392,8 @@ async fn clean_c2_a_victim_account_closed_before_the_slash_is_recreatable_and_a_
             &addrs::root(2),
             &addrs::bond(),
             proof,
+            &f.rogue.pubkey(),
+            &f.ctx.payer.pubkey(),
             2,
             ixs::Ruling::False {
                 slash_amount: USDC,

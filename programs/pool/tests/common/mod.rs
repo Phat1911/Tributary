@@ -197,11 +197,10 @@ pub mod addrs {
         Pubkey::find_program_address(&[pool::SEED_POOL, pool::SEED_BOND_VAULT], &program_id()).0
     }
 
-    /// A ruled-challenger marker: `[ruled, root, challenger]` (R9). The
-    /// literal is the A3 contract until Session D2 exports `SEED_RULED`.
+    /// A ruled-challenger marker: `[SEED_RULED, root, challenger]` (R9).
     pub fn ruled(root: &Pubkey, challenger: &Pubkey) -> Pubkey {
         Pubkey::find_program_address(
-            &[b"ruled", root.as_ref(), challenger.as_ref()],
+            &[pool::SEED_RULED, root.as_ref(), challenger.as_ref()],
             &program_id(),
         )
         .0
@@ -851,6 +850,8 @@ pub mod events {
         "RootChallenged",
         "ChallengeResolved",
         "BondSlashed",
+        "RootExpired",
+        "AccountsMigrated",
     ];
 
     /// One emitted event: its declared name and its fields, verbatim.
@@ -1111,6 +1112,13 @@ pub mod events {
                         },
                     );
                 }
+                "RootExpired" => {
+                    // window(8) released(8); terminal status is the mirror fact.
+                    self.status.insert(u64_at(b, 0), pool::RootStatus::Expired);
+                }
+                // The migration event carries aggregate counters, which this
+                // subscriber does not otherwise track; it changes no root status.
+                "AccountsMigrated" => {}
                 // ---- M8 events that touch no settlement mirror
                 "PoolOpened"
                 | "ContributionRecorded"
@@ -1416,18 +1424,23 @@ pub mod ixs {
                 AccountMeta::new_readonly(*challenger, true),
                 AccountMeta::new(*settlement_root, false),
                 AccountMeta::new_readonly(CLOCK_SYSVAR, false),
+                AccountMeta::new_readonly(addrs::ruled(settlement_root, challenger), false),
             ],
         )
     }
 
     /// `resolve_challenge(window, ruling)` — signer: the admin (multisig).
-    /// The final readonly account is R6's victim-owned pool-USDC proof.
+    /// R9 appends the recorded challenger's writable marker, a rent payer and
+    /// the system program after R6's readonly victim-owned pool-USDC proof.
+    #[allow(clippy::too_many_arguments)]
     pub fn resolve_challenge(
         pool: &Pubkey,
         admin: &Pubkey,
         settlement_root: &Pubkey,
         bond: &Pubkey,
         victim_token_account: &Pubkey,
+        challenger: &Pubkey,
+        payer: &Pubkey,
         window: u64,
         ruling: Ruling<'_>,
     ) -> Instruction {
@@ -1441,6 +1454,9 @@ pub mod ixs {
                 AccountMeta::new(*settlement_root, false),
                 AccountMeta::new_readonly(*bond, false),
                 AccountMeta::new_readonly(*victim_token_account, false),
+                AccountMeta::new(addrs::ruled(settlement_root, challenger), false),
+                AccountMeta::new(*payer, true),
+                AccountMeta::new_readonly(solana_system_interface::program::ID, false),
             ],
         )
     }

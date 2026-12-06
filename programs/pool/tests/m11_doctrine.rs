@@ -366,6 +366,8 @@ impl Fixture {
             &addrs::root(window),
             &addrs::bond(),
             &self.victim_wallet,
+            &self.rogue.pubkey(),
+            &self.ctx.payer.pubkey(),
             window,
             ruling,
         )
@@ -1203,6 +1205,8 @@ async fn challenge_inside_the_window_freezes_that_roots_payouts_until_the_multis
             &addrs::root(1),
             &addrs::bond(),
             &f.victim_wallet,
+            &f.rogue.pubkey(),
+            &f.ctx.payer.pubkey(),
             1,
             ixs::Ruling::Stands,
         );
@@ -2480,6 +2484,8 @@ impl Fixture {
             &addrs::root(window),
             &addrs::bond(),
             victim_token_account,
+            &self.rogue.pubkey(),
+            &self.ctx.payer.pubkey(),
             window,
             ixs::Ruling::False {
                 slash_amount,

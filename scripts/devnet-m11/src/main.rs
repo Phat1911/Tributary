@@ -246,10 +246,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // ---- Wait out the challenge window (invariant 11): no payout leaves the
     // vault until `posted_at + CHALLENGE_WINDOW_SLOTS`. posted_at is read
     // back from the root account (i64 at offset 89 of its data).
-    let posted_at = read_root_posted_at(&rpc, &root).await?;
-    let target = posted_at + CHALLENGE_WINDOW_SLOTS + WINDOW_MARGIN_SLOTS;
+    // Wait out R8's EFFECTIVE challenge window: raw posting time plus only
+    // pauses recorded after this root's paused_before snapshot.
+    let target = read_effective_window_end(&rpc, &program, &root)
+        .await?
+        .checked_add(WINDOW_MARGIN_SLOTS)
+        .ok_or("claim wait target overflow")?;
     println!(
-        "[m11] root posted at slot {posted_at} — waiting for slot {target} (challenge window + margin)…"
+        "[m11] root {root} — waiting for slot {target} (effective challenge window + margin)…"
     );
     loop {
         let now = rpc.get_slot().await?;
@@ -546,19 +550,32 @@ async fn token_balance(
     Ok(u64::from_le_bytes(b))
 }
 
-/// Reads `posted_at` (i64) back from a SettlementRoot account. Layout after
-/// the 8-byte discriminator: pool(32) window(8) merkle_root(32)
-/// total_payout(8) status(1) posted_at(8) — so posted_at sits at 8+32+8+32+8+1
-/// = offset 89.
-async fn read_root_posted_at(
+/// Reads the final Pool/root pause snapshots and mirrors the on-chain formula:
+/// `posted_at + WINDOW + (total_paused_slots - paused_before)`.
+async fn read_effective_window_end(
     rpc: &RpcClient,
+    program: &Pubkey,
     root: &Pubkey,
 ) -> Result<u64, Box<dyn std::error::Error>> {
-    let acct = rpc.get_account(root).await?;
-    let mut b = [0u8; 8];
-    b.copy_from_slice(&acct.data[89..97]);
-    let posted_at = i64::from_le_bytes(b);
-    u64::try_from(posted_at).map_err(|e| Box::new(e) as Box<dyn std::error::Error>)
+    let root_acct = rpc.get_account(root).await?;
+    let pool = Pubkey::find_program_address(&[SEED_POOL], program).0;
+    let pool_acct = rpc.get_account(&pool).await?;
+    let posted_at = i64::from_le_bytes(root_acct.data[89..97].try_into().expect("posted_at"));
+    let paused_before = i64::from_le_bytes(
+        root_acct.data[223..231]
+            .try_into()
+            .expect("final root paused_before"),
+    );
+    let total_paused = i64::from_le_bytes(
+        pool_acct.data[258..266]
+            .try_into()
+            .expect("final Pool total_paused_slots"),
+    );
+    let end = posted_at
+        .checked_add(CHALLENGE_WINDOW_SLOTS as i64)
+        .and_then(|value| total_paused.checked_sub(paused_before)?.checked_add(value))
+        .ok_or("effective challenge-window arithmetic overflow")?;
+    Ok(u64::try_from(end)?)
 }
 
 /// Lowercase hex of a 32-byte value, for printing the root.

@@ -94,6 +94,16 @@ pub struct Pool {
     /// A new false ruling is capped by `bond.amount - pending_slash`; executing
     /// a slash reduces the bond and this reservation by the same amount.
     pub pending_slash: u64,
+    /// Sum of DECLARED totals for Active and Challenged roots. Unlike
+    /// `reserved_by_roots`, claims do not shrink this bond-capacity counter;
+    /// a false ruling or expiry removes the root's whole declared total.
+    pub live_declared: u64,
+    /// Total slots spent paused across all completed pauses. A root snapshots
+    /// this value at posting so only later pauses extend its effective window.
+    pub total_paused_slots: i64,
+    /// Slot in which the current pause began, or zero while active. Resume
+    /// adds `clock.slot - paused_at` to `total_paused_slots` and clears this.
+    pub paused_at: i64,
 }
 
 /// Per-renter prepaid record — the on-chain twin of `prepaid.renter`.

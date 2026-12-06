@@ -271,8 +271,13 @@ pub mod pool_program {
         // escrow, and no false ruling has reserved any of the bond.
         pool.reserved_by_roots = 0;
         pool.pending_slash = 0;
+        pool.live_declared = 0;
+        // R8 starts with no pause history. A later root snapshots this total
+        // so only pauses after its posting extend its effective window.
+        pool.total_paused_slots = 0;
+        pool.paused_at = 0;
         // Reserved bytes start zeroed; settlement state still lives in its own
-        // PDA family (`settlement.rs`), with only the two totals cached here.
+        // PDA family (`settlement.rs`), with aggregate counters cached here.
         pool.reserved = [0u8; 64];
 
         // ---- Claim mint bootstrap: Token-2022 + NonTransferable ----
@@ -588,17 +593,35 @@ pub mod pool_program {
         Ok(())
     }
 
-    /// Admin circuit breaker — halt deposits and withdrawals. Signed by
-    /// `admin_authority` only (the multisig vault PDA on devnet).
+    /// Admin circuit breaker — halt deposits, withdrawals, posting and claims.
+    /// R8 also records the start slot so paused slots do not age live roots.
     pub fn pause(ctx: Context<AdminGate>) -> Result<()> {
-        ctx.accounts.pool.paused = true;
+        let pool = &mut ctx.accounts.pool;
+        if !pool.paused {
+            let now = i64::try_from(Clock::get()?.slot).map_err(|_| PoolError::Overflow)?;
+            require!(now > 0, PoolError::Overflow);
+            pool.paused_at = now;
+            pool.paused = true;
+        }
         emit!(PauseToggled { paused: true });
         Ok(())
     }
 
-    /// Admin circuit breaker release.
+    /// Admin circuit breaker release. Resume folds the completed pause into
+    /// the pool-wide total exactly once and clears its start marker.
     pub fn resume(ctx: Context<AdminGate>) -> Result<()> {
-        ctx.accounts.pool.paused = false;
+        let pool = &mut ctx.accounts.pool;
+        if pool.paused {
+            let now = i64::try_from(Clock::get()?.slot).map_err(|_| PoolError::Overflow)?;
+            let elapsed = now.checked_sub(pool.paused_at).ok_or(PoolError::Overflow)?;
+            require!(pool.paused_at > 0 && elapsed >= 0, PoolError::Overflow);
+            pool.total_paused_slots = pool
+                .total_paused_slots
+                .checked_add(elapsed)
+                .ok_or(PoolError::Overflow)?;
+            pool.paused_at = 0;
+            pool.paused = false;
+        }
         emit!(PauseToggled { paused: false });
         Ok(())
     }
@@ -708,21 +731,36 @@ pub mod pool_program {
             PoolError::RootExceedsVault
         );
 
-        // A-070 / R2: the operator must have real, currently live bond at
-        // least equal to the promise. Zero is checked separately so a fully
-        // slashed bond record refuses with ZeroAmount rather than BondBelowRoot.
+        let pool = &mut ctx.accounts.pool;
+        // R2 + R7b: bond capacity covers the SUM of declared totals still in
+        // the live set. Check this before the net-vault guard so an already
+        // over-bonded post names BondBelowRoot even when both ceilings fail.
         let bond = ctx.accounts.bond.amount;
         require!(bond > 0, PoolError::ZeroAmount);
-        require!(bond >= total_payout, PoolError::BondBelowRoot);
+        let live_after = pool
+            .live_declared
+            .checked_add(total_payout)
+            .ok_or(PoolError::Overflow)?;
+        require!(live_after <= bond, PoolError::BondBelowRoot);
 
-        // A-072 / R4: reserve the whole declared total until claims pay it or
-        // a false ruling releases the unpaid remainder. Checked arithmetic
-        // makes an aggregate-accounting overflow fail the transaction loudly.
-        let pool = &mut ctx.accounts.pool;
+        // Existing live roots have first claim on the vault. Preserve the
+        // original RootExceedsVault refusal above, then check the UNRESERVED
+        // remainder so aggregate reservations can never exceed real escrow.
+        let unreserved_vault = ctx
+            .accounts
+            .vault
+            .amount
+            .checked_sub(pool.reserved_by_roots)
+            .ok_or(PoolError::ReservedByRoot)?;
+        require!(total_payout <= unreserved_vault, PoolError::ReservedByRoot);
+
+        // Every counter move is checked. The two reservations intentionally
+        // differ later: claims shrink reserved_by_roots but not live_declared.
         pool.reserved_by_roots = pool
             .reserved_by_roots
             .checked_add(total_payout)
             .ok_or(PoolError::Overflow)?;
+        pool.live_declared = live_after;
 
         // The slot is where the challenge window starts; slots never
         // approach i64::MAX, but convert checked anyway (no silent wrap).
@@ -735,6 +773,9 @@ pub mod pool_program {
         // A-068: this bound distinguishes real leaves from high-bit aliases
         // and from the phantom position made by an odd level's self-pairing.
         root.leaf_count = leaf_count;
+        // R8: pauses already completed before posting must not extend this
+        // root; only growth of the pool-wide total after this snapshot counts.
+        root.paused_before = pool.total_paused_slots;
         root.status = RootStatus::Active;
         root.posted_at = posted_at;
         // Keep the historical snapshot for reconciliation; A-075 rulings use
@@ -754,6 +795,7 @@ pub mod pool_program {
             total_payout,
             bond,
             posted_at,
+            leaf_count,
         });
         Ok(())
     }
@@ -797,13 +839,19 @@ pub mod pool_program {
         // (1) Invariant 5 — the status gate FIRST: a root that is not
         //     `Active` (challenged, proven false, slashed) is FROZEN, not
         //     merely delayed — so this refusal precedes the window check.
+        // Expiry has its own terminal refusal so callers can distinguish a
+        // lapsed reservation from an ordinary frozen challenge or false root.
+        require!(
+            ctx.accounts.settlement_root.status != RootStatus::Expired,
+            PoolError::RootExpired
+        );
         require!(
             ctx.accounts.settlement_root.status == RootStatus::Active,
             PoolError::RootFrozen
         );
-        // (2) R3: stands unfreezes but NEVER waives time. Only the original
-        //     posting slot plus CHALLENGE_WINDOW_SLOTS opens this gate.
-        let window_end = ctx.accounts.settlement_root.posted_at + CHALLENGE_WINDOW_SLOTS;
+        // R3 + R8: stands never waives time, and completed pauses after
+        // posting extend the one effective end shared by every clock user.
+        let window_end = effective_window_end(&ctx.accounts.pool, &ctx.accounts.settlement_root)?;
         require!(
             ctx.accounts.clock.slot
                 >= u64::try_from(window_end).map_err(|_| PoolError::Overflow)?,
@@ -914,20 +962,31 @@ pub mod pool_program {
             ctx.accounts.challenger.key() != ctx.accounts.pool.backend_authority,
             PoolError::OperatorSelfChallenge
         );
-        // R5: after a stands ruling, the RECORDED challenger cannot pay one
-        // more fee to freeze the same root again. A different key may still
-        // challenge; no clock-based expiry is introduced here.
-        require!(
-            !(root.stands_ruled && root.challenger == ctx.accounts.challenger.key()),
-            PoolError::ChallengeAlreadyRuled
-        );
-        // Invariant 5 (complement) — inside the window ONLY. The window is
-        // `clock.slot < posted_at + CHALLENGE_WINDOW_SLOTS`; at or past it a
-        // challenge can no longer freeze the root.
-        let window_end = root.posted_at + CHALLENGE_WINDOW_SLOTS;
+        // R8: effective active-time window. This check deliberately precedes
+        // marker existence so every late challenger sees ChallengeWindowClosed.
+        let window_end = effective_window_end(&ctx.accounts.pool, root)?;
         require!(
             ctx.accounts.clock.slot < u64::try_from(window_end).map_err(|_| PoolError::Overflow)?,
             PoolError::ChallengeWindowClosed
+        );
+
+        // R9: the supplied readonly account must be the exact PDA for this
+        // root/challenger pair. Only OUR program-owned marker proves a prior
+        // stands ruling; lamports accidentally sent to a vacant PDA prove none.
+        let challenger = ctx.accounts.challenger.key();
+        let (expected_marker, _) = Pubkey::find_program_address(
+            &[SEED_RULED, root.key().as_ref(), challenger.as_ref()],
+            &crate::ID,
+        );
+        require_keys_eq!(
+            ctx.accounts.ruled_challenger.key(),
+            expected_marker,
+            anchor_lang::error::ErrorCode::ConstraintSeeds
+        );
+        require!(
+            !(root.stands_ruled && root.challenger == challenger)
+                && ctx.accounts.ruled_challenger.owner != &crate::ID,
+            PoolError::ChallengeAlreadyRuled
         );
 
         root.status = RootStatus::Challenged;
@@ -972,6 +1031,49 @@ pub mod pool_program {
             // and replay protection, never a payout-time waiver. A stand
             // slashes nothing and names no victim, so those fields are cleared.
             Ruling::RootStands => {
+                // R9: create the durable marker only for stands. This cannot be
+                // an Anchor `init` constraint on the shared account list because
+                // that would also create it on the RootFalse branch.
+                let root_key = root.key();
+                let challenger = root.challenger;
+                let (expected_marker, marker_bump) = Pubkey::find_program_address(
+                    &[SEED_RULED, root_key.as_ref(), challenger.as_ref()],
+                    &crate::ID,
+                );
+                require_keys_eq!(
+                    ctx.accounts.ruled_challenger.key(),
+                    expected_marker,
+                    anchor_lang::error::ErrorCode::ConstraintSeeds
+                );
+                require!(
+                    ctx.accounts.ruled_challenger.owner != &crate::ID,
+                    PoolError::ChallengeAlreadyRuled
+                );
+                let marker_space = 8 + RuledChallenger::INIT_SPACE;
+                let bump_seed = [marker_bump];
+                let signer_seeds: &[&[u8]] = &[
+                    SEED_RULED,
+                    root_key.as_ref(),
+                    challenger.as_ref(),
+                    &bump_seed,
+                ];
+                anchor_lang::system_program::create_account(
+                    CpiContext::new_with_signer(
+                        *ctx.accounts.system_program.key,
+                        anchor_lang::system_program::CreateAccount {
+                            from: ctx.accounts.payer.to_account_info(),
+                            to: ctx.accounts.ruled_challenger.to_account_info(),
+                        },
+                        &[signer_seeds],
+                    ),
+                    Rent::get()?.minimum_balance(marker_space),
+                    marker_space as u64,
+                    &crate::ID,
+                )?;
+                let marker = RuledChallenger { bump: marker_bump };
+                let mut data = ctx.accounts.ruled_challenger.try_borrow_mut_data()?;
+                marker.try_serialize(&mut &mut data[..])?;
+
                 root.status = RootStatus::Active;
                 root.stands_ruled = true;
                 root.ruled_slash = 0;
@@ -996,6 +1098,9 @@ pub mod pool_program {
                 // account proves that key already owns an SPL Token-v3 account
                 // on this pool's mint, so the later slash has a valid destination.
                 require!(victim != pool.backend_authority, PoolError::VictimInvalid);
+                // A-082: token-account ownership alone is insufficient because
+                // anyone can initialize an account OWNED by an unspendable PDA.
+                require!(victim.is_on_curve(), PoolError::VictimInvalid);
                 require!(
                     ctx.accounts.victim_token_account.owner == victim
                         && ctx.accounts.victim_token_account.mint == pool.usdc_mint,
@@ -1027,6 +1132,12 @@ pub mod pool_program {
                     .reserved_by_roots
                     .checked_sub(unpaid)
                     .ok_or(PoolError::Overflow)?;
+                // R7b: a false root leaves the live set, so its WHOLE declared
+                // total—not merely the unpaid part—stops consuming bond capacity.
+                pool.live_declared = pool
+                    .live_declared
+                    .checked_sub(root.total_payout)
+                    .ok_or(PoolError::Overflow)?;
 
                 root.status = RootStatus::ProvenFalse;
                 root.ruled_slash = slash_amount;
@@ -1040,6 +1151,223 @@ pub mod pool_program {
                 });
             }
         }
+        Ok(())
+    }
+
+    /// Release an Active root's unpaid remainder after its EFFECTIVE window
+    /// plus CLAIM_GRACE_SLOTS. Permissionless and terminal: a second expiry or
+    /// any later unclaimed leaf names `RootExpired`; challenged roots do not
+    /// expire because R5 gives an unanswered challenge no clock-based expiry.
+    pub fn expire_root(ctx: Context<ExpireRoot>) -> Result<()> {
+        let root = &mut ctx.accounts.settlement_root;
+        require!(root.status != RootStatus::Expired, PoolError::RootExpired);
+        require!(root.status == RootStatus::Active, PoolError::RootFrozen);
+        let (expected_root, _) =
+            Pubkey::find_program_address(&[SEED_ROOT, &root.window.to_le_bytes()], &crate::ID);
+        require_keys_eq!(
+            root.key(),
+            expected_root,
+            anchor_lang::error::ErrorCode::ConstraintSeeds
+        );
+
+        let lapse_at = effective_window_end(&ctx.accounts.pool, root)?
+            .checked_add(CLAIM_GRACE_SLOTS)
+            .ok_or(PoolError::Overflow)?;
+        let now = i64::try_from(Clock::get()?.slot).map_err(|_| PoolError::Overflow)?;
+        require!(now >= lapse_at, PoolError::ChallengeWindowOpen);
+
+        let unpaid = root
+            .total_payout
+            .checked_sub(root.paid_out)
+            .ok_or(PoolError::Overflow)?;
+        let pool = &mut ctx.accounts.pool;
+        pool.reserved_by_roots = pool
+            .reserved_by_roots
+            .checked_sub(unpaid)
+            .ok_or(PoolError::Overflow)?;
+        pool.live_declared = pool
+            .live_declared
+            .checked_sub(root.total_payout)
+            .ok_or(PoolError::Overflow)?;
+        root.status = RootStatus::Expired;
+        emit!(RootExpired {
+            window: root.window,
+            released: unpaid,
+        });
+        Ok(())
+    }
+
+    /// Migrate the known unpaused devnet-v1 Pool and every supplied legacy root
+    /// directly to the final layout. The admin is checked against manually
+    /// parsed legacy bytes; counters are sums over roots, never trusted inputs.
+    pub fn migrate_v1<'info>(
+        ctx: Context<'info, MigrateV1<'info>>,
+        leaf_counts: Vec<u32>,
+    ) -> Result<()> {
+        require!(
+            leaf_counts.len() == ctx.remaining_accounts.len(),
+            anchor_lang::error::ErrorCode::ConstraintRaw
+        );
+        require!(
+            ctx.accounts.pool.owner == &crate::ID,
+            anchor_lang::error::ErrorCode::AccountOwnedByWrongProgram
+        );
+        let pool_data = ctx.accounts.pool.try_borrow_data()?;
+        let legacy_pool = parse_legacy_pool_prefix(&pool_data)?;
+        require_keys_eq!(
+            legacy_pool.admin_authority,
+            ctx.accounts.admin_authority.key(),
+            anchor_lang::error::ErrorCode::ConstraintHasOne
+        );
+        let root_count =
+            u64::try_from(ctx.remaining_accounts.len()).map_err(|_| PoolError::Overflow)?;
+
+        // Idempotence is a true account no-op: the event is the only output.
+        // First-run leaf-count attestations cannot be rewritten by later calls.
+        if pool_data.len() == 8 + Pool::INIT_SPACE {
+            let current = Pool::try_deserialize(&mut &pool_data[..])?;
+            drop(pool_data);
+            for root in ctx.remaining_accounts {
+                require!(
+                    root.owner == &crate::ID && root.data_len() == 8 + SettlementRoot::INIT_SPACE,
+                    anchor_lang::error::ErrorCode::AccountDidNotDeserialize
+                );
+            }
+            emit!(AccountsMigrated {
+                root_count,
+                reserved_by_roots: current.reserved_by_roots,
+                pending_slash: current.pending_slash,
+                live_declared: current.live_declared,
+            });
+            return Ok(());
+        }
+        require!(
+            pool_data.len() == LEGACY_POOL_LEN,
+            anchor_lang::error::ErrorCode::AccountDidNotDeserialize
+        );
+        // No historical start slot can be invented for a paused legacy Pool.
+        require!(!legacy_pool.paused, PoolError::Paused);
+        let mut migrated_pool = Pool {
+            admin_authority: legacy_pool.admin_authority,
+            backend_authority: legacy_pool.backend_authority,
+            usdc_mint: legacy_pool.usdc_mint,
+            claim_mint: legacy_pool.claim_mint,
+            vault: legacy_pool.vault,
+            paused: legacy_pool.paused,
+            bump: legacy_pool.bump,
+            reserved: legacy_pool.reserved,
+            reserved_by_roots: 0,
+            pending_slash: 0,
+            live_declared: 0,
+            total_paused_slots: 0,
+            paused_at: 0,
+        };
+        drop(pool_data);
+
+        let mut reserved_by_roots = 0u64;
+        let mut pending_slash = 0u64;
+        let mut live_declared = 0u64;
+        for (account, leaf_count) in ctx.remaining_accounts.iter().zip(leaf_counts.iter()) {
+            require!(
+                account.owner == &crate::ID,
+                anchor_lang::error::ErrorCode::AccountOwnedByWrongProgram
+            );
+            let data = account.try_borrow_data()?;
+            require!(
+                data.len() == LEGACY_ROOT_LEN,
+                anchor_lang::error::ErrorCode::AccountDidNotDeserialize
+            );
+            let legacy = parse_legacy_root_prefix(&data)?;
+            drop(data);
+            require_keys_eq!(
+                legacy.pool,
+                ctx.accounts.pool.key(),
+                anchor_lang::error::ErrorCode::ConstraintHasOne
+            );
+            let (expected_root, _) = Pubkey::find_program_address(
+                &[SEED_ROOT, &legacy.window.to_le_bytes()],
+                &crate::ID,
+            );
+            require_keys_eq!(
+                account.key(),
+                expected_root,
+                anchor_lang::error::ErrorCode::ConstraintSeeds
+            );
+            let final_root = SettlementRoot {
+                pool: legacy.pool,
+                window: legacy.window,
+                merkle_root: legacy.merkle_root,
+                total_payout: legacy.total_payout,
+                status: legacy.status,
+                posted_at: legacy.posted_at,
+                bond: legacy.bond,
+                challenger: legacy.challenger,
+                evidence: legacy.evidence,
+                ruled_slash: legacy.ruled_slash,
+                victim: legacy.victim,
+                stands_ruled: legacy.stands_ruled,
+                paid_out: legacy.paid_out,
+                bump: legacy.bump,
+                leaf_count: *leaf_count,
+                paused_before: 0,
+            };
+            // Validate legacy timestamps through the SAME clock function the
+            // migrated instructions use; its zero pause baseline is intentional.
+            let _ = effective_window_end(&migrated_pool, &final_root)?;
+            match final_root.status {
+                RootStatus::Active | RootStatus::Challenged => {
+                    let unpaid = final_root
+                        .total_payout
+                        .checked_sub(final_root.paid_out)
+                        .ok_or(PoolError::Overflow)?;
+                    reserved_by_roots = reserved_by_roots
+                        .checked_add(unpaid)
+                        .ok_or(PoolError::Overflow)?;
+                    live_declared = live_declared
+                        .checked_add(final_root.total_payout)
+                        .ok_or(PoolError::Overflow)?;
+                }
+                RootStatus::ProvenFalse => {
+                    pending_slash = pending_slash
+                        .checked_add(final_root.ruled_slash)
+                        .ok_or(PoolError::Overflow)?;
+                }
+                RootStatus::Slashed | RootStatus::Expired => {}
+            }
+        }
+        migrated_pool.reserved_by_roots = reserved_by_roots;
+        migrated_pool.pending_slash = pending_slash;
+        migrated_pool.live_declared = live_declared;
+
+        // Preserve every legacy prefix and append only the new consensus fields.
+        for (account, leaf_count) in ctx.remaining_accounts.iter().zip(leaf_counts.iter()) {
+            realloc_with_rent(
+                &account.to_account_info(),
+                &ctx.accounts.payer.to_account_info(),
+                &ctx.accounts.system_program.to_account_info(),
+                8 + SettlementRoot::INIT_SPACE,
+            )?;
+            let mut data = account.try_borrow_mut_data()?;
+            data[LEGACY_ROOT_LEN..LEGACY_ROOT_LEN + 4].copy_from_slice(&leaf_count.to_le_bytes());
+            data[LEGACY_ROOT_LEN + 4..8 + SettlementRoot::INIT_SPACE]
+                .copy_from_slice(&0i64.to_le_bytes());
+        }
+        realloc_with_rent(
+            &ctx.accounts.pool.to_account_info(),
+            &ctx.accounts.payer.to_account_info(),
+            &ctx.accounts.system_program.to_account_info(),
+            8 + Pool::INIT_SPACE,
+        )?;
+        let mut data = ctx.accounts.pool.try_borrow_mut_data()?;
+        migrated_pool.try_serialize(&mut &mut data[..])?;
+        drop(data);
+
+        emit!(AccountsMigrated {
+            root_count,
+            reserved_by_roots,
+            pending_slash,
+            live_declared,
+        });
         Ok(())
     }
 
@@ -1119,6 +1447,62 @@ pub mod pool_program {
         });
         Ok(())
     }
+}
+
+/// Parse only the legacy Pool prefix, including its discriminator. Accepting a
+/// final account's longer byte string lets the same gate authorize a no-op rerun.
+fn parse_legacy_pool_prefix(data: &[u8]) -> Result<LegacyPoolV1> {
+    require!(
+        data.len() >= LEGACY_POOL_LEN,
+        anchor_lang::error::ErrorCode::AccountDidNotDeserialize
+    );
+    require!(
+        data[..8] == Pool::DISCRIMINATOR[..],
+        anchor_lang::error::ErrorCode::AccountDiscriminatorMismatch
+    );
+    LegacyPoolV1::deserialize(&mut &data[8..LEGACY_POOL_LEN])
+        .map_err(|_| anchor_lang::error::ErrorCode::AccountDidNotDeserialize.into())
+}
+
+/// Parse exactly the pre-leaf-count root prefix from a legacy-length account.
+fn parse_legacy_root_prefix(data: &[u8]) -> Result<LegacySettlementRootV1> {
+    require!(
+        data.len() == LEGACY_ROOT_LEN,
+        anchor_lang::error::ErrorCode::AccountDidNotDeserialize
+    );
+    require!(
+        data[..8] == SettlementRoot::DISCRIMINATOR[..],
+        anchor_lang::error::ErrorCode::AccountDiscriminatorMismatch
+    );
+    LegacySettlementRootV1::deserialize(&mut &data[8..LEGACY_ROOT_LEN])
+        .map_err(|_| anchor_lang::error::ErrorCode::AccountDidNotDeserialize.into())
+}
+
+/// Top up an account to the new size's rent minimum from the explicit payer,
+/// then grow its allocation. Existing data is retained and new bytes zeroed.
+fn realloc_with_rent<'info>(
+    account: &AccountInfo<'info>,
+    payer: &AccountInfo<'info>,
+    system_program: &AccountInfo<'info>,
+    new_len: usize,
+) -> Result<()> {
+    let required = Rent::get()?.minimum_balance(new_len);
+    let current = account.lamports();
+    if current < required {
+        let missing = required.checked_sub(current).ok_or(PoolError::Overflow)?;
+        anchor_lang::system_program::transfer(
+            CpiContext::new(
+                *system_program.key,
+                anchor_lang::system_program::Transfer {
+                    from: payer.clone(),
+                    to: account.clone(),
+                },
+            ),
+            missing,
+        )?;
+    }
+    account.resize(new_len)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

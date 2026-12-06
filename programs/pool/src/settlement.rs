@@ -140,6 +140,11 @@ pub const SEED_BOND: &[u8] = b"bond";
 /// (`[SEED_POOL, SEED_BOND_VAULT]`, authority = pool PDA).
 pub const SEED_BOND_VAULT: &[u8] = b"bond_vault";
 
+/// Seed prefix for ruled-challenger markers: `[SEED_RULED, root, challenger]`.
+/// A stands ruling creates this PDA, making "one challenge per key per root"
+/// durable instead of remembering only the latest challenger (R9).
+pub const SEED_RULED: &[u8] = b"ruled";
+
 /// How many slots a root stays challengeable, counted from the slot it was
 /// posted in: challenge is allowed while `clock.slot < posted_at + WINDOW`.
 ///
@@ -148,6 +153,12 @@ pub const SEED_BOND_VAULT: &[u8] = b"bond_vault";
 /// devnet at ~400 ms per slot); the production posture is a director call
 /// and a D-log entry, not a silent edit here.
 pub const CHALLENGE_WINDOW_SLOTS: i64 = 100;
+
+/// Slots after the effective challenge window during which leaves may claim.
+/// At that boundary a permissionless expiry releases the unpaid remainder.
+/// This demo parameter (about two days at 400 ms/slot) must become configurable
+/// through the same governance path as the challenge window before mainnet.
+pub const CLAIM_GRACE_SLOTS: i64 = 432_000;
 
 // ---------------------------------------------------------------------------
 // Enumerations
@@ -167,6 +178,9 @@ pub enum RootStatus {
     ProvenFalse,
     /// The ruled slash has executed. Terminal.
     Slashed,
+    /// The effective window and claim grace elapsed; expiry released the
+    /// unpaid reservation. Terminal, and later claims name `RootExpired`.
+    Expired,
 }
 
 /// `Ruling` travels as instruction data (borsh: variant byte, then fields),
@@ -231,6 +245,18 @@ pub struct SettlementRoot {
     /// high-bit aliases and odd-tree self-pairing from creating phantom leaves.
     /// Appended after every legacy field so existing read-back offsets stay put.
     pub leaf_count: u32,
+    /// Pool-wide paused-slot total when this root was posted. Subtracting the
+    /// snapshot from the pool's current total excludes pauses before posting.
+    pub paused_before: i64,
+}
+
+/// Durable record that one challenger's dispute was ruled to stand. Its
+/// existence is the replay guard; the bump is stored for account inspection.
+#[account]
+#[derive(InitSpace)]
+pub struct RuledChallenger {
+    /// Bump of `[SEED_RULED, root, challenger]`.
+    pub bump: u8,
 }
 
 /// Proof that leaf `leaf_index` of one root has been paid. Created by `claim`
@@ -259,6 +285,62 @@ pub struct OperatorBond {
     pub amount: u64,
     /// Bump of this PDA.
     pub bump: u8,
+}
+
+/// Devnet-v1 Pool account length, including Anchor's discriminator.
+pub const LEGACY_POOL_LEN: usize = 234;
+/// Devnet-v1 SettlementRoot length, including Anchor's discriminator.
+pub const LEGACY_ROOT_LEN: usize = 219;
+
+/// The exact Pool prefix that existed before all settlement counters. Migration
+/// parses this fixed byte range manually so Anchor need not reject legacy data.
+#[derive(AnchorDeserialize)]
+pub(crate) struct LegacyPoolV1 {
+    pub admin_authority: Pubkey,
+    pub backend_authority: Pubkey,
+    pub usdc_mint: Pubkey,
+    pub claim_mint: Pubkey,
+    pub vault: Pubkey,
+    pub paused: bool,
+    pub bump: u8,
+    pub reserved: [u8; 64],
+}
+
+/// The exact SettlementRoot prefix before `leaf_count` and `paused_before`.
+/// The supplied leaf count is an operator attestation; all other fields remain
+/// byte-for-byte as the legacy account held them.
+#[derive(AnchorDeserialize)]
+pub(crate) struct LegacySettlementRootV1 {
+    pub pool: Pubkey,
+    pub window: u64,
+    pub merkle_root: [u8; 32],
+    pub total_payout: u64,
+    pub status: RootStatus,
+    pub posted_at: i64,
+    pub bond: u64,
+    pub challenger: Pubkey,
+    pub evidence: [u8; 32],
+    pub ruled_slash: u64,
+    pub victim: Pubkey,
+    pub stands_ruled: bool,
+    pub paid_out: u64,
+    pub bump: u8,
+}
+
+/// Compute the one settlement clock used by challenge, claim, expiry and
+/// migration: active posting time plus only pauses that began after posting.
+/// Every step is checked because slot arithmetic must fail closed, never wrap.
+pub fn effective_window_end(pool: &Pool, root: &SettlementRoot) -> Result<i64> {
+    let paused_after_posting = pool
+        .total_paused_slots
+        .checked_sub(root.paused_before)
+        .ok_or(PoolError::Overflow)?;
+    let end = root
+        .posted_at
+        .checked_add(CHALLENGE_WINDOW_SLOTS)
+        .and_then(|end| end.checked_add(paused_after_posting))
+        .ok_or(PoolError::Overflow)?;
+    Ok(end)
 }
 
 // ---------------------------------------------------------------------------
@@ -474,6 +556,11 @@ pub struct Challenge<'info> {
     pub settlement_root: Account<'info, SettlementRoot>,
 
     pub clock: Sysvar<'info, Clock>,
+
+    /// CHECK: Possibly-vacant R9 marker for THIS challenger. The handler checks its
+    /// derived address and owner only after the effective-window gate, so a
+    /// late challenge consistently reports `ChallengeWindowClosed`.
+    pub ruled_challenger: UncheckedAccount<'info>,
 }
 
 /// Accounts for `resolve_challenge` — the MULTISIG RULES. `has_one =
@@ -508,6 +595,19 @@ pub struct ResolveChallenge<'info> {
     /// later permissionless slash moves the funds. Handler checks return
     /// `VictimInvalid` for a backend victim, wrong owner, or wrong mint.
     pub victim_token_account: Account<'info, TokenAccount>,
+
+    /// CHECK: R9 marker for the ROOT'S recorded challenger. It is unchecked here
+    /// because only the stands branch creates it; a false ruling accepts the
+    /// same account shape without initializing the marker.
+    #[account(mut)]
+    pub ruled_challenger: UncheckedAccount<'info>,
+
+    /// Separate rent payer for a stands ruling's marker. It need not be admin.
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    /// Used only on the stands branch to create the ruled-challenger PDA.
+    pub system_program: Program<'info, System>,
 }
 
 /// Accounts for `slash_bond` — EXECUTES a ruling that already exists. No
@@ -556,6 +656,40 @@ pub struct SlashBond<'info> {
     pub token_program: Program<'info, Token>,
 }
 
+/// Accounts for `expire_root`: a permissionless crank with no instruction
+/// signer. The transaction's fee payer is irrelevant to program authority.
+#[derive(Accounts)]
+pub struct ExpireRoot<'info> {
+    /// Expiry releases both the unpaid escrow reservation and declared bond capacity.
+    #[account(mut, seeds = [SEED_POOL], bump = pool.bump)]
+    pub pool: Account<'info, Pool>,
+
+    /// `has_one` binds the root to this pool; the handler also re-derives its
+    /// window PDA because this instruction deliberately takes no window argument.
+    #[account(mut, has_one = pool)]
+    pub settlement_root: Account<'info, SettlementRoot>,
+}
+
+/// Fixed accounts for `migrate_v1`; legacy roots follow as remaining accounts.
+/// The Pool is unchecked so its legacy prefix can be parsed before realloc.
+#[derive(Accounts)]
+pub struct MigrateV1<'info> {
+    /// CHECK: Writable singleton, address-checked here and owner/discriminator-checked
+    /// manually in the handler before any account is changed.
+    #[account(mut, seeds = [SEED_POOL], bump)]
+    pub pool: UncheckedAccount<'info>,
+
+    /// Manual `has_one` against the parsed legacy Pool returns Anchor's existing
+    /// `ConstraintHasOne` (2001), without requiring the new layout first.
+    pub admin_authority: Signer<'info>,
+
+    /// Explicit source of every realloc's additional rent-exempt lamports.
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
+}
+
 // ---------------------------------------------------------------------------
 // Events — invariant 8's whole point: a subscriber that reads ONLY these
 // rebuilds every settlement account. Each carries its POST-instruction
@@ -579,6 +713,9 @@ pub struct RootPosted {
     pub total_payout: u64,
     pub bond: u64,
     pub posted_at: i64,
+    /// A-079: the index bound is consensus state and therefore belongs in
+    /// the event stream as well as in the root account.
+    pub leaf_count: u32,
 }
 
 /// One leaf was paid. A subscriber counts these to rebuild the markers and
@@ -618,6 +755,24 @@ pub struct BondSlashed {
     pub amount: u64,
     pub victim: Pubkey,
     pub bond_after: u64,
+}
+
+/// A root left the live set through the claim-grace exit. `released` is the
+/// exact unpaid micro-USDC returned to the refundable vault remainder.
+#[event]
+pub struct RootExpired {
+    pub window: u64,
+    pub released: u64,
+}
+
+/// Legacy accounts reached the final layout and their aggregate counters were
+/// recomputed from the supplied roots. Also emitted on the idempotent no-op.
+#[event]
+pub struct AccountsMigrated {
+    pub root_count: u64,
+    pub reserved_by_roots: u64,
+    pub pending_slash: u64,
+    pub live_declared: u64,
 }
 
 // ---------------------------------------------------------------------------
@@ -993,6 +1148,7 @@ mod tests {
                 total_payout: 5u64,
                 bond: 6u64,
                 posted_at: 7i64,
+                leaf_count: 8u32,
             },
             [
                 &3u64.to_le_bytes(),
@@ -1000,6 +1156,7 @@ mod tests {
                 &5u64.to_le_bytes(),
                 &6u64.to_le_bytes(),
                 &7i64.to_le_bytes(),
+                &8u32.to_le_bytes(),
             ]
         );
         pinned!(
