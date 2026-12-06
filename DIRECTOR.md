@@ -137,6 +137,9 @@ the roadmap's anchor.
 | R5 (A-073) | One challenge per challenger per root; after a stands ruling a second challenge refuses; no challenge expiry. |
 | R6 (A-074) | At ruling time the victim may not be the backend and must own a USDC account on the pool's mint; a stuck ProvenFalse root gets no new instruction yet (follow-up). |
 | Pure fixes | A-068 leaf count on the root and a consumed-index check; A-075 slash against the live bond net of ruled amounts; A-076 zero checks; A-077 the two pins into the suite. |
+| R7 (A-083, agreed 2026-12-06) | (a) A root's unpaid remainder lapses: after the effective window end plus CLAIM_GRACE_SLOTS a permissionless expire_root releases it to the refundable pool, and later claims refuse with RootExpired. (b) A new root may not exceed the vault minus the live reservation (ReservedByRoot), and live promises may not exceed the bond (BondBelowRoot). |
+| R8 (A-081, agreed 2026-12-06) | A pause freezes the challenge window: effective end = posted_at + window + (total_paused_slots − root.paused_before). Challenge, claim, lapse and expiry all use it. |
+| R9 (A-078, agreed 2026-12-06) | One challenge per challenger per root: a stands ruling creates a ruled-challenger marker; the same key's next challenge on that root refuses with ChallengeAlreadyRuled. |
 
 **Missing, on the roadmap:** multi-leaf Merkle proofs from a live settle run (SAT-2d kickoff in
 the runbook §4i); mainnet parameters (real USDC escrow, fee, window); authority rotations and
