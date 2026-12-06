@@ -6648,3 +6648,159 @@ async fn obs_c3_aa_a_paused_legacy_pool_refuses_migration_and_the_new_program_ca
     );
     assert_eq!(f.vault().await, 10 * USDC, "and the escrow did not move");
 }
+
+// ===========================================================================
+// A-088 — MED — item AD (the suite, recursively): three release paths of the
+// second round are unpinned. PINS: green on the real ELF, red on a named
+// mutant of it.
+// ===========================================================================
+
+/// **A-088 pin 1 (red on mutant m7): an expired root frees its DECLARED
+/// bond capacity for the next root.** D47 R7: `expire_root` "releases its
+/// unpaid refund reservation and its declared bond capacity". Sentence 28
+/// reads only `reserved_by_roots`; a program that forgets the declared
+/// half passes it — and then every lapsed root eats bond capacity for
+/// good, until the operator can post nothing.
+#[tokio::test]
+async fn c3_pin_expiry_frees_the_declared_bond_capacity_for_the_next_root() {
+    const LABEL: &str = "A-088 pin 1 (mutant m7)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    f.post_tree(LABEL, 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+    let other = merkle::Tree::new(&[f.leaf(1, 10 * USDC)]);
+    let step = "while the root is live, the bond is fully spoken for";
+    code(
+        step,
+        &refused(
+            step,
+            f.send(f.post_ix(2, other.root(), 10 * USDC, 1), &[&f.backend]),
+        )
+        .await,
+        BOND_BELOW_ROOT,
+    );
+    // The lapse comes and nobody claims a micro-unit of the root.
+    c3_warp(&mut f, posted_at + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE);
+    lands(
+        "expire_root releases the whole unpaid root",
+        c3_expire(&f, 1),
+    )
+    .await;
+    assert_eq!(
+        c3_pool(&f).await.live_declared,
+        0,
+        "the declared total left the live set"
+    );
+    lands(
+        "the SAME post lands at once: the expired root's capacity is free",
+        f.send(f.post_ix(2, other.root(), 10 * USDC, 1), &[&f.backend]),
+    )
+    .await;
+}
+
+/// **A-088 pin 2 (red on mutant m8): a false ruling frees its DECLARED
+/// bond capacity for the next root.** D47 R7b speaks of "live promises";
+/// a root ruled false is no longer one, and `Pool.live_declared`'s own doc
+/// says "a false ruling or expiry removes the root's whole declared total".
+/// No sentence posts after a false ruling, so a program that forgets the
+/// release passes all thirty — and then every false root eats bond
+/// capacity for good, on top of the slash.
+#[tokio::test]
+async fn c3_pin_a_false_ruling_frees_the_declared_bond_capacity_for_the_next_root() {
+    const LABEL: &str = "A-088 pin 2 (mutant m8)";
+    let f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    f.post_tree(LABEL, 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
+        .await;
+    let other = merkle::Tree::new(&[f.leaf(1, 10 * USDC)]);
+    lands("challenge W1", f.challenge(&f.rogue, 1)).await;
+    let step = "before the ruling the bond is fully spoken for";
+    code(
+        step,
+        &refused(
+            step,
+            f.send(f.post_ix(2, other.root(), 10 * USDC, 1), &[&f.backend]),
+        )
+        .await,
+        BOND_BELOW_ROOT,
+    );
+    let victim = f.victim.pubkey();
+    lands(
+        "rule W1 FALSE for zero, so the bond itself does not shrink",
+        f.resolve(
+            1,
+            ixs::Ruling::False {
+                slash_amount: 0,
+                victim: &victim,
+            },
+        ),
+    )
+    .await;
+    assert_eq!(f.bond().await, 10 * USDC);
+    assert_eq!(
+        c3_pool(&f).await.live_declared,
+        0,
+        "the false root's declared total left the live set"
+    );
+    lands(
+        "the next root takes the whole bond at once",
+        f.send(f.post_ix(2, other.root(), 10 * USDC, 1), &[&f.backend]),
+    )
+    .await;
+}
+
+/// **A-088 pin 3 (red on mutant m9): a pause COMPLETED before a root is
+/// posted does not extend that root's window.** D47 R8: "only pauses after
+/// its posting extend its effective window" — the whole point of the
+/// `paused_before` snapshot. Sentence 27 pauses after posting only, so a
+/// program that never snapshots passes all thirty — and then every past
+/// pause delays every later root's payout and lapse, for good.
+#[tokio::test]
+async fn c3_pin_a_pause_completed_before_posting_does_not_extend_the_new_roots_window() {
+    const LABEL: &str = "A-088 pin 3 (mutant m9)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    c3_toggle(&f, "pause").await;
+    let paused_at = c3_pool(&f).await.paused_at;
+    c3_warp(&mut f, paused_at + 1_000);
+    c3_toggle(&f, "resume").await;
+    assert_eq!(c3_pool(&f).await.total_paused_slots, 1_000);
+
+    // Three roots posted AFTER the completed pause share one posting slot.
+    let tree1 = f
+        .post_tree(LABEL, 1, &[f.leaf(0, 4 * USDC)], 4 * USDC)
+        .await;
+    f.post_tree(LABEL, 2, &[f.leaf(1, 3 * USDC)], 3 * USDC)
+        .await;
+    f.post_tree(LABEL, 3, &[f.leaf(2, 3 * USDC)], 3 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+    assert_eq!(
+        f.root(1).await.paused_before,
+        1_000,
+        "the new root snapshots the pause history behind it"
+    );
+    let raw_end = posted_at + pool::CHALLENGE_WINDOW_SLOTS;
+    c3_warp(&mut f, raw_end - 1);
+    lands(
+        "control: one slot before the raw end a challenge still lands",
+        f.challenge(&f.rogue, 3),
+    )
+    .await;
+    c3_warp(&mut f, raw_end);
+    lands(
+        "A is paid at the RAW window end: the old pause does not count",
+        f.claim(&f.deps[0], 1, &tree1, 0, &f.dep_w[0]),
+    )
+    .await;
+    let step = "and the window is shut at the raw end: no challenge attaches";
+    code(
+        step,
+        &refused(step, f.challenge(&f.rogue, 2)).await,
+        CHALLENGE_WINDOW_CLOSED,
+    );
+}
