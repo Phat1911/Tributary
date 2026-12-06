@@ -2943,6 +2943,7 @@ async fn freeze_round(f: &mut F, who: &Keypair, round: usize) -> u64 {
 ///   invariant-3 shape) — or restate the sentence as what is implemented
 ///   ("a challenger may not challenge twice in a row").
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine test 26"]
 async fn poc_c2_a078_low_two_alternating_keys_refreeze_a_root_r5_binds_only_the_last_challenger() {
     let mut f = fixture().await;
     f.prepay("renter prepays 10 USDC", 10 * USDC).await;
@@ -3083,6 +3084,7 @@ async fn root_posted_body(leaf_count: u32) -> (Vec<u8>, u32) {
 ///   the client decoders in `scripts/devnet-*` read fixed offsets), and
 ///   add it to the test-8 mirror and the test-7 snapshot.
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine test 24"]
 async fn poc_c2_a079_med_leaf_count_is_written_but_never_emitted_so_two_different_roots_share_one_event_stream()
  {
     let (body_honest, on_chain_honest) = root_posted_body(2).await;
@@ -3314,6 +3316,7 @@ async fn c2_pin_an_executed_slash_frees_its_capacity_for_the_next_ruling() {
 ///   incident runbook challenges every live root BEFORE pausing". Today
 ///   neither sentence exists.
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine test 27"]
 async fn poc_c2_a081_low_a_pause_does_not_stop_the_clock_a_root_posted_before_it_pays_on_resume() {
     let mut f = fixture().await;
     f.prepay("renter prepays 10 USDC", 10 * USDC).await;
@@ -3470,6 +3473,7 @@ async fn poc_c2_a081_low_a_pause_does_not_stop_the_clock_a_root_posted_before_it
 ///   (`require!(victim.is_on_curve(), VictimInvalid)`), or state that a PDA
 ///   victim is intended (a treasury) and add the sentence.
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine test 25"]
 async fn poc_c2_a082_low_r6_checks_ownership_not_spendability_a_pda_victim_passes_and_the_slash_sinks()
  {
     let f = fixture().await;
@@ -3600,6 +3604,7 @@ async fn poc_c2_a082_low_r6_checks_ownership_not_spendability_a_pda_victim_passe
 ///   and `Σ live totals <= bond`) — plus a sentence for what a
 ///   never-claimed remainder is.
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine tests 28 and 29"]
 async fn poc_c2_a083_med_an_unclaimed_remainder_is_reserved_for_good_and_the_counter_can_exceed_the_vault()
  {
     let mut f = fixture().await;
@@ -3828,6 +3833,7 @@ async fn plant_legacy(f: &mut F, address: &Pubkey, new_layout: &[u8], appended: 
 ///   is reachable until an upgrade is attempted — and the next devnet step
 ///   is an upgrade.
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine test 30"]
 async fn poc_c2_a084_low_an_in_place_upgrade_bricks_legacy_accounts_and_a_zeroed_migration_reopens_a072()
  {
     let mut f = fixture().await;
