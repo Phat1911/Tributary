@@ -141,6 +141,11 @@ the roadmap's anchor.
 | R7 (A-083, agreed 2026-12-06) | (a) A root's unpaid remainder lapses: after the effective window end plus CLAIM_GRACE_SLOTS a permissionless expire_root releases it to the refundable pool, and later claims refuse with RootExpired. (b) A new root may not exceed the vault minus the live reservation (ReservedByRoot), and live promises may not exceed the bond (BondBelowRoot). |
 | R8 (A-081, agreed 2026-12-06) | A pause freezes the challenge window: effective end = posted_at + window + (total_paused_slots − root.paused_before). Challenge, claim, lapse and expiry all use it. |
 | R9 (A-078, agreed 2026-12-06) | One challenge per challenger per root: a stands ruling creates a ruled-challenger marker; the same key's next challenge on that root refuses with ChallengeAlreadyRuled. |
+| R10 (A-085, agreed 2026-12-06) | The per-challenger marker account is dropped. The root keeps its last-ruled-challenger field and gains one byte, ruled_rounds: each stands ruling increments it; at three the root is final and every further challenge refuses with ChallengeAlreadyRuled, whoever signs it. (The 33-byte array was considered and declined: exactness is not needed, the cap is.) |
+| R11 (A-086, agreed 2026-12-06) | One clock for every reader: the effective end counts the pause in progress as well as completed pauses; expire_root refuses Paused; nothing lapses during a pause. |
+| R12 (C3 item X, agreed 2026-12-06) | A stands ruling extends the root's lapse by the slots its challenge was pending (the root records challenged_at). |
+| R13 (C3 item Y, agreed 2026-12-06) | A root leaves the live set when fully paid: live_declared releases its declared total the moment paid_out reaches total_payout. |
+| Pure fixes, round three | migrate_v1 refuses a duplicated root and its rerun migrates legacy-size roots and skips final-size ones (resumable); a no-op pause or resume emits no event; C3's three pins become sentences; the ops scripts learn expire_root and migrate_v1 and the one clock. |
 
 **Missing, on the roadmap:** multi-leaf Merkle proofs from a live settle run (SAT-2d kickoff in
 the runbook §4i); mainnet parameters (real USDC escrow, fee, window); authority rotations and
