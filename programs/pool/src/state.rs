@@ -64,9 +64,9 @@ pub struct Pool {
     /// Cached vault address for cheap reads/mirroring (derivable from
     /// seeds; stored so external tooling reads ONE account to know everything).
     pub vault: Pubkey,
-    /// Circuit breaker: when true, deposits and withdrawals are refused.
-    /// Admin-only toggle — an operator incident response lever, and the
-    /// same lever M11's challenge window will use during disputes.
+    /// Circuit breaker: when true, deposits, withdrawals, root posting and
+    /// claims are refused. Dispute resolution and ruled slashes stay usable.
+    /// Admin-only toggle — an operator incident response lever.
     pub paused: bool,
     /// Bump of the `Pool` PDA itself (needed to sign CPIs as the pool).
     pub bump: u8,
@@ -76,8 +76,9 @@ pub struct Pool {
     /// singleton cannot hold a root per window. The challenge-window length
     /// is a published constant
     /// (`settlement::CHALLENGE_WINDOW_SLOTS`), not an argument. This space
-    /// stays available for parameters a multisig vote would set; the
-    /// account layout itself is unchanged and is not to be redesigned.
+    /// stays available for parameters a multisig vote would set. The Session D
+    /// counters below are appended after every legacy field; upgrading an
+    /// existing deployment still needs an explicit account-migration plan.
     ///
     /// Rule-8 guardrail (director-approved 2026-10-31): if the operator fee
     /// band ever goes on-chain, it lands HERE behind a multisig vote — and
@@ -85,6 +86,14 @@ pub struct Pool {
     /// additionally requires explicit user approval + a D-log entry.
     #[max_len(64)]
     pub reserved: [u8; 64],
+    /// Micro-USDC still promised by Active or Challenged roots. Posting adds
+    /// the declared total; each claim releases what it pays; a false ruling
+    /// releases the unpaid remainder. Both refund doors preserve this amount.
+    pub reserved_by_roots: u64,
+    /// Micro-USDC of bond already ruled to ProvenFalse roots but not yet paid.
+    /// A new false ruling is capped by `bond.amount - pending_slash`; executing
+    /// a slash reduces the bond and this reservation by the same amount.
+    pub pending_slash: u64,
 }
 
 /// Per-renter prepaid record — the on-chain twin of `prepaid.renter`.

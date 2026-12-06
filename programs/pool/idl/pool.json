@@ -4,6 +4,7 @@
     "name": "pool_program",
     "version": "0.1.4",
     "spec": "0.1.0",
+    "description": "Tributary root-pool custody program (devnet): USDC escrow vault + non-transferable claim registry (SPEC §12, M8).",
     "repository": "https://github.com/Phat1911/Tributary"
   },
   "docs": [
@@ -264,8 +265,8 @@
         "`depositor`'s own key — anything else is `ExitAuthority`) and the",
         "destination must be owned by `depositor`; invariant 5 — a root that",
         "is not `Active` refuses with `RootFrozen`; invariant 11 — a root",
-        "whose challenge window is still open refuses with",
-        "`ChallengeWindowOpen`, unless the multisig ruled it stands; invariant",
+        "whose ORIGINAL challenge window is still open refuses with",
+        "`ChallengeWindowOpen`, even after a stands ruling (R3); invariant",
         "12 — a claim that would push `paid_out` past `total_payout` refuses",
         "with `PayoutExceedsTotal`. Emits `ClaimPaid`.",
         "",
@@ -289,6 +290,11 @@
       "accounts": [
         {
           "name": "pool",
+          "docs": [
+            "Mutable because every paid leaf releases its amount from the pool's",
+            "root reservation; the pause and two-door checks read the same account."
+          ],
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -911,8 +917,10 @@
         "`RootExceedsVault` and NOTHING is created or moved; invariant 7 — a",
         "second root for the same window dies at account creation (the",
         "`SettlementRoot` PDA is plain `init`), so roots are append-only.",
-        "A fresh root starts `Active` with `stands_ruled = false` and",
-        "`paid_out = 0` (invariants 11 and 12 read both). Emits `RootPosted`."
+        "A fresh root stores `leaf_count` for exact index binding (A-068),",
+        "requires a nonzero total and bond with `bond >= total_payout` (R2),",
+        "reserves the total against refunds (R4), and starts `Active` with",
+        "`stands_ruled = false` and `paid_out = 0`. Emits `RootPosted`."
       ],
       "discriminator": [
         154,
@@ -927,6 +935,10 @@
       "accounts": [
         {
           "name": "pool",
+          "docs": [
+            "Mutable because posting reserves its declared total against refunds."
+          ],
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1082,6 +1094,10 @@
         {
           "name": "total_payout",
           "type": "u64"
+        },
+        {
+          "name": "leaf_count",
+          "type": "u32"
         }
       ]
     },
@@ -1521,14 +1537,14 @@
       "name": "resolve_challenge",
       "docs": [
         "The multisig rules on a challenge. `Ruling::RootStands` returns the",
-        "root to `Active` and sets `stands_ruled` — the ruling waives the rest",
-        "of the challenge window (invariant 11); `Ruling::RootFalse {",
-        "slash_amount, victim }` marks it `ProvenFalse` and records the exact",
-        "slash and the victim.",
+        "root to `Active` and records `stands_ruled` WITHOUT waiving the original",
+        "window (R3); `Ruling::RootFalse { slash_amount, victim }` marks it",
+        "`ProvenFalse`, validates the victim's readonly token account, and records",
+        "the exact slash.",
         "",
-        "Doctrine: invariant 6 — a ruling may not exceed the bond that backs",
-        "the root (`SlashExceedsBond`); a ruling that the root stands",
-        "slashes nothing, ever. Emits `ChallengeResolved`."
+        "Doctrine: a false ruling may not exceed LIVE bond net of pending rulings",
+        "(`SlashExceedsBond`, A-075), releases its unpaid root reservation (R4),",
+        "and adds to pending slash; stands slashes nothing. Emits `ChallengeResolved`."
       ],
       "discriminator": [
         81,
@@ -1543,6 +1559,11 @@
       "accounts": [
         {
           "name": "pool",
+          "docs": [
+            "Mutable because a false ruling reserves its slash and releases the",
+            "root's unpaid payout reservation atomically with the status change."
+          ],
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1605,7 +1626,8 @@
         {
           "name": "bond",
           "docs": [
-            "Read here so the handler can refuse a ruling larger than the bond."
+            "Read here so the handler can refuse a ruling larger than the live bond",
+            "net of other pending rulings."
           ],
           "pda": {
             "seeds": [
@@ -1629,6 +1651,15 @@
               }
             ]
           }
+        },
+        {
+          "name": "victim_token_account",
+          "docs": [
+            "R6 proof of a payable victim. Readonly: the ruling only verifies that",
+            "this Token-v3 account is owned by `victim` on the pool's USDC mint; the",
+            "later permissionless slash moves the funds. Handler checks return",
+            "`VictimInvalid` for a backend victim, wrong owner, or wrong mint."
+          ]
         }
       ],
       "args": [
@@ -1836,6 +1867,10 @@
       "accounts": [
         {
           "name": "pool",
+          "docs": [
+            "Mutable because executing a ruling releases its pending-slash amount."
+          ],
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -2324,6 +2359,31 @@
       "code": 6020,
       "name": "PayoutExceedsTotal",
       "msg": "Claim would pay out more than the root's declared total"
+    },
+    {
+      "code": 6021,
+      "name": "BondBelowRoot",
+      "msg": "Root declared total exceeds the operator bond"
+    },
+    {
+      "code": 6022,
+      "name": "OperatorSelfChallenge",
+      "msg": "The backend may not challenge its own root"
+    },
+    {
+      "code": 6023,
+      "name": "ReservedByRoot",
+      "msg": "Refund would spend USDC reserved by a live settlement root"
+    },
+    {
+      "code": 6024,
+      "name": "ChallengeAlreadyRuled",
+      "msg": "This challenger's challenge on the root was already ruled"
+    },
+    {
+      "code": 6025,
+      "name": "VictimInvalid",
+      "msg": "Victim must not be the backend and must own a pool USDC token account"
     }
   ],
   "types": [
@@ -2672,9 +2732,9 @@
           {
             "name": "paused",
             "docs": [
-              "Circuit breaker: when true, deposits and withdrawals are refused.",
-              "Admin-only toggle — an operator incident response lever, and the",
-              "same lever M11's challenge window will use during disputes."
+              "Circuit breaker: when true, deposits, withdrawals, root posting and",
+              "claims are refused. Dispute resolution and ruled slashes stay usable.",
+              "Admin-only toggle — an operator incident response lever."
             ],
             "type": "bool"
           },
@@ -2694,8 +2754,9 @@
               "singleton cannot hold a root per window. The challenge-window length",
               "is a published constant",
               "(`settlement::CHALLENGE_WINDOW_SLOTS`), not an argument. This space",
-              "stays available for parameters a multisig vote would set; the",
-              "account layout itself is unchanged and is not to be redesigned.",
+              "stays available for parameters a multisig vote would set. The Session D",
+              "counters below are appended after every legacy field; upgrading an",
+              "existing deployment still needs an explicit account-migration plan.",
               "",
               "Rule-8 guardrail (director-approved 2026-10-31): if the operator fee",
               "band ever goes on-chain, it lands HERE behind a multisig vote — and",
@@ -2708,6 +2769,24 @@
                 64
               ]
             }
+          },
+          {
+            "name": "reserved_by_roots",
+            "docs": [
+              "Micro-USDC still promised by Active or Challenged roots. Posting adds",
+              "the declared total; each claim releases what it pays; a false ruling",
+              "releases the unpaid remainder. Both refund doors preserve this amount."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pending_slash",
+            "docs": [
+              "Micro-USDC of bond already ruled to ProvenFalse roots but not yet paid.",
+              "A new false ruling is capped by `bond.amount - pending_slash`; executing",
+              "a slash reduces the bond and this reservation by the same amount."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -2994,7 +3073,7 @@
             "name": "total_payout",
             "docs": [
               "Sum of the leaf amounts, as attested by the operator. Checked against",
-              "the vault at posting (invariant 1)."
+              "the vault and the live bond at posting (invariants 1 and 15)."
             ],
             "type": "u64"
           },
@@ -3019,8 +3098,8 @@
           {
             "name": "bond",
             "docs": [
-              "The operator bond backing THIS root, snapshotted at posting. A later",
-              "ruling may not slash more than this (invariant 6)."
+              "The operator bond backing THIS root, snapshotted at posting for",
+              "reconciliation. Rulings instead use live bond net of pending slashes."
             ],
             "type": "u64"
           },
@@ -3062,8 +3141,8 @@
             "name": "stands_ruled",
             "docs": [
               "True once the multisig has ruled the LATEST challenge (if any) to",
-              "stand: that ruling waives the rest of the challenge window for this",
-              "root (invariant 11). `challenge` clears it."
+              "stand. This records the ruling and blocks that challenger's replay;",
+              "it never waives the window (R3). A different key's challenge clears it."
             ],
             "type": "bool"
           },
@@ -3081,6 +3160,16 @@
               "Bump of this PDA."
             ],
             "type": "u8"
+          },
+          {
+            "name": "leaf_count",
+            "docs": [
+              "Number of leaves committed by this tree. A claim's index must be below",
+              "this bound; together with the fully-consumed proof walk this prevents",
+              "high-bit aliases and odd-tree self-pairing from creating phantom leaves.",
+              "Appended after every legacy field so existing read-back offsets stay put."
+            ],
+            "type": "u32"
           }
         ]
       }

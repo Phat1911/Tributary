@@ -88,6 +88,12 @@ impl Tree {
         self.leaves.iter().map(|leaf| leaf.amount).sum()
     }
 
+    /// Number of leaves, sent with the root so on-chain claims can reject
+    /// out-of-tree indices and odd-tree self-pair aliases (A-068).
+    pub fn leaf_count(&self) -> u32 {
+        u32::try_from(self.leaves.len()).expect("a settlement tree fits the u32 wire field")
+    }
+
     /// The root to hand to `post_root`.
     pub fn root(&self) -> [u8; 32] {
         self.levels.last().expect("at least the leaf level")[0]
