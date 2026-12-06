@@ -121,9 +121,9 @@ const ANCHOR_INSTRUCTION_FALLBACK_NOT_FOUND: u32 = 101;
 const ANCHOR_CONSTRAINT_HAS_ONE: u32 = 2001;
 /// Anchor cannot deserialize a legacy account into the current layout.
 const ANCHOR_ACCOUNT_DID_NOT_DESERIALIZE: u32 = 3003;
-/// R7a fixes the demo grace at 100 slots for this round. It becomes a pool
-/// parameter before mainnet, separately from this executable spec.
-const CLAIM_GRACE_SLOTS: i64 = 100;
+/// R7a fixes the grace at 432,000 slots for this round (about two days at
+/// 400 ms per slot). It becomes a pool parameter before mainnet.
+const CLAIM_GRACE_SLOTS: i64 = 432_000;
 /// SPL Token's `TokenError::OwnerMismatch` — variant 4, a stable public
 /// constant of the Token program (spl-token-interface 2.0.0 `error.rs`).
 const TOKEN_OWNER_MISMATCH: u32 = 4;
@@ -3743,9 +3743,10 @@ fn effective_window_end(posted_at: i64, paused_after_posting: i64) -> i64 {
 /// claim with `ChallengeWindowOpen` before the effective end and pays at it.**
 /// Thus a long pause cannot make either pre-pause root unchallengeable.
 ///
-/// Final layout pinned here: Pool appends `total_paused_slots: i64` and
-/// `paused_at: i64`; every root appends `paused_before: i64`. The effective end
-/// is `posted_at + CHALLENGE_WINDOW_SLOTS + total_paused_slots - paused_before`.
+/// Final layout pinned here: Pool appends `live_declared: u64` after
+/// `pending_slash`, then `total_paused_slots: i64` and `paused_at: i64`; every
+/// root appends `paused_before: i64`. The effective end is
+/// `posted_at + CHALLENGE_WINDOW_SLOTS + total_paused_slots - paused_before`.
 /// Existing pause/resume account lists do not grow: their handlers read
 /// `Clock::get()`. Sentence 28 applies this same end to the lapse clock.
 // RED on main at 4f077d7: after resume the raw 100-slot window is long past,
@@ -3797,10 +3798,14 @@ async fn a_pause_freezes_the_effective_challenge_window_for_challenges_claims_an
     assert_eq!(f.root(1).await.status, pool::RootStatus::Challenged);
 
     let pool_bytes = f.account_data(&addrs::pool()).await;
-    assert_eq!(pool_bytes.len(), 266, "final Pool = current 250 + two i64");
-    assert_eq!(events::i64_at(&pool_bytes, 250), PAUSED_SLOTS);
     assert_eq!(
-        events::i64_at(&pool_bytes, 258),
+        pool_bytes.len(),
+        274,
+        "final Pool = current 250 + live_declared + two i64"
+    );
+    assert_eq!(events::i64_at(&pool_bytes, 258), PAUSED_SLOTS);
+    assert_eq!(
+        events::i64_at(&pool_bytes, 266),
         0,
         "paused_at is zero after resume"
     );
@@ -3858,18 +3863,22 @@ async fn a_pause_freezes_the_effective_challenge_window_for_challenges_claims_an
 // ===========================================================================
 
 /// Finding A-083, ruling R7a. **At the effective window end plus
-/// `CLAIM_GRACE_SLOTS` (100 for this round), permissionless `expire_root`
-/// releases the unpaid remainder. The renter can refund it; an unclaimed leaf
-/// then refuses with `RootExpired`. One slot before the grace boundary,
-/// expiry refuses with the existing `ChallengeWindowOpen`; at the boundary it
-/// lands. A second expiry refuses with `RootExpired`: expiry is terminal, so a
-/// repeat can never subtract the same reservation twice.**
+/// `CLAIM_GRACE_SLOTS` (432,000 for this round, about two days at 400 ms per
+/// slot), permissionless `expire_root` releases the unpaid remainder. The
+/// renter can refund it; an unclaimed leaf then refuses with `RootExpired`. One
+/// slot before the grace boundary, expiry refuses with the existing
+/// `ChallengeWindowOpen`; at the boundary it lands. A second expiry refuses
+/// with `RootExpired`: expiry is terminal, so a repeat can never subtract the
+/// same reservation twice.**
 ///
-/// The scenario includes a 1,000-slot pause. At resume the RAW window + grace
-/// is already past, yet expiry must still wait for the EFFECTIVE boundary.
+/// The scenario includes a 1,000-slot pause. One slot before the EFFECTIVE
+/// grace boundary, the RAW grace boundary is already 999 slots in the past;
+/// expiry must nevertheless wait for the effective boundary.
 /// `expire_root()` accounts are exactly writable pool, writable root; it has no
 /// signer and reads `Clock::get()` directly. D2 adds terminal `Expired` status
 /// (wire ordinal 4) without growing the root beyond the R8 `paused_before` field.
+/// A successful `expire_root` emits exactly ONE `RootExpired` event
+/// (invariant 8). The event assertion is deliberately left to the re-attack.
 // RED on main at 4f077d7: expire_root is unknown (Anchor fallback 101), so the
 // first early-expiry leg gets 101 rather than ChallengeWindowOpen; no lapse,
 // terminal RootExpired refusal, or reservation release exists today.
@@ -3897,7 +3906,7 @@ async fn after_effective_window_plus_grace_expire_root_releases_the_unpaid_remai
     warp_a3(&mut f, paused_from + PAUSED_SLOTS);
     lands(
         LABEL,
-        "resume with the RAW grace boundary already in the past",
+        "resume after the 1,000-slot pause",
         f.send(
             ixs::toggle("resume", &addrs::pool(), &f.admin.pubkey()),
             &[&f.admin],
@@ -4032,6 +4041,11 @@ async fn a_new_root_fits_the_unreserved_vault_and_live_declared_totals_fit_the_b
         .await;
     f.post(LABEL, 2, &[f.leaf(2, 4 * USDC)]).await;
     assert_eq!(f.reservation_counters().await, (10 * USDC, 0));
+    assert_eq!(
+        events::u64_at(&f.account_data(&addrs::pool()).await, 250),
+        10 * USDC,
+        "live_declared = the 6-USDC root plus the 4-USDC root"
+    );
     f.pass_challenge_window(1).await;
     lands(
         LABEL,
@@ -4041,6 +4055,11 @@ async fn a_new_root_fits_the_unreserved_vault_and_live_declared_totals_fit_the_b
     .await;
     assert_eq!(f.reservation_counters().await, (8 * USDC, 0));
     assert!(f.reservation_counters().await.0 <= f.vault().await);
+    assert_eq!(
+        events::u64_at(&f.account_data(&addrs::pool()).await, 250),
+        10 * USDC,
+        "paying 2 USDC releases refund reservation but never declared bond capacity"
+    );
     let third = merkle::Tree::new(&[f.leaf(3, USDC)]);
     let step = "post 1 USDC: live DECLARED totals become 6 + 4 + 1 > bond 10";
     let err = refused(
@@ -4053,6 +4072,11 @@ async fn a_new_root_fits_the_unreserved_vault_and_live_declared_totals_fit_the_b
     assert!(common::settlement_root(f.banks(), 3).await.is_none());
     assert_eq!(f.reservation_counters().await, (8 * USDC, 0));
     assert!(f.reservation_counters().await.0 <= f.vault().await);
+    assert_eq!(
+        events::u64_at(&f.account_data(&addrs::pool()).await, 250),
+        10 * USDC,
+        "the refused post leaves live_declared unchanged"
+    );
 }
 
 // ===========================================================================
@@ -4062,7 +4086,7 @@ async fn a_new_root_fits_the_unreserved_vault_and_live_declared_totals_fit_the_b
 // The devnet layout predates Session D. The migration must go straight to the
 // A3 final layout, never through an intermediate program version.
 const LEGACY_POOL_LEN: usize = 234; // 8 + 226: no counters or pause fields
-const FINAL_POOL_LEN: usize = 266; // + reserved/pending (16) + pause fields (16)
+const FINAL_POOL_LEN: usize = 274; // + three counters (24) + pause fields (16)
 const LEGACY_ROOT_LEN: usize = 219; // 8 + 211: no leaf_count or paused_before
 const FINAL_ROOT_LEN: usize = 231; // + leaf_count (4) + paused_before (8)
 const ROOT_ACTIVE_WIRE: u8 = 0;
@@ -4169,21 +4193,26 @@ fn migrate_ix(
 /// directly to the final layout. Before migration every existing instruction
 /// fails closed (old-size Pool => Anchor 3003; re-initialize is structurally
 /// refused). After migration a legacy Active root pays, refunds preserve the
-/// recomputed reservation, counters equal Σ(total − paid_out) over live roots
-/// and Σ ruled_slash over unexecuted ProvenFalse roots, leaf counts come from
-/// arguments, a non-admin gets existing Anchor `ConstraintHasOne` (2001), and
-/// an identical rerun is a byte-for-byte no-op even if counts differ.**
+/// recomputed reservation, live_declared is Σ declared totals over Active and
+/// Challenged roots (including a fully paid Active root), the other counters
+/// equal Σ(total − paid_out) over live roots and Σ ruled_slash over unexecuted
+/// ProvenFalse roots, leaf counts come from arguments, a non-admin gets existing
+/// Anchor `ConstraintHasOne` (2001), and an identical rerun is a byte-for-byte
+/// no-op even if counts differ.**
 ///
 /// INSTRUCTION SHAPE (the exact D2 contract): `migrate_v1(leaf_counts: Vec<u32>)`.
 /// Fixed accounts, in order: (0) writable Pool (parsed manually from legacy
 /// bytes), (1) readonly SIGNER admin_authority, (2) writable SIGNER realloc rent
 /// payer, (3) readonly system program. Every following writable account is one
 /// legacy root in `ctx.remaining_accounts`; `leaf_counts[i]` belongs to root[i].
-/// Lengths must match. Pool 234 -> 266 bytes appends reserved_by_roots,
-/// pending_slash, total_paused_slots=0, paused_at=0. Each root 219 -> 231 bytes
-/// appends its supplied leaf_count and paused_before=0. The migration recomputes
-/// counters from roots, never zeroes them, and runs before any other new-program
+/// Lengths must match. Pool 234 -> 274 bytes appends reserved_by_roots,
+/// pending_slash, live_declared=Σ declared totals over Active/Challenged roots,
+/// total_paused_slots=0, paused_at=0. Each root 219 -> 231 bytes appends its
+/// supplied leaf_count and paused_before=0. The migration recomputes counters
+/// from roots, never zeroes them, and runs before any other new-program
 /// instruction. Realloc rent comes from the explicit payer, not the multisig.
+/// Every successful `migrate_v1` emits exactly ONE `AccountsMigrated` event
+/// (invariant 8). The event assertion is deliberately left to the re-attack.
 // RED on main at 4f077d7: after the valid legacy-account controls, admin
 // migrate_v1 itself is Anchor InstructionFallbackNotFound (101), so no realloc,
 // attested leaf_count, counter recomputation, admin gate, or idempotence exists.
@@ -4410,8 +4439,13 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
         (8 * USDC, 5 * USDC),
         "reserved = (5-0)+(4-1)+(1-1); pending = 2+3, excluding Slashed"
     );
-    assert_eq!(events::i64_at(&pool_after, 250), 0);
+    assert_eq!(
+        events::u64_at(&pool_after, 250),
+        10 * USDC,
+        "live_declared = Active 5 + Challenged 4 + fully-paid Active 1"
+    );
     assert_eq!(events::i64_at(&pool_after, 258), 0);
+    assert_eq!(events::i64_at(&pool_after, 266), 0);
     for (root, spec) in roots.iter().zip(&specs) {
         let bytes = f.account_data(root).await;
         assert_eq!(bytes.len(), FINAL_ROOT_LEN);
@@ -4449,8 +4483,8 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
 
     // R7b also survives migration: live Active/Challenged DECLARED totals are
     // 5 + 4 + 1 = the 10-USDC bond, even though one root has since paid out.
-    // The vault has room for this root, so only the migrated bond aggregate can
-    // refuse it. D2 must carry that aggregate separately from reserved_by_roots.
+    // The vault has room for this root, so the migrated live_declared counter
+    // is what refuses it, independently of the smaller reserved_by_roots value.
     let step = "post 1 USDC after migration: legacy live declared totals already fill the bond";
     let err = refused(
         LABEL,
