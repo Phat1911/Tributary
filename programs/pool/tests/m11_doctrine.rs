@@ -119,6 +119,9 @@ const LAST_POOL_ERROR: u32 = ROOT_EXPIRED;
 const ANCHOR_INSTRUCTION_FALLBACK_NOT_FOUND: u32 = 101;
 /// Anchor's existing authority mismatch code, also used by migration's admin.
 const ANCHOR_CONSTRAINT_HAS_ONE: u32 = 2001;
+/// Anchor's input-validation code — the one `migrate_v1` already returns for a
+/// wrong-length root list, and the one A-087's duplicate refusal must use.
+const ANCHOR_CONSTRAINT_RAW: u32 = 2003;
 /// Anchor cannot deserialize a legacy account into the current layout.
 const ANCHOR_ACCOUNT_DID_NOT_DESERIALIZE: u32 = 3003;
 /// R7a fixes the grace at 432,000 slots for this round (about two days at
@@ -149,6 +152,16 @@ const _: () = {
     assert!(E::ChallengeAlreadyRuled as u32 + 6000 == CHALLENGE_ALREADY_RULED);
     assert!(E::VictimInvalid as u32 + 6000 == VICTIM_INVALID);
     assert!(E::RootExpired as u32 + 6000 == ROOT_EXPIRED);
+};
+
+// The Anchor framework codes this suite pins, tied to Anchor's own enum so a
+// renumbering upstream is a compile error here rather than a silent shift.
+const _: () = {
+    use anchor_lang::error::ErrorCode as A;
+    assert!(A::ConstraintHasOne as u32 == ANCHOR_CONSTRAINT_HAS_ONE);
+    assert!(A::ConstraintRaw as u32 == ANCHOR_CONSTRAINT_RAW);
+    assert!(A::AccountDidNotDeserialize as u32 == ANCHOR_ACCOUNT_DID_NOT_DESERIALIZE);
+    assert!(A::InstructionFallbackNotFound as u32 == ANCHOR_INSTRUCTION_FALLBACK_NOT_FOUND);
 };
 
 // ---------------------------------------------------------------------------
@@ -349,28 +362,22 @@ impl Fixture {
         )
     }
 
+    /// Legacy R9 shape, kept green until D4; D4 is authorized to switch these
+    /// call sites to the public builders. Sentences 1-25, 29 and 34-36 merely
+    /// WALK a dispute and must stay green on main, whose program still declares
+    /// the R9 accounts; the R10 legs (26-33) use `final_challenge_ix` instead.
     fn challenge_ix(&self, challenger: &Pubkey, window: u64, evidence: [u8; 32]) -> Instruction {
-        ixs::challenge(
-            &addrs::pool(),
-            challenger,
-            &addrs::root(window),
-            window,
-            evidence,
-        )
+        let mut ix = self.final_challenge_ix(challenger, window, evidence);
+        ix.accounts.push(AccountMeta::new_readonly(
+            legacy_marker(&addrs::root(window), challenger),
+            false,
+        ));
+        ix
     }
 
+    /// Legacy R9 shape, kept green until D4 (see [`Fixture::challenge_ix`]).
     fn resolve_ix(&self, window: u64, ruling: ixs::Ruling<'_>) -> Instruction {
-        ixs::resolve_challenge(
-            &addrs::pool(),
-            &self.admin.pubkey(),
-            &addrs::root(window),
-            &addrs::bond(),
-            &self.victim_wallet,
-            &self.rogue.pubkey(),
-            &self.ctx.payer.pubkey(),
-            window,
-            ruling,
-        )
+        self.legacy_resolve_for(&self.rogue.pubkey(), &self.victim_wallet, window, ruling)
     }
 
     fn slash_ix(&self, window: u64, destination: &Pubkey) -> Instruction {
@@ -2471,6 +2478,8 @@ impl Fixture {
     /// A false ruling carrying the victim's token account after the existing
     /// account list. This is the A-074/R6 input: the program can check that
     /// the account belongs to the named victim on the pool's USDC mint.
+    ///
+    /// Legacy R9 shape, kept green until D4 (see [`Fixture::challenge_ix`]).
     fn resolve_false_ix(
         &self,
         window: u64,
@@ -2478,14 +2487,9 @@ impl Fixture {
         victim: &Pubkey,
         victim_token_account: &Pubkey,
     ) -> Instruction {
-        ixs::resolve_challenge(
-            &addrs::pool(),
-            &self.admin.pubkey(),
-            &addrs::root(window),
-            &addrs::bond(),
-            victim_token_account,
+        self.legacy_resolve_for(
             &self.rogue.pubkey(),
-            &self.ctx.payer.pubkey(),
+            victim_token_account,
             window,
             ixs::Ruling::False {
                 slash_amount,
@@ -3302,10 +3306,25 @@ async fn a_challenged_root_stays_frozen_until_ruled_and_resolve_challenge_requir
 
 // ===========================================================================
 // SESSION A3 — the second round of fixes as doctrine (2026-12-06)
+// SESSION A4 — the third round (R10-R13) amends 26, 27, 28, 30 and appends
+// 31-36; the builders below carry BOTH account shapes the round straddles.
 // ===========================================================================
 
-/// A3-only fixture builders. Existing instruction shapes stay untouched; the
-// ruled-marker metas below are the additive R9 interface Session D2 implements.
+/// The R9 marker address `[b"ruled", root, challenger]`, derived from the seed
+/// LITERAL so this file keeps compiling after Session D4 removes `SEED_RULED`
+/// and `RuledChallenger` from the program. R10 forbids the account; sentence
+/// 26 asserts that no such account exists after a stands ruling.
+fn legacy_marker(root: &Pubkey, challenger: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(
+        &[b"ruled", root.as_ref(), challenger.as_ref()],
+        &common::program_id(),
+    )
+    .0
+}
+
+/// A3/A4 fixture builders. Existing instruction shapes stay untouched; the two
+/// challenge/ruling shapes below are the R10 final shape (public builders) and
+/// the legacy R9 wrapper the unchanged sentences still need on main.
 impl Fixture {
     /// `expire_root` is a permissionless crank: only the transaction fee payer
     /// signs, while the instruction itself names just the pool and root.
@@ -3327,53 +3346,62 @@ impl Fixture {
         (pool.reserved_by_roots, pool.pending_slash)
     }
 
-    /// R9 challenge shape: the derived ruled marker is a readonly, possibly
-    /// vacant account after the existing clock meta. Its existence is what a
-    /// later challenge checks; the effective-window refusal precedes it.
-    fn ruled_challenge_ix(&self, who: &Pubkey, window: u64) -> Instruction {
-        let mut ix = self.challenge_ix(who, window, EVIDENCE);
+    /// The FINAL (R10) challenge shape: exactly what the public
+    /// `ixs::challenge` builds — pool, challenger, root, clock. No marker.
+    fn final_challenge_ix(&self, who: &Pubkey, window: u64, evidence: [u8; 32]) -> Instruction {
+        ixs::challenge(&addrs::pool(), who, &addrs::root(window), window, evidence)
+    }
+
+    /// The FINAL (R10) ruling shape with an explicit victim token account:
+    /// exactly what the public `ixs::resolve_challenge` builds — pool, admin,
+    /// root, bond, victim token account. No marker, no payer, no system program.
+    fn final_resolve_for(
+        &self,
+        victim_token_account: &Pubkey,
+        window: u64,
+        ruling: ixs::Ruling<'_>,
+    ) -> Instruction {
+        ixs::resolve_challenge(
+            &addrs::pool(),
+            &self.admin.pubkey(),
+            &addrs::root(window),
+            &addrs::bond(),
+            victim_token_account,
+            &self.rogue.pubkey(),
+            &self.ctx.payer.pubkey(),
+            window,
+            ruling,
+        )
+    }
+
+    /// The FINAL (R10) ruling shape with the fixture's own victim wallet.
+    fn final_resolve_ix(&self, window: u64, ruling: ixs::Ruling<'_>) -> Instruction {
+        self.final_resolve_for(&self.victim_wallet, window, ruling)
+    }
+
+    /// Legacy R9 shape, kept green until D4; D4 is authorized to switch these
+    /// call sites to the public builders. It is the R10 ruling plus the three
+    /// accounts main's program still declares: the recorded challenger's
+    /// writable marker, a writable signer rent payer and the system program.
+    fn legacy_resolve_for(
+        &self,
+        challenger: &Pubkey,
+        victim_token_account: &Pubkey,
+        window: u64,
+        ruling: ixs::Ruling<'_>,
+    ) -> Instruction {
+        let mut ix = self.final_resolve_for(victim_token_account, window, ruling);
+        ix.accounts.push(AccountMeta::new(
+            legacy_marker(&addrs::root(window), challenger),
+            false,
+        ));
+        ix.accounts
+            .push(AccountMeta::new(self.ctx.payer.pubkey(), true));
         ix.accounts.push(AccountMeta::new_readonly(
-            addrs::ruled(&addrs::root(window), who),
+            solana_system_interface::program::ID,
             false,
         ));
         ix
-    }
-
-    /// R9 stands shape: existing five accounts, then the writable marker, a
-    /// separate rent payer, and the system program. The payer is already the
-    /// transaction payer; the admin remains the only authority the ruling needs.
-    fn ruled_stands_ix(&self, who: &Pubkey, window: u64) -> Instruction {
-        common::ix(
-            "resolve_challenge",
-            (window, ixs::Ruling::Stands),
-            vec![
-                AccountMeta::new(addrs::pool(), false),
-                AccountMeta::new_readonly(self.admin.pubkey(), true),
-                AccountMeta::new(addrs::root(window), false),
-                AccountMeta::new_readonly(addrs::bond(), false),
-                AccountMeta::new_readonly(self.victim_wallet, false),
-                AccountMeta::new(addrs::ruled(&addrs::root(window), who), false),
-                AccountMeta::new(self.ctx.payer.pubkey(), true),
-                AccountMeta::new_readonly(solana_system_interface::program::ID, false),
-            ],
-        )
-    }
-
-    /// One R9 round: a fresh challenger freezes the root and stands, which
-    /// must initialize exactly that challenger's marker PDA.
-    async fn ruled_stands(&self, who: &Keypair, window: u64) {
-        lands(
-            "invariant 26 (A-078/R9)",
-            "a fresh key challenges inside the effective window",
-            self.send(self.ruled_challenge_ix(&who.pubkey(), window), &[who]),
-        )
-        .await;
-        lands(
-            "invariant 26 (A-078/R9)",
-            "a stands ruling births this challenger's marker",
-            self.send(self.ruled_stands_ix(&who.pubkey(), window), &[&self.admin]),
-        )
-        .await;
     }
 
     /// Raw account bytes for layout-sensitive migration and pause assertions.
@@ -3648,81 +3676,181 @@ async fn a_rulings_victim_must_be_on_curve_even_when_a_pda_owns_a_pool_usdc_acco
 }
 
 // ===========================================================================
-// INVARIANT 26 — A-078 / R9
+// INVARIANT 26 — A-085 / R10 (Session A4 amendment; the R9 sentence it
+// replaces is kept in the doc comment as history)
 // ===========================================================================
 
-/// Finding A-078, ruling R9. **One challenge per challenger per root is made
+/// Finding A-085, ruling R10. **Three stands rulings admit a root's disputes;
+/// the root is then final and a fourth challenge by ANY key refuses with
+/// `ChallengeAlreadyRuled`. The back-to-back refusal for the last ruled
+/// challenger still holds, and a ruling creates NO account: the ruling's
+/// account list is pool, admin, root, bond, victim token account — no marker,
+/// no rent payer, no system program — and no marker address is ever born.**
+///
+/// The root's new byte: `ruled_rounds: u8` at offset 231, incremented by every
+/// stands ruling; `challenged_at: i64` at offset 232 (0 until challenged).
+/// Final layout: `SettlementRoot` = 240 bytes (231 + 1 + 8).
+///
+/// HISTORY — the R9 sentence this replaces (Session A3, 2026-12-06; re-ruled by
+/// the founder 2026-12-06): "One challenge per challenger per root is made
 /// true by a marker `[SEED_RULED, root, challenger]`, initialized by every
 /// stands ruling. k1 and k2 may each challenge once; k1's later challenge is
 /// `ChallengeAlreadyRuled`; a third key may challenge; after the effective
-/// window every key is `ChallengeWindowClosed`.**
-///
-/// Interface contract for D2: `SEED_RULED = b"ruled"`; `challenge` appends the
-/// readonly derived marker after `clock`; a stands `resolve_challenge` appends
-/// writable marker, writable signer `payer`, then readonly system program after
-/// the existing victim account. The marker's EXISTENCE is its content. A late
-/// challenge checks the effective window before marker existence, preserving
-/// the existing C2 requirement that every late challenger sees window-closed.
-// RED on main at 4f077d7: no marker is born at stands, and after k1 -> stands,
-// k2 -> stands, k1's next challenge LANDS because only the latest key is stored.
+/// window every key is `ChallengeWindowClosed`." A-085 then showed the marker
+/// itself is griefable — anyone can fund the PDA beforehand and make a stands
+/// ruling impossible — so the founder dropped the account and capped the rounds.
+// RED on main at fbf72bb: the program still requires the R9 accounts, so the
+// R10 challenge shape is refused with Anchor 3005 (AccountNotEnoughKeys) at
+// the FIRST challenge; the root is 231 bytes (no ruled_rounds, no
+// challenged_at); and after three stands rulings a fourth challenge by a
+// fresh key LANDS, because only the latest challenger is remembered.
 #[tokio::test]
-async fn one_challenge_per_challenger_per_root_is_remembered_by_a_ruled_marker() {
-    const LABEL: &str = "invariant 26 (A-078/R9)";
-    let mut f = fixture().await;
+async fn three_stands_rulings_admit_a_roots_disputes_and_a_fourth_challenge_by_any_key_refuses() {
+    const LABEL: &str = "invariant 26 (A-085/R10)";
+    let f = fixture().await;
     f.prepay(LABEL, 10 * USDC).await;
     f.fund_bond(LABEL, 10 * USDC).await;
     f.post(LABEL, 1, &[f.leaf(0, 3 * USDC)]).await;
-    let posted_at = f.root(1).await.posted_at;
     let (k1, k2, k3, k4) = (&f.rogue, &f.depositors[3], &f.victim, &f.depositors[2]);
 
-    f.ruled_stands(k1, 1).await;
-    f.ruled_stands(k2, 1).await;
-    let step = "k1 challenges the same root again AFTER k2's intervening stands";
+    // The ruling's account list, pinned once: FIVE accounts — no marker, no
+    // rent payer, no system program (R10).
+    let ruling_ix = f.final_resolve_ix(1, ixs::Ruling::Stands);
+    assert_eq!(
+        ruling_ix.accounts.len(),
+        5,
+        "{LABEL} — a ruling names pool, admin, root, bond and the victim token account only"
+    );
+    assert_eq!(
+        ruling_ix
+            .accounts
+            .iter()
+            .map(|meta| meta.pubkey)
+            .collect::<Vec<_>>(),
+        vec![
+            addrs::pool(),
+            f.admin.pubkey(),
+            addrs::root(1),
+            addrs::bond(),
+            f.victim_wallet
+        ],
+        "{LABEL} — the ruling's accounts carry no marker, payer or system program"
+    );
+
+    // Round 1 — k1 challenges, the multisig rules the dispute stands.
+    lands(
+        LABEL,
+        "k1 challenges inside the window (R10 shape, four accounts)",
+        f.send(f.final_challenge_ix(&k1.pubkey(), 1, EVIDENCE), &[k1]),
+    )
+    .await;
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Challenged);
+    lands(
+        LABEL,
+        "the multisig rules the first dispute stands",
+        f.send(f.final_resolve_ix(1, ixs::Ruling::Stands), &[&f.admin]),
+    )
+    .await;
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Active);
+    let root_bytes = f.account_data(&addrs::root(1)).await;
+    assert_eq!(
+        root_bytes.len(),
+        240,
+        "{LABEL} — final root = 231 + ruled_rounds + challenged_at"
+    );
+    assert_eq!(root_bytes[231], 1, "{LABEL} — one stands ruling so far");
+    assert!(
+        events::i64_at(&root_bytes, 232) > 0,
+        "{LABEL} — the root records challenged_at"
+    );
+    assert_eq!(
+        f.root(1).await.challenger,
+        k1.pubkey(),
+        "{LABEL} — the last ruled challenger is still on record"
+    );
+
+    // The back-to-back refusal survives R10: the last ruled challenger may not
+    // re-open the dispute it has just lost, while the root is NOT yet final.
+    let step = "k1 challenges again right after its own stands ruling";
     let err = refused(
         LABEL,
         step,
-        f.send(f.ruled_challenge_ix(&k1.pubkey(), 1), &[k1]),
+        f.send(f.final_challenge_ix(&k1.pubkey(), 1, EVIDENCE), &[k1]),
     )
     .await;
     assert_code(LABEL, step, &err, CHALLENGE_ALREADY_RULED);
     assert_eq!(f.root(1).await.status, pool::RootStatus::Active);
-    for ruled in [k1, k2] {
-        let marker = addrs::ruled(&addrs::root(1), &ruled.pubkey());
-        let ai = f
-            .banks()
-            .get_account(marker)
-            .await
-            .expect("bank answers")
-            .expect("a stands ruling created this challenger's marker");
+    assert_eq!(
+        f.account_data(&addrs::root(1)).await[231],
+        1,
+        "{LABEL} — a refused challenge is not a round"
+    );
+
+    // Rounds 2 and 3 — two more keys, two more stands rulings.
+    for (round, who) in [(2u8, k2), (3u8, k3)] {
+        lands(
+            LABEL,
+            "a fresh key challenges inside the window",
+            f.send(f.final_challenge_ix(&who.pubkey(), 1, EVIDENCE), &[who]),
+        )
+        .await;
+        lands(
+            LABEL,
+            "the multisig rules that dispute stands",
+            f.send(f.final_resolve_ix(1, ixs::Ruling::Stands), &[&f.admin]),
+        )
+        .await;
         assert_eq!(
-            ai.owner,
-            common::program_id(),
-            "the program owns the marker"
+            f.account_data(&addrs::root(1)).await[231],
+            round,
+            "{LABEL} — every stands ruling increments ruled_rounds"
         );
     }
-
-    f.ruled_stands(k3, 1).await;
     assert_eq!(f.root(1).await.challenger, k3.pubkey());
-    f.ctx
-        .warp_to_slot(
-            u64::try_from(posted_at + pool::CHALLENGE_WINDOW_SLOTS).expect("positive slot"),
-        )
-        .expect("warp to the exact effective window end");
-    for who in [k1, k2, k3, k4] {
-        let step = "any key challenges at or after the effective window end";
+
+    // Three rounds: the root is FINAL. Every further challenge refuses,
+    // whoever signs it — a key that was never ruled, and the keys that were.
+    for who in [k4, k1, k2, k3] {
+        let step = "a challenge after the third stands ruling";
         let err = refused(
             LABEL,
             step,
-            f.send(f.ruled_challenge_ix(&who.pubkey(), 1), &[who]),
+            f.send(f.final_challenge_ix(&who.pubkey(), 1, EVIDENCE), &[who]),
         )
         .await;
-        assert_code(LABEL, step, &err, CHALLENGE_WINDOW_CLOSED);
+        assert_code(LABEL, step, &err, CHALLENGE_ALREADY_RULED);
     }
-    assert_eq!(f.root(1).await.status, pool::RootStatus::Active);
+    assert_eq!(
+        f.root(1).await.status,
+        pool::RootStatus::Active,
+        "{LABEL} — a refused challenge freezes nothing"
+    );
     assert_eq!(
         f.root(1).await.challenger,
         k3.pubkey(),
-        "late challenges change nothing"
+        "{LABEL} — a refused challenge rewrites nothing"
+    );
+    assert_eq!(f.account_data(&addrs::root(1)).await[231], 3);
+
+    // No account is created by a ruling: the R9 marker address stays vacant
+    // for every challenger, and a challenge names four accounts only.
+    for who in [k1, k2, k3, k4] {
+        let marker = legacy_marker(&addrs::root(1), &who.pubkey());
+        assert!(
+            f.banks()
+                .get_account(marker)
+                .await
+                .expect("bank answers")
+                .is_none(),
+            "{LABEL} — a ruling creates no marker account at {marker}"
+        );
+    }
+    assert_eq!(
+        f.final_challenge_ix(&k1.pubkey(), 1, EVIDENCE)
+            .accounts
+            .len(),
+        4,
+        "{LABEL} — a challenge names pool, challenger, root and clock only"
     );
 }
 
@@ -3740,27 +3868,39 @@ fn effective_window_end(posted_at: i64, paused_after_posting: i64) -> i64 {
 }
 
 // ===========================================================================
-// INVARIANT 27 — A-081 / R8
+// INVARIANT 27 — A-086 / R11 (Session A4 amendment; the R8 sentence it
+// replaces is kept in the doc comment as history)
 // ===========================================================================
 
-/// Finding A-081, ruling R8. **A pause freezes a root's challenge window. If
-/// a root waited 10 active slots, then its pool paused for 1,000, a challenge
-/// after resume still lands; another root posted at the same slot refuses a
-/// claim with `ChallengeWindowOpen` before the effective end and pays at it.**
-/// Thus a long pause cannot make either pre-pause root unchallengeable.
+/// Finding A-086, ruling R11. **One clock for every reader: the effective end
+/// counts the pause IN PROGRESS as well as completed pauses. A pause that
+/// started inside a root's window cannot close that window — a challenge by a
+/// fresh key lands WHILE PAUSED; a claim refuses `Paused` while paused and
+/// pays at the effective end after the resume; the root layout reads 240 bytes
+/// with `ruled_rounds` at 231 and `challenged_at` at 232.**
 ///
-/// Final layout pinned here: Pool appends `live_declared: u64` after
-/// `pending_slash`, then `total_paused_slots: i64` and `paused_at: i64`; every
-/// root appends `paused_before: i64`. The effective end is
-/// `posted_at + CHALLENGE_WINDOW_SLOTS + total_paused_slots - paused_before`.
-/// Existing pause/resume account lists do not grow: their handlers read
-/// `Clock::get()`. Sentence 28 applies this same end to the lapse clock.
-// RED on main at 4f077d7: after resume the raw 100-slot window is long past,
-// so the required challenge refuses with ChallengeWindowClosed; without that
-// challenge the sibling root would pay immediately instead of window-open.
+/// The one clock (R11): `effective_end = posted_at + CHALLENGE_WINDOW_SLOTS +
+/// (total_paused_slots - paused_before) + (if paused: now - paused_at)`.
+/// Final layout pinned here: Pool stays 274 bytes; every root is 240 bytes
+/// (231 + `ruled_rounds: u8` + `challenged_at: i64`). Existing pause/resume
+/// account lists do not grow: their handlers read `Clock::get()`.
+///
+/// HISTORY — the R8 sentence this replaces (Session A3, 2026-12-06; re-ruled by
+/// the founder 2026-12-06): "A pause freezes a root's challenge window. If a
+/// root waited 10 active slots, then its pool paused for 1,000, a challenge
+/// after resume still lands; another root posted at the same slot refuses a
+/// claim with `ChallengeWindowOpen` before the effective end and pays at it.
+/// Thus a long pause cannot make either pre-pause root unchallengeable."
+/// A-086 then showed R8 froze the END of the window, not the CLOCK: during the
+/// pause the window closed in real time and re-opened at the resume, and a
+/// root could lapse during a pause (sentence 28).
+// RED on main at fbf72bb: the root is 231 bytes — ruled_rounds (231) and
+// challenged_at (232) do not exist; and the challenge a fresh key sends during
+// the pause refuses ChallengeWindowClosed today (A-086; with the R10 shape this
+// suite sends, it is refused earlier still, with Anchor 3005).
 #[tokio::test]
-async fn a_pause_freezes_the_effective_challenge_window_for_challenges_claims_and_lapse() {
-    const LABEL: &str = "invariant 27 (A-081/R8)";
+async fn one_clock_counts_the_pause_in_progress_so_a_challenge_lands_while_paused() {
+    const LABEL: &str = "invariant 27 (A-086/R11)";
     const PAUSED_SLOTS: i64 = 1_000;
     let mut f = fixture().await;
     f.prepay(LABEL, 10 * USDC).await;
@@ -3769,9 +3909,31 @@ async fn a_pause_freezes_the_effective_challenge_window_for_challenges_claims_an
     let payable = f.post(LABEL, 2, &[f.leaf(1, 3 * USDC)]).await;
     let posted_at = f.root(1).await.posted_at;
     assert_eq!(f.root(2).await.posted_at, posted_at);
-    let paused_from = posted_at + 10;
-    let effective_end = effective_window_end(posted_at, PAUSED_SLOTS);
 
+    // The final root layout, read before anything else: 240 bytes, the round
+    // count at 231, the challenge slot at 232, the pause snapshot at 223.
+    for window in [1, 2] {
+        let root_bytes = f.account_data(&addrs::root(window)).await;
+        assert_eq!(
+            root_bytes.len(),
+            240,
+            "{LABEL} — final root = 231 + ruled_rounds + challenged_at"
+        );
+        assert_eq!(root_bytes[231], 0, "{LABEL} — no stands ruling yet");
+        assert_eq!(
+            events::i64_at(&root_bytes, 232),
+            0,
+            "{LABEL} — never challenged"
+        );
+        assert_eq!(
+            events::i64_at(&root_bytes, 223),
+            0,
+            "{LABEL} — posted before any pause"
+        );
+    }
+
+    // The pause starts INSIDE the window (the compromise response).
+    let paused_from = posted_at + 10;
     warp_a3(&mut f, paused_from);
     lands(
         LABEL,
@@ -3782,6 +3944,50 @@ async fn a_pause_freezes_the_effective_challenge_window_for_challenges_claims_an
         ),
     )
     .await;
+
+    // Raw time is already past the RAW window end, and the pause is still on.
+    // The pause in progress is part of the effective clock, so the window is
+    // open: the challenge lands and the root records the slot it froze at.
+    let challenge_slot = posted_at + pool::CHALLENGE_WINDOW_SLOTS + 50;
+    warp_a3(&mut f, challenge_slot);
+    lands(
+        LABEL,
+        "a fresh key challenges WHILE PAUSED, inside the effective window",
+        f.send(
+            f.final_challenge_ix(&f.rogue.pubkey(), 1, EVIDENCE),
+            &[&f.rogue],
+        ),
+    )
+    .await;
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Challenged);
+    let root_bytes = f.account_data(&addrs::root(1)).await;
+    assert_eq!(
+        events::i64_at(&root_bytes, 232),
+        challenge_slot,
+        "{LABEL} — the root records challenged_at"
+    );
+    assert_eq!(
+        root_bytes[231], 0,
+        "{LABEL} — a challenge is not a stands ruling"
+    );
+
+    // R1's custody gate is untouched: nothing pays while the pool is paused.
+    let step = "claim the sibling root while the pool is paused";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim(&f.depositors[1], 2, &payable, 0, &f.dep_wallets[1]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, PAUSED);
+    assert_eq!(
+        f.vault().await,
+        10 * USDC,
+        "no payout left during the pause"
+    );
+
+    // The resume books the completed pause once; the same effective end keeps
+    // counting from there.
     warp_a3(&mut f, paused_from + PAUSED_SLOTS);
     lands(
         LABEL,
@@ -3792,17 +3998,6 @@ async fn a_pause_freezes_the_effective_challenge_window_for_challenges_claims_an
         ),
     )
     .await;
-
-    // Raw time is 1,010 slots old; active time is only 10. The pause must not
-    // have made this pre-pause root unchallengeable.
-    lands(
-        LABEL,
-        "challenge after resume, with fewer than 100 ACTIVE slots elapsed",
-        f.send(f.challenge_ix(&f.rogue.pubkey(), 1, EVIDENCE), &[&f.rogue]),
-    )
-    .await;
-    assert_eq!(f.root(1).await.status, pool::RootStatus::Challenged);
-
     let pool_bytes = f.account_data(&addrs::pool()).await;
     assert_eq!(
         pool_bytes.len(),
@@ -3815,21 +4010,9 @@ async fn a_pause_freezes_the_effective_challenge_window_for_challenges_claims_an
         0,
         "paused_at is zero after resume"
     );
-    for window in [1, 2] {
-        let root_bytes = f.account_data(&addrs::root(window)).await;
-        assert_eq!(
-            root_bytes.len(),
-            231,
-            "final root = current 223 + paused_before"
-        );
-        assert_eq!(
-            events::i64_at(&root_bytes, 223),
-            0,
-            "posted before any pause"
-        );
-    }
 
     // The sibling root was never challenged. Raw time cannot pay it early.
+    let effective_end = effective_window_end(posted_at, PAUSED_SLOTS);
     let step = "claim after resume but before the EFFECTIVE window end";
     let err = refused(
         LABEL,
@@ -3865,39 +4048,47 @@ async fn a_pause_freezes_the_effective_challenge_window_for_challenges_claims_an
 }
 
 // ===========================================================================
-// INVARIANT 28 — A-083 / R7a
+// INVARIANT 28 — A-086 / R11 (Session A4 amendment; the R7a sentence it
+// replaces is kept in the doc comment as history)
 // ===========================================================================
 
-/// Finding A-083, ruling R7a. **At the effective window end plus
+/// Finding A-086, ruling R11. **`expire_root` refuses `Paused` while the pool
+/// is paused, however far the raw clock has run; after the resume the lapse
+/// follows the effective end, so expiry refuses `ChallengeWindowOpen` until
+/// the effective lapse and lands at it. Nothing lapses during a pause.**
+///
+/// The pause here starts inside the window and runs 1,000 slots past the RAW
+/// lapse (`posted_at + CHALLENGE_WINDOW_SLOTS + CLAIM_GRACE_SLOTS`). The
+/// effective end counts that pause, so the whole grace is still ahead when the
+/// pool resumes. `expire_root()` accounts are exactly writable pool, writable
+/// root; it has no signer and reads `Clock::get()` directly.
+///
+/// HISTORY — the R7a sentence this replaces (Session A3, 2026-12-06; re-ruled
+/// by the founder 2026-12-06): "At the effective window end plus
 /// `CLAIM_GRACE_SLOTS` (432,000 for this round, about two days at 400 ms per
 /// slot), permissionless `expire_root` releases the unpaid remainder. The
-/// renter can refund it; an unclaimed leaf then refuses with `RootExpired`. One
-/// slot before the grace boundary, expiry refuses with the existing
+/// renter can refund it; an unclaimed leaf then refuses with `RootExpired`.
+/// One slot before the grace boundary, expiry refuses with the existing
 /// `ChallengeWindowOpen`; at the boundary it lands. A second expiry refuses
 /// with `RootExpired`: expiry is terminal, so a repeat can never subtract the
-/// same reservation twice.**
-///
-/// The scenario includes a 1,000-slot pause. One slot before the EFFECTIVE
-/// grace boundary, the RAW grace boundary is already 999 slots in the past;
-/// expiry must nevertheless wait for the effective boundary.
-/// `expire_root()` accounts are exactly writable pool, writable root; it has no
-/// signer and reads `Clock::get()` directly. D2 adds terminal `Expired` status
-/// (wire ordinal 4) without growing the root beyond the R8 `paused_before` field.
-/// A successful `expire_root` emits exactly ONE `RootExpired` event
-/// (invariant 8). The event assertion is deliberately left to the re-attack.
-// RED on main at 4f077d7: expire_root is unknown (Anchor fallback 101), so the
-// first early-expiry leg gets 101 rather than ChallengeWindowOpen; no lapse,
-// terminal RootExpired refusal, or reservation release exists today.
+/// same reservation twice." A-086 then showed the lapse clock ignored the
+/// pause in progress: the same root could be expired DURING the pause, before
+/// any depositor had one slot in which to claim.
+// RED on main at fbf72bb: expire_root has no pause gate, so during the pause it
+// LANDS at once — the root goes Expired and its whole unpaid reservation is
+// released — instead of refusing Paused.
 #[tokio::test]
-async fn after_effective_window_plus_grace_expire_root_releases_the_unpaid_remainder() {
-    const LABEL: &str = "invariant 28 (A-083/R7a)";
-    const PAUSED_SLOTS: i64 = 1_000;
+async fn expire_root_refuses_paused_during_a_long_pause_and_lapses_only_at_the_effective_end() {
+    const LABEL: &str = "invariant 28 (A-086/R11)";
     let mut f = fixture().await;
     f.prepay(LABEL, 10 * USDC).await;
     f.fund_bond(LABEL, 10 * USDC).await;
     let tree = merkle::Tree::new(&[f.leaf(0, 1), f.leaf(1, 2)]);
     f.post_declaring(LABEL, 1, &tree, 10 * USDC).await;
     let posted_at = f.root(1).await.posted_at;
+    let raw_lapse = posted_at + pool::CHALLENGE_WINDOW_SLOTS + CLAIM_GRACE_SLOTS;
+
+    // The pause starts inside the window and outlives the raw lapse.
     let paused_from = posted_at + 20;
     warp_a3(&mut f, paused_from);
     lands(
@@ -3909,20 +4100,42 @@ async fn after_effective_window_plus_grace_expire_root_releases_the_unpaid_remai
         ),
     )
     .await;
-    warp_a3(&mut f, paused_from + PAUSED_SLOTS);
+    warp_a3(&mut f, raw_lapse + 1_000);
+    let step = "expire_root DURING the pause, 1,000 slots past the raw lapse";
+    let err = refused(LABEL, step, f.expire(1)).await;
+    assert_code(LABEL, step, &err, PAUSED);
+    assert_eq!(
+        f.root(1).await.status,
+        pool::RootStatus::Active,
+        "{LABEL} — nothing lapses during a pause"
+    );
+    assert_eq!(
+        f.reservation_counters().await,
+        (10 * USDC, 0),
+        "{LABEL} — the reservation survives the pause"
+    );
+
+    // The resume books the whole pause once; the effective lapse is a full
+    // grace after the effective end.
+    let paused_slots = (raw_lapse + 1_000) - paused_from;
     lands(
         LABEL,
-        "resume after the 1,000-slot pause",
+        "resume after the long pause",
         f.send(
             ixs::toggle("resume", &addrs::pool(), &f.admin.pubkey()),
             &[&f.admin],
         ),
     )
     .await;
-    let effective_end = effective_window_end(posted_at, PAUSED_SLOTS);
+    assert_eq!(
+        events::i64_at(&f.account_data(&addrs::pool()).await, 258),
+        paused_slots,
+        "{LABEL} — the completed pause is booked once"
+    );
+    let effective_end = effective_window_end(posted_at, paused_slots);
     let lapse_at = effective_end + CLAIM_GRACE_SLOTS;
 
-    let step = "expire_root while paused time still leaves the EFFECTIVE grace unelapsed";
+    let step = "expire_root right after the resume: the effective grace is whole";
     let err = refused(LABEL, step, f.expire(1)).await;
     assert_code(LABEL, step, &err, CHALLENGE_WINDOW_OPEN);
     assert_eq!(f.reservation_counters().await, (10 * USDC, 0));
@@ -3930,7 +4143,7 @@ async fn after_effective_window_plus_grace_expire_root_releases_the_unpaid_remai
     warp_a3(&mut f, effective_end);
     lands(
         LABEL,
-        "before lapse, a valid leaf still pays one micro-USDC",
+        "before the lapse, a valid leaf still pays one micro-USDC",
         f.claim(&f.depositors[0], 1, &tree, 0, &f.dep_wallets[0]),
     )
     .await;
@@ -3944,7 +4157,7 @@ async fn after_effective_window_plus_grace_expire_root_releases_the_unpaid_remai
     warp_a3(&mut f, lapse_at);
     lands(
         LABEL,
-        "permissionless expire_root at the exact grace boundary",
+        "permissionless expire_root at the exact effective grace boundary",
         f.expire(1),
     )
     .await;
@@ -4086,15 +4299,16 @@ async fn a_new_root_fits_the_unreserved_vault_and_live_declared_totals_fit_the_b
 }
 
 // ===========================================================================
-// INVARIANT 30 — A-084 (direct devnet-legacy -> final migration)
+// INVARIANT 30 — A-084 + A-087 (direct devnet-legacy -> final migration;
+// Session A4 amendment: the 240-byte root and the list handling)
 // ===========================================================================
 
 // The devnet layout predates Session D. The migration must go straight to the
-// A3 final layout, never through an intermediate program version.
+// A4 final layout, never through an intermediate program version.
 const LEGACY_POOL_LEN: usize = 234; // 8 + 226: no counters or pause fields
 const FINAL_POOL_LEN: usize = 274; // + three counters (24) + pause fields (16)
 const LEGACY_ROOT_LEN: usize = 219; // 8 + 211: no leaf_count or paused_before
-const FINAL_ROOT_LEN: usize = 231; // + leaf_count (4) + paused_before (8)
+const FINAL_ROOT_LEN: usize = 240; // + leaf_count (4) + paused_before (8) + ruled_rounds (1) + challenged_at (8)
 const ROOT_ACTIVE_WIRE: u8 = 0;
 const ROOT_CHALLENGED_WIRE: u8 = 1;
 const ROOT_PROVEN_FALSE_WIRE: u8 = 2;
@@ -4195,36 +4409,62 @@ fn migrate_ix(
     )
 }
 
-/// Finding A-084; pure fix. **Admin `migrate_v1` takes devnet-legacy accounts
-/// directly to the final layout. Before migration every existing instruction
-/// fails closed (old-size Pool => Anchor 3003; re-initialize is structurally
-/// refused). After migration a legacy Active root pays, refunds preserve the
-/// recomputed reservation, live_declared is Σ declared totals over Active and
-/// Challenged roots (including a fully paid Active root), the other counters
-/// equal Σ(total − paid_out) over live roots and Σ ruled_slash over unexecuted
-/// ProvenFalse roots, leaf counts come from arguments, a non-admin gets existing
-/// Anchor `ConstraintHasOne` (2001), and an identical rerun is a byte-for-byte
-/// no-op even if counts differ.**
+/// Finding A-084 (pure fix) and A-087 (the list handling the founder ruled on
+/// 2026-12-06). **Admin `migrate_v1` takes devnet-legacy accounts directly to
+/// the final layout. Before migration every existing instruction fails closed
+/// (old-size Pool => Anchor 3003; re-initialize is structurally refused). After
+/// migration a legacy Active root pays, refunds preserve the recomputed
+/// reservation, live_declared is Σ declared totals over Active and Challenged
+/// roots (including a fully paid Active root), the other counters equal
+/// Σ(total − paid_out) over live roots and
+/// Σ ruled_slash over unexecuted ProvenFalse roots, leaf counts come from
+/// arguments, a non-admin gets existing Anchor `ConstraintHasOne` (2001), and
+/// an identical rerun is a byte-for-byte no-op even if counts differ. The root
+/// lands at 240 bytes with `ruled_rounds = 0` at 231 and `challenged_at = 0`
+/// at 232. A root listed TWICE refuses and changes nothing; a rerun over a mix
+/// of legacy-size and final-size roots migrates the legacy ones and skips the
+/// final ones, by bytes — an incomplete first call is resumable.**
 ///
-/// INSTRUCTION SHAPE (the exact D2 contract): `migrate_v1(leaf_counts: Vec<u32>)`.
+/// INSTRUCTION SHAPE (the exact D2/D4 contract): `migrate_v1(leaf_counts: Vec<u32>)`.
 /// Fixed accounts, in order: (0) writable Pool (parsed manually from legacy
 /// bytes), (1) readonly SIGNER admin_authority, (2) writable SIGNER realloc rent
 /// payer, (3) readonly system program. Every following writable account is one
-/// legacy root in `ctx.remaining_accounts`; `leaf_counts[i]` belongs to root[i].
+/// root in `ctx.remaining_accounts`; `leaf_counts[i]` belongs to root[i].
 /// Lengths must match. Pool 234 -> 274 bytes appends reserved_by_roots,
 /// pending_slash, live_declared=Σ declared totals over Active/Challenged roots,
-/// total_paused_slots=0, paused_at=0. Each root 219 -> 231 bytes appends its
-/// supplied leaf_count and paused_before=0. The migration recomputes counters
-/// from roots, never zeroes them, and runs before any other new-program
-/// instruction. Realloc rent comes from the explicit payer, not the multisig.
+/// total_paused_slots=0, paused_at=0. Each root 219 -> 240 bytes appends its
+/// supplied leaf_count, paused_before=0, ruled_rounds=0 and challenged_at=0.
+/// The migration recomputes counters from roots, never zeroes them, and runs
+/// before any other new-program instruction. Realloc rent comes from the
+/// explicit payer, not the multisig. A DUPLICATE key among the remaining
+/// accounts refuses with Anchor's input-validation `ConstraintRaw` (2003) — the
+/// code the instruction already uses for a wrong-length list — and writes
+/// nothing. On the rerun a root of legacy size (219) is migrated with this
+/// call's attested leaf count; a root already at the final size (240) is
+/// skipped byte-for-byte, so a first call's attestations can never be rewritten.
 /// Every successful `migrate_v1` emits exactly ONE `AccountsMigrated` event
 /// (invariant 8). The event assertion is deliberately left to the re-attack.
-// RED on main at 4f077d7: after the valid legacy-account controls, admin
-// migrate_v1 itself is Anchor InstructionFallbackNotFound (101), so no realloc,
-// attested leaf_count, counter recomputation, admin gate, or idempotence exists.
+///
+/// NOT RE-RULED, kept as A3 wrote it: the migration's `live_declared` still
+/// counts a fully paid Active root. R13 (sentence 32) rules the CLAIM path —
+/// "the moment paid_out reaches total_payout". Whether R13 also reaches the
+/// migration's recomputation is a doctrine question this session does not
+/// answer; if the founder wants it, that is an amendment to this sentence and
+/// routes back through the user (rule 6, extended).
+///
+/// HISTORY — the A-084 sentence as Session A3 wrote it (2026-12-06): "Admin
+/// `migrate_v1` takes devnet-legacy accounts directly to the final layout …
+/// and an identical rerun is a byte-for-byte no-op even if counts differ."
+/// A-087 then showed the instruction trusts its list: a root listed twice is
+/// counted twice for good, and an omitted root can never be migrated afterwards.
+// RED on main at fbf72bb: the root migrates to 231 bytes (ruled_rounds and
+// challenged_at do not exist); a list containing the SAME root twice LANDS and
+// double-counts it; and the rerun over a mix refuses with Anchor 3003
+// (AccountDidNotDeserialize) because it accepts final-size roots only, so an
+// incomplete first call can never be finished.
 #[tokio::test]
 async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from_roots() {
-    const LABEL: &str = "invariant 30 (A-084)";
+    const LABEL: &str = "invariant 30 (A-084/A-087)";
     let mut f = fixture().await;
     f.prepay(LABEL, 10 * USDC).await;
     f.fund_bond(LABEL, 10 * USDC).await;
@@ -4461,6 +4701,15 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
             "the instruction argument supplies the legacy root's leaf_count"
         );
         assert_eq!(events::i64_at(&bytes, LEGACY_ROOT_LEN + 4), 0);
+        assert_eq!(
+            bytes[231], 0,
+            "{LABEL} — a migrated root starts with ruled_rounds 0"
+        );
+        assert_eq!(
+            events::i64_at(&bytes, 232),
+            0,
+            "{LABEL} — a migrated root starts with challenged_at 0"
+        );
     }
 
     // A refund above the recomputed reservation refuses; the exact free 2 lands.
@@ -4539,4 +4788,701 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
         after, before,
         "second run changes neither lamports nor bytes"
     );
+
+    // ---- A-087: the list is validated, and an incomplete first call is
+    // resumable. A second, fresh deployment: three legacy roots, and the
+    // operator's first call names only two of them.
+    let mut g = fixture().await;
+    g.prepay(LABEL, 10 * USDC).await;
+    g.fund_bond(LABEL, 10 * USDC).await;
+    let (g_pool, g_pool_bump) =
+        Pubkey::find_program_address(&[pool::SEED_POOL], &common::program_id());
+    let g_legacy_pool = legacy_pool_bytes(&g, g_pool_bump);
+    plant_a3(&mut g, &g_pool, g_legacy_pool.clone()).await;
+    let g_specs = [
+        LegacyRootSpec {
+            window: 91,
+            merkle_root: active_tree.root(),
+            status: ROOT_ACTIVE_WIRE,
+            total_payout: 2 * USDC,
+            paid_out: 0,
+            ruled_slash: 0,
+            leaf_count: 1,
+        },
+        LegacyRootSpec {
+            window: 92,
+            merkle_root: active_tree.root(),
+            status: ROOT_ACTIVE_WIRE,
+            total_payout: 3 * USDC,
+            paid_out: USDC,
+            ruled_slash: 0,
+            leaf_count: 2,
+        },
+        LegacyRootSpec {
+            window: 93,
+            merkle_root: active_tree.root(),
+            status: ROOT_ACTIVE_WIRE,
+            total_payout: 4 * USDC,
+            paid_out: 0,
+            ruled_slash: 0,
+            leaf_count: 3,
+        },
+    ];
+    let mut g_roots = Vec::new();
+    for spec in &g_specs {
+        let (root_key, root_bump) = Pubkey::find_program_address(
+            &[pool::SEED_ROOT, &spec.window.to_le_bytes()],
+            &common::program_id(),
+        );
+        plant_a3(&mut g, &root_key, legacy_root_bytes(spec, root_bump)).await;
+        g_roots.push(root_key);
+    }
+
+    // A duplicated root in the FIRST call refuses and writes nothing: counting
+    // a root twice would strand its promise in both counters for good.
+    let before_dup = vec![
+        account_snapshot_a3(&g, &g_pool).await,
+        account_snapshot_a3(&g, &g_roots[0]).await,
+        account_snapshot_a3(&g, &g_roots[1]).await,
+        account_snapshot_a3(&g, &g_roots[2]).await,
+    ];
+    let step = "migrate_v1 listing the SAME legacy root twice";
+    let err = refused(
+        LABEL,
+        step,
+        g.send(
+            migrate_ix(
+                &g,
+                &g.admin.pubkey(),
+                &[g_roots[0], g_roots[0], g_roots[1]],
+                vec![1, 1, 2],
+            ),
+            &[&g.admin],
+        ),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ANCHOR_CONSTRAINT_RAW);
+    assert_eq!(
+        vec![
+            account_snapshot_a3(&g, &g_pool).await,
+            account_snapshot_a3(&g, &g_roots[0]).await,
+            account_snapshot_a3(&g, &g_roots[1]).await,
+            account_snapshot_a3(&g, &g_roots[2]).await,
+        ],
+        before_dup,
+        "{LABEL} — a refused duplicate leaves every account untouched"
+    );
+
+    // The first call names two of the three roots and lands.
+    lands(
+        LABEL,
+        "migrate_v1 over an INCOMPLETE list (two of three roots)",
+        g.send(
+            migrate_ix(&g, &g.admin.pubkey(), &[g_roots[0], g_roots[1]], vec![1, 2]),
+            &[&g.admin],
+        ),
+    )
+    .await;
+    assert_eq!(g.account_data(&g_pool).await.len(), FINAL_POOL_LEN);
+    assert_eq!(g.account_data(&g_roots[0]).await.len(), FINAL_ROOT_LEN);
+    assert_eq!(g.account_data(&g_roots[1]).await.len(), FINAL_ROOT_LEN);
+    assert_eq!(
+        g.account_data(&g_roots[2]).await.len(),
+        LEGACY_ROOT_LEN,
+        "{LABEL} — the omitted root is still legacy-size"
+    );
+
+    // A duplicate is refused on the rerun path too.
+    let before_dup_final = vec![
+        account_snapshot_a3(&g, &g_pool).await,
+        account_snapshot_a3(&g, &g_roots[0]).await,
+        account_snapshot_a3(&g, &g_roots[1]).await,
+        account_snapshot_a3(&g, &g_roots[2]).await,
+    ];
+    let step = "rerun migrate_v1 listing a final-size root twice";
+    let err = refused(
+        LABEL,
+        step,
+        g.send(
+            migrate_ix(&g, &g.admin.pubkey(), &[g_roots[0], g_roots[0]], vec![1, 1]),
+            &[&g.admin],
+        ),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ANCHOR_CONSTRAINT_RAW);
+    assert_eq!(
+        vec![
+            account_snapshot_a3(&g, &g_pool).await,
+            account_snapshot_a3(&g, &g_roots[0]).await,
+            account_snapshot_a3(&g, &g_roots[1]).await,
+            account_snapshot_a3(&g, &g_roots[2]).await,
+        ],
+        before_dup_final,
+        "{LABEL} — a refused duplicate on the rerun changes nothing"
+    );
+
+    // The resumable rerun: the two final-size roots are SKIPPED byte-for-byte
+    // (their first-run leaf counts survive the different counts this call
+    // supplies) and the omitted legacy root is migrated now.
+    let before_rerun = vec![
+        account_snapshot_a3(&g, &g_roots[0]).await,
+        account_snapshot_a3(&g, &g_roots[1]).await,
+    ];
+    lands(
+        LABEL,
+        "rerun migrate_v1 over a MIX of final-size and legacy-size roots",
+        g.send(
+            migrate_ix(
+                &g,
+                &g.admin.pubkey(),
+                &[g_roots[0], g_roots[1], g_roots[2]],
+                vec![99, 99, 3],
+            ),
+            &[&g.admin],
+        ),
+    )
+    .await;
+    assert_eq!(
+        vec![
+            account_snapshot_a3(&g, &g_roots[0]).await,
+            account_snapshot_a3(&g, &g_roots[1]).await,
+        ],
+        before_rerun,
+        "{LABEL} — a final-size root is skipped: no byte, no lamport, no rewritten attestation"
+    );
+    let migrated_last = g.account_data(&g_roots[2]).await;
+    assert_eq!(migrated_last.len(), FINAL_ROOT_LEN);
+    assert_eq!(
+        events::u32_at(&migrated_last, LEGACY_ROOT_LEN),
+        3,
+        "{LABEL} — the rerun's argument supplies the omitted root's leaf_count"
+    );
+    assert_eq!(migrated_last[231], 0);
+    assert_eq!(events::i64_at(&migrated_last, 232), 0);
+    let g_pool_after = g.account_data(&g_pool).await;
+    assert_eq!(
+        (
+            events::u64_at(&g_pool_after, 234),
+            events::u64_at(&g_pool_after, 250)
+        ),
+        (8 * USDC, 9 * USDC),
+        "{LABEL} — counters now cover all three roots: reserved = 2 + 2 + 4, live = 2 + 3 + 4"
+    );
+
+    // An all-final rerun stays a no-op.
+    let before_all_final = vec![
+        account_snapshot_a3(&g, &g_pool).await,
+        account_snapshot_a3(&g, &g_roots[0]).await,
+        account_snapshot_a3(&g, &g_roots[1]).await,
+        account_snapshot_a3(&g, &g_roots[2]).await,
+    ];
+    lands(
+        LABEL,
+        "an all-final rerun is a no-op",
+        g.send(
+            migrate_ix(
+                &g,
+                &g.admin.pubkey(),
+                &[g_roots[0], g_roots[1], g_roots[2]],
+                vec![99; 3],
+            ),
+            &[&g.admin],
+        ),
+    )
+    .await;
+    assert_eq!(
+        vec![
+            account_snapshot_a3(&g, &g_pool).await,
+            account_snapshot_a3(&g, &g_roots[0]).await,
+            account_snapshot_a3(&g, &g_roots[1]).await,
+            account_snapshot_a3(&g, &g_roots[2]).await,
+        ],
+        before_all_final,
+        "{LABEL} — the all-final rerun changes neither lamports nor bytes"
+    );
+}
+
+// ===========================================================================
+// SESSION A4 — the third round as doctrine (2026-12-06): sentences 31-36.
+// R10-R13 and the pure fixes; the builder each sentence uses is named in its
+// doc comment (R10 legs use the public builders; the pins keep the legacy R9
+// wrapper until D4).
+// ===========================================================================
+
+// ===========================================================================
+// INVARIANT 31 — R12 (the fuse)
+// ===========================================================================
+
+/// Ruling R12 (C3 item X). **A stands ruling extends the root's lapse by the
+/// slots its challenge was pending, so the depositors keep a full grace after
+/// the ruling. A challenge in the window's LAST slot, ruled stands long after
+/// the lapse time has passed: the depositors' leaves pay, and `expire_root`
+/// refuses `ChallengeWindowOpen` until a fresh grace has passed after the
+/// ruling.**
+///
+/// The root records `challenged_at` (offset 232) when it is challenged, so the
+/// extension is `ruling_slot - challenged_at` and the new lapse is
+/// `raw_lapse + (ruling_slot - challenged_at)`. The unanswered challenge is
+/// frozen, not lapsed (R5): expiry and claims refuse `RootFrozen` until the
+/// multisig rules. Builder: the public R10 builders (four-account challenge,
+/// five-account ruling).
+// RED on main at fbf72bb: the R10 challenge shape is refused with Anchor 3005
+// (main still declares the R9 marker account); on the R9 shape the stands
+// ruling returns the root to Active with its grace already gone, and one
+// permissionless expire_root voids every leaf at once (C3 observation X); no
+// challenged_at byte exists.
+#[tokio::test]
+async fn a_stands_ruling_extends_the_lapse_by_the_slots_its_challenge_was_pending() {
+    const LABEL: &str = "invariant 31 (R12, the fuse)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = merkle::Tree::new(&[f.leaf(0, USDC), f.leaf(1, 2 * USDC), f.leaf(2, 3 * USDC)]);
+    f.post_declaring(LABEL, 1, &tree, 6 * USDC).await;
+    let posted_at = f.root(1).await.posted_at;
+    let window_end = posted_at + pool::CHALLENGE_WINDOW_SLOTS;
+    let raw_lapse = window_end + CLAIM_GRACE_SLOTS;
+
+    // The challenge lands in the window's LAST slot and the root records it.
+    let challenged_at = window_end - 1;
+    warp_a3(&mut f, challenged_at);
+    lands(
+        LABEL,
+        "a challenge in the window's last slot",
+        f.send(
+            f.final_challenge_ix(&f.rogue.pubkey(), 1, EVIDENCE),
+            &[&f.rogue],
+        ),
+    )
+    .await;
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Challenged);
+    assert_eq!(
+        events::i64_at(&f.account_data(&addrs::root(1)).await, 232),
+        challenged_at,
+        "{LABEL} — the root records challenged_at"
+    );
+
+    // While the challenge is unanswered nothing lapses (R5) — the controls.
+    let ruling_slot = raw_lapse + 1_000;
+    warp_a3(&mut f, ruling_slot);
+    let step = "expire_root while the challenge is unanswered";
+    let err = refused(LABEL, step, f.expire(1)).await;
+    assert_code(LABEL, step, &err, ROOT_FROZEN);
+    let step = "a claim while the challenge is unanswered";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim(&f.depositors[0], 1, &tree, 0, &f.dep_wallets[0]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ROOT_FROZEN);
+    assert_eq!(f.reservation_counters().await, (6 * USDC, 0));
+
+    // The multisig rules it stands long after the raw lapse has passed.
+    lands(
+        LABEL,
+        "the multisig rules the challenge stands after the lapse time has passed",
+        f.send(f.final_resolve_ix(1, ixs::Ruling::Stands), &[&f.admin]),
+    )
+    .await;
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Active);
+    assert_eq!(
+        f.account_data(&addrs::root(1)).await[231],
+        1,
+        "{LABEL} — one stands ruling"
+    );
+
+    // The fuse: the lapse moved by the slots the challenge was pending, so a
+    // full grace lies ahead.
+    let fresh_lapse = raw_lapse + (ruling_slot - challenged_at);
+    let step = "expire_root at once after the ruling";
+    let err = refused(LABEL, step, f.expire(1)).await;
+    assert_code(LABEL, step, &err, CHALLENGE_WINDOW_OPEN);
+
+    // The depositors' leaves pay inside the fresh grace.
+    lands(
+        LABEL,
+        "leaf 0 pays after the ruling",
+        f.claim(&f.depositors[0], 1, &tree, 0, &f.dep_wallets[0]),
+    )
+    .await;
+    lands(
+        LABEL,
+        "leaf 1 pays after the ruling",
+        f.claim(&f.depositors[1], 1, &tree, 1, &f.dep_wallets[1]),
+    )
+    .await;
+    assert_eq!(f.wallet(&f.dep_wallets[0]).await, USDC);
+    assert_eq!(f.wallet(&f.dep_wallets[1]).await, 2 * USDC);
+    assert_eq!(f.reservation_counters().await, (3 * USDC, 0));
+
+    warp_a3(&mut f, fresh_lapse - 1);
+    let step = "expire_root ONE slot before the FRESH lapse";
+    let err = refused(LABEL, step, f.expire(1)).await;
+    assert_code(LABEL, step, &err, CHALLENGE_WINDOW_OPEN);
+
+    warp_a3(&mut f, fresh_lapse);
+    lands(LABEL, "expire_root at the fresh lapse", f.expire(1)).await;
+    assert_eq!(f.reservation_counters().await, (0, 0));
+    let step = "the unpaid leaf on the expired root";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim(&f.depositors[2], 1, &tree, 2, &f.dep_wallets[2]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ROOT_EXPIRED);
+    let step = "expire_root a SECOND time";
+    let err = refused(LABEL, step, f.expire(1)).await;
+    assert_code(LABEL, step, &err, ROOT_EXPIRED);
+}
+
+// ===========================================================================
+// INVARIANT 32 — R13 (a fully paid root)
+// ===========================================================================
+
+/// Ruling R13 (C3 item Y). **A fully paid root releases `live_declared` at
+/// once: the moment `paid_out` reaches `total_payout`, the root's declared
+/// total leaves the live set, so a new root up to the whole bond posts.**
+/// A PARTIAL payment still releases refund reservation only (R7b), never
+/// declared bond capacity — the distinction this sentence pins.
+// RED on main at fbf72bb: a fully paid root keeps its declared total in
+// live_declared until it expires, so the next root refuses BondBelowRoot.
+#[tokio::test]
+async fn a_fully_paid_root_releases_its_declared_total_from_live_declared_at_once() {
+    const LABEL: &str = "invariant 32 (R13)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = f
+        .post(LABEL, 1, &[f.leaf(0, 4 * USDC), f.leaf(1, 6 * USDC)])
+        .await;
+    let other = merkle::Tree::new(&[f.leaf(2, 10 * USDC)]);
+
+    // While the root is live, the whole bond is spoken for.
+    let step = "post a second 10-USDC root while the first one is live";
+    let err = refused(
+        LABEL,
+        step,
+        f.send(f.post_root_ix(2, &other, 10 * USDC), &[&f.backend]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, BOND_BELOW_ROOT);
+    assert_eq!(
+        events::u64_at(&f.account_data(&addrs::pool()).await, 250),
+        10 * USDC
+    );
+
+    // A partial payment releases refund reservation, never declared capacity.
+    f.pass_challenge_window(1).await;
+    lands(
+        LABEL,
+        "the first leaf pays 4 of the declared 10",
+        f.claim(&f.depositors[0], 1, &tree, 0, &f.dep_wallets[0]),
+    )
+    .await;
+    assert_eq!(f.reservation_counters().await, (6 * USDC, 0));
+    assert_eq!(
+        events::u64_at(&f.account_data(&addrs::pool()).await, 250),
+        10 * USDC,
+        "{LABEL} — a partially paid root still holds its declared total"
+    );
+
+    // The last leaf: paid_out reaches total_payout and the declared total
+    // leaves the live set AT ONCE.
+    lands(
+        LABEL,
+        "the last leaf pays: paid_out reaches total_payout",
+        f.claim(&f.depositors[1], 1, &tree, 1, &f.dep_wallets[1]),
+    )
+    .await;
+    assert_eq!(f.root(1).await.paid_out, 10 * USDC);
+    assert_eq!(
+        events::u64_at(&f.account_data(&addrs::pool()).await, 250),
+        0,
+        "{LABEL} — the fully paid root's declared total leaves live_declared at once"
+    );
+    assert_eq!(f.reservation_counters().await, (0, 0));
+
+    // The whole bond is available to the next root.
+    lands(
+        LABEL,
+        "the next root declares the WHOLE bond",
+        f.send(f.post_root_ix(2, &other, 10 * USDC), &[&f.backend]),
+    )
+    .await;
+    assert_eq!(
+        events::u64_at(&f.account_data(&addrs::pool()).await, 250),
+        10 * USDC,
+        "{LABEL} — the new root holds the whole bond"
+    );
+}
+
+// ===========================================================================
+// INVARIANT 33 — pure fix (no-op toggles)
+// ===========================================================================
+
+/// C3 observation W, pure fix. **A no-op `pause` (while paused) and a no-op
+/// `resume` (while active) change no byte — not even `paused_at` — and emit no
+/// event. The completed pause is booked exactly once.**
+// RED on main at fbf72bb: both no-ops emit PauseToggled (the handler emits
+// unconditionally), although they change no byte.
+#[tokio::test]
+async fn a_no_op_pause_and_a_no_op_resume_change_no_byte_and_emit_no_event() {
+    const LABEL: &str = "invariant 33 (no-op toggles)";
+    let mut f = fixture().await;
+
+    // The real pause emits exactly one event.
+    let pause_ix = ixs::toggle("pause", &addrs::pool(), &f.admin.pubkey());
+    let logs =
+        common::simulate_logs(f.banks(), &f.ctx.payer, vec![pause_ix.clone()], &[&f.admin]).await;
+    assert_eq!(
+        events::decode(&logs)
+            .iter()
+            .filter(|event| event.name == "PauseToggled")
+            .count(),
+        1,
+        "{LABEL} — the real pause emits one PauseToggled"
+    );
+    lands(LABEL, "pause", f.send(pause_ix.clone(), &[&f.admin])).await;
+    let paused_at = events::i64_at(&f.account_data(&addrs::pool()).await, 266);
+    assert!(paused_at > 0, "{LABEL} — the pause records its start slot");
+
+    // A second pause 100 slots later is a NO-OP: no event, no byte, and
+    // paused_at is not restarted.
+    warp_a3(&mut f, paused_at + 100);
+    let before_no_op_pause = account_snapshot_a3(&f, &addrs::pool()).await;
+    let logs =
+        common::simulate_logs(f.banks(), &f.ctx.payer, vec![pause_ix.clone()], &[&f.admin]).await;
+    assert_eq!(
+        events::decode(&logs)
+            .iter()
+            .filter(|event| event.name == "PauseToggled")
+            .count(),
+        0,
+        "{LABEL} — a no-op pause emits NO event"
+    );
+    lands(
+        LABEL,
+        "pause while already paused",
+        f.send(pause_ix, &[&f.admin]),
+    )
+    .await;
+    assert_eq!(
+        account_snapshot_a3(&f, &addrs::pool()).await,
+        before_no_op_pause,
+        "{LABEL} — a no-op pause changes neither lamports nor bytes"
+    );
+
+    // The resume books the pause exactly once: 200 slots, not 100, not 300.
+    warp_a3(&mut f, paused_at + 200);
+    let resume_ix = ixs::toggle("resume", &addrs::pool(), &f.admin.pubkey());
+    lands(LABEL, "resume", f.send(resume_ix.clone(), &[&f.admin])).await;
+    assert_eq!(
+        events::i64_at(&f.account_data(&addrs::pool()).await, 258),
+        200,
+        "{LABEL} — the completed pause is booked exactly once"
+    );
+
+    // A second resume is a NO-OP too.
+    let before_no_op_resume = account_snapshot_a3(&f, &addrs::pool()).await;
+    let logs = common::simulate_logs(
+        f.banks(),
+        &f.ctx.payer,
+        vec![resume_ix.clone()],
+        &[&f.admin],
+    )
+    .await;
+    assert_eq!(
+        events::decode(&logs)
+            .iter()
+            .filter(|event| event.name == "PauseToggled")
+            .count(),
+        0,
+        "{LABEL} — a no-op resume emits NO event"
+    );
+    lands(
+        LABEL,
+        "resume while already active",
+        f.send(resume_ix, &[&f.admin]),
+    )
+    .await;
+    assert_eq!(
+        account_snapshot_a3(&f, &addrs::pool()).await,
+        before_no_op_resume,
+        "{LABEL} — a no-op resume changes neither lamports nor bytes"
+    );
+}
+
+// ===========================================================================
+// INVARIANTS 34, 35, 36 — A-088's three pins as sentences
+// ===========================================================================
+
+/// A-088 pin 1 as a sentence (red on C3 mutant m7). **An expired root frees its
+/// DECLARED bond capacity for the next root.** D47 R7 says expiry "releases its
+/// unpaid refund reservation and its declared bond capacity"; sentence 28
+/// reads only `reserved_by_roots`, so this half is pinned here.
+// GREEN on main at fbf72bb BY DESIGN: this is a regression pin, not a new
+// refusal — `expire_root` already subtracts the root's declared total from
+// live_declared. It is red on C3 mutant m7.
+#[tokio::test]
+async fn expiry_frees_the_declared_bond_capacity_for_the_next_root() {
+    const LABEL: &str = "invariant 34 (A-088 pin 1, mutant m7)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    f.post(LABEL, 1, &[f.leaf(0, 10 * USDC)]).await;
+    let posted_at = f.root(1).await.posted_at;
+    let other = merkle::Tree::new(&[f.leaf(1, 10 * USDC)]);
+    let step = "while the root is live, the bond is fully spoken for";
+    let err = refused(
+        LABEL,
+        step,
+        f.send(f.post_root_ix(2, &other, 10 * USDC), &[&f.backend]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, BOND_BELOW_ROOT);
+
+    // The lapse comes and nobody claims a micro-unit of the root.
+    warp_a3(
+        &mut f,
+        posted_at + pool::CHALLENGE_WINDOW_SLOTS + CLAIM_GRACE_SLOTS,
+    );
+    lands(
+        LABEL,
+        "expire_root releases the whole unpaid root",
+        f.expire(1),
+    )
+    .await;
+    assert_eq!(
+        events::u64_at(&f.account_data(&addrs::pool()).await, 250),
+        0,
+        "{LABEL} — the declared total left the live set"
+    );
+    lands(
+        LABEL,
+        "the SAME post lands at once: the expired root's capacity is free",
+        f.send(f.post_root_ix(2, &other, 10 * USDC), &[&f.backend]),
+    )
+    .await;
+}
+
+/// A-088 pin 2 as a sentence (red on C3 mutant m8). **A false ruling frees its
+/// DECLARED bond capacity for the next root.** A root ruled false is no longer
+/// a live promise, so its whole declared total stops consuming the bond — on
+/// top of whatever the slash takes.
+/// Builder: the legacy R9 wrapper for the dispute legs (see `challenge_ix`).
+// GREEN on main at fbf72bb BY DESIGN: this is a regression pin, not a new
+// refusal — a false ruling already releases live_declared. It is red on C3
+// mutant m8.
+#[tokio::test]
+async fn a_false_ruling_frees_the_declared_bond_capacity_for_the_next_root() {
+    const LABEL: &str = "invariant 35 (A-088 pin 2, mutant m8)";
+    let f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    f.post(LABEL, 1, &[f.leaf(0, 10 * USDC)]).await;
+    let other = merkle::Tree::new(&[f.leaf(1, 10 * USDC)]);
+    f.challenge(LABEL, &f.rogue, 1).await;
+    let step = "before the ruling the bond is fully spoken for";
+    let err = refused(
+        LABEL,
+        step,
+        f.send(f.post_root_ix(2, &other, 10 * USDC), &[&f.backend]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, BOND_BELOW_ROOT);
+    lands(
+        LABEL,
+        "rule the root FALSE for zero, so the bond itself does not shrink",
+        f.resolve_false(1, 0, &f.victim.pubkey(), &f.victim_wallet),
+    )
+    .await;
+    assert_eq!(f.bond().await, 10 * USDC);
+    assert_eq!(
+        events::u64_at(&f.account_data(&addrs::pool()).await, 250),
+        0,
+        "{LABEL} — the false root's declared total left the live set"
+    );
+    lands(
+        LABEL,
+        "the next root takes the whole bond at once",
+        f.send(f.post_root_ix(2, &other, 10 * USDC), &[&f.backend]),
+    )
+    .await;
+}
+
+/// A-088 pin 3 as a sentence (red on C3 mutant m9). **A pause COMPLETED before
+/// a root is posted does not extend that root's window: the root snapshots the
+/// pause history behind it.** Only pauses that begin after its posting count
+/// (R8/R11).
+/// Builder: the legacy R9 wrapper for the challenge legs (see `challenge_ix`).
+// GREEN on main at fbf72bb BY DESIGN: this is a regression pin, not a new
+// refusal — `post_root` already snapshots `paused_before`. It is red on C3
+// mutant m9.
+#[tokio::test]
+async fn a_pause_completed_before_posting_does_not_extend_the_new_roots_window() {
+    const LABEL: &str = "invariant 36 (A-088 pin 3, mutant m9)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    lands(
+        LABEL,
+        "pause before any root exists",
+        f.send(
+            ixs::toggle("pause", &addrs::pool(), &f.admin.pubkey()),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    let paused_at = events::i64_at(&f.account_data(&addrs::pool()).await, 266);
+    warp_a3(&mut f, paused_at + 1_000);
+    lands(
+        LABEL,
+        "resume after 1,000 paused slots",
+        f.send(
+            ixs::toggle("resume", &addrs::pool(), &f.admin.pubkey()),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    assert_eq!(
+        events::i64_at(&f.account_data(&addrs::pool()).await, 258),
+        1_000
+    );
+
+    // Three roots posted AFTER the completed pause share one posting slot.
+    let tree1 = f.post(LABEL, 1, &[f.leaf(0, 4 * USDC)]).await;
+    f.post(LABEL, 2, &[f.leaf(1, 3 * USDC)]).await;
+    f.post(LABEL, 3, &[f.leaf(2, 3 * USDC)]).await;
+    let posted_at = f.root(1).await.posted_at;
+    assert_eq!(
+        f.root(1).await.paused_before,
+        1_000,
+        "{LABEL} — the new root snapshots the pause history behind it"
+    );
+
+    let raw_end = posted_at + pool::CHALLENGE_WINDOW_SLOTS;
+    warp_a3(&mut f, raw_end - 1);
+    lands(
+        LABEL,
+        "control: one slot before the raw end a challenge still lands",
+        f.send(f.challenge_ix(&f.rogue.pubkey(), 3, EVIDENCE), &[&f.rogue]),
+    )
+    .await;
+    warp_a3(&mut f, raw_end);
+    lands(
+        LABEL,
+        "the first root pays at the RAW window end: the old pause does not count",
+        f.claim(&f.depositors[0], 1, &tree1, 0, &f.dep_wallets[0]),
+    )
+    .await;
+    let step = "and the window is shut at the raw end: no challenge attaches";
+    let err = refused(
+        LABEL,
+        step,
+        f.send(f.challenge_ix(&f.rogue.pubkey(), 2, EVIDENCE), &[&f.rogue]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, CHALLENGE_WINDOW_CLOSED);
 }
