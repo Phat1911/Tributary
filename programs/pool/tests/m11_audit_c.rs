@@ -4702,3 +4702,2105 @@ async fn clean_c2_counters_equal_the_balances_they_summarise_and_a_paused_disput
     );
     assert_eq!(counters(&f).await, (0, 0));
 }
+// ===========================================================================
+// Session C3 (2026-12-06) — RE-ATTACK OF THE SECOND ROUND
+//
+// Persona and model as in C and C2 (web3 smart-contract auditor +
+// payment-fraud specialist; GLM 5.4 — D2 was implemented by Kimi K3.1 Pro).
+// The surface under attack here is what Session D2 added at fd41896: R7
+// (`expire_root`, the two posting limits), R8 (the pause offset), R9 (the
+// ruled-challenger marker) and `migrate_v1`. Nothing above this line is
+// edited; the C3 tests are appended, as C2's were.
+//
+// * `poc_c3_*` — a FINDING of this round. The test PASSES when the flaw
+//   reproduces on the real ELF; its number is the AUDIT.md row.
+// * `c3_pin_*` — the two event contracts A3b left to this session: green
+//   on main by design, and the sentence a fix must keep green.
+// * `clean_c3_*`, `obs_c3_*` — attacks that came back clean, and
+//   observations: executable, nothing fixed here.
+// ===========================================================================
+
+/// `CLAIM_GRACE_SLOTS` as D47 fixes it. Written out as the SPEC's number:
+/// every clock below is computed from this literal, so a silent change of
+/// the program constant moves a boundary and fails a pin.
+const C3_GRACE: i64 = 432_000;
+/// The System program's `SystemError::AccountAlreadyInUse` (variant 0):
+/// `CreateAccount` into an address that already holds lamports.
+const SYSTEM_ACCOUNT_ALREADY_IN_USE: u32 = 0;
+/// Anchor's `ErrorCode::ConstraintHasOne` — a manual `require_keys_eq!`
+/// against the parsed legacy Pool's admin (the `migrate_v1` gate).
+const ANCHOR_CONSTRAINT_HAS_ONE: u32 = 2001;
+/// Final account sizes after D2: Pool and SettlementRoot, discriminators
+/// included (mirrors of the doctrine file's constants).
+const C3_FINAL_POOL_LEN: usize = 274;
+const C3_FINAL_ROOT_LEN: usize = 231;
+/// Legacy (devnet-v1) sizes the migration starts from.
+const C3_LEGACY_POOL_LEN: usize = 234;
+const C3_LEGACY_ROOT_LEN: usize = 219;
+/// An upper bound on a two-signature transaction fee in this rig (the
+/// default is 5,000 lamports per signature): what the rent payer may lose
+/// beyond the rent it actually paid.
+const C3_FEE_BOUND: u64 = 20_000;
+
+// ---- C3 helpers -----------------------------------------------------------
+
+/// The whole Pool account, parsed exactly as every handler parses it —
+/// counters and pause fields included.
+async fn c3_pool(f: &F) -> pool::Pool {
+    let ai = f
+        .banks()
+        .get_account(addrs::pool())
+        .await
+        .expect("bank answers")
+        .expect("the pool exists");
+    anchor_lang::AccountDeserialize::try_deserialize(&mut &ai.data[..]).expect("the pool parses")
+}
+
+/// Raw bytes of one account — what a no-op must leave byte-identical.
+async fn c3_bytes(f: &F, address: &Pubkey) -> Vec<u8> {
+    f.banks()
+        .get_account(*address)
+        .await
+        .expect("bank answers")
+        .unwrap_or_else(|| panic!("account {address} exists"))
+        .data
+}
+
+/// Lamports, bytes and owner together: the three things a rerun may touch.
+async fn c3_snapshot(f: &F, address: &Pubkey) -> (u64, Vec<u8>, Pubkey) {
+    let ai = f
+        .banks()
+        .get_account(*address)
+        .await
+        .expect("bank answers")
+        .unwrap_or_else(|| panic!("account {address} exists"));
+    (ai.lamports, ai.data, ai.owner)
+}
+
+/// Moves the rig's clock to an ABSOLUTE slot. No probe root is posted, so
+/// unlike `F::past_window` this reserves nothing (the C2 rig note).
+fn c3_warp(f: &mut F, slot: i64) {
+    f.ctx
+        .warp_to_slot(u64::try_from(slot).expect("a positive slot"))
+        .unwrap_or_else(|e| panic!("the clock must warp to {slot}: {e}"));
+}
+
+/// `pause` or `resume`, signed by the admin.
+async fn c3_toggle(f: &F, name: &str) {
+    lands(
+        name,
+        f.send(
+            ixs::toggle(name, &addrs::pool(), &f.admin.pubkey()),
+            &[&f.admin],
+        ),
+    )
+    .await;
+}
+
+/// The permissionless `expire_root` crank on `window`.
+async fn c3_expire(f: &F, window: u64) -> Result<(), BanksClientError> {
+    f.send(ixs::expire_root(&addrs::pool(), &addrs::root(window)), &[])
+        .await
+}
+
+/// The renter's DIRECT-door refund of `amount`, into the renter's wallet.
+async fn c3_refund(f: &F, amount: u64) -> Result<(), BanksClientError> {
+    f.send(
+        f.refund_ix(
+            &f.renter.pubkey(),
+            &f.renter.pubkey(),
+            &f.renter_source,
+            amount,
+        ),
+        &[&f.renter],
+    )
+    .await
+}
+
+/// A stands ruling on `window` with an EXPLICIT marker-rent payer (the
+/// challenger is read from the root, as `F::resolve` does).
+async fn c3_stands_by(f: &F, payer: &Keypair, window: u64) -> Result<(), BanksClientError> {
+    let challenger = f.root(window).await.challenger;
+    let ix = ixs::resolve_challenge(
+        &addrs::pool(),
+        &f.admin.pubkey(),
+        &addrs::root(window),
+        &addrs::bond(),
+        &f.victim_w,
+        &challenger,
+        &payer.pubkey(),
+        window,
+        ixs::Ruling::Stands,
+    );
+    // The admin may be its own rent payer: one key then signs once.
+    let signers: Vec<&Keypair> = if payer.pubkey() == f.admin.pubkey() {
+        vec![&f.admin]
+    } else {
+        vec![&f.admin, payer]
+    };
+    f.send(ix, &signers).await
+}
+
+/// Decodes every event of ONE instruction, by SIMULATION (the only path
+/// that exposes logs). Only call it for an instruction that lands.
+async fn c3_events(f: &F, ix: Instruction, signers: &[&Keypair]) -> Vec<events::Decoded> {
+    events::decode(&common::simulate_logs(f.banks(), &f.ctx.payer, vec![ix], signers).await)
+}
+
+/// The names of a decoded event list, for one-line comparisons.
+fn c3_names(decoded: &[events::Decoded]) -> Vec<&'static str> {
+    decoded.iter().map(|d| d.name).collect()
+}
+
+/// One devnet-v1 (pre-cc49476) root as the deployed program wrote it.
+struct C3LegacyRoot {
+    window: u64,
+    merkle_root: [u8; 32],
+    status: pool::RootStatus,
+    total_payout: u64,
+    paid_out: u64,
+    ruled_slash: u64,
+    /// The rig's first slot unless a test says otherwise.
+    posted_at: i64,
+}
+
+/// Replaces the fixture's fresh Pool with devnet-v1 bytes (the final
+/// layout minus its last 40: no counters, no pause fields) and plants the
+/// given legacy roots at their window PDAs (231 − 12 = 219 bytes each).
+/// Call it AFTER the M8/M11 steps that fund the vault and the bond: those
+/// accounts are not touched. Returns the root addresses in list order.
+async fn c3_legacy_state(f: &mut F, roots: &[C3LegacyRoot]) -> Vec<Pubkey> {
+    let (pool_key, pool_bump) =
+        Pubkey::find_program_address(&[pool::SEED_POOL], &common::program_id());
+    let fresh = new_pool_bytes(f, pool_bump, 0, 0);
+    assert_eq!(fresh.len(), C3_FINAL_POOL_LEN);
+    plant_legacy(f, &pool_key, &fresh, C3_FINAL_POOL_LEN - C3_LEGACY_POOL_LEN).await;
+    let mut out = Vec::new();
+    for spec in roots {
+        let (root_key, bump) = Pubkey::find_program_address(
+            &[pool::SEED_ROOT, &spec.window.to_le_bytes()],
+            &common::program_id(),
+        );
+        let final_layout = pool::SettlementRoot {
+            pool: pool_key,
+            window: spec.window,
+            merkle_root: spec.merkle_root,
+            total_payout: spec.total_payout,
+            status: spec.status.clone(),
+            posted_at: spec.posted_at,
+            bond: 10 * USDC,
+            challenger: Pubkey::default(),
+            evidence: [0u8; 32],
+            ruled_slash: spec.ruled_slash,
+            victim: f.victim.pubkey(),
+            stands_ruled: false,
+            paid_out: spec.paid_out,
+            bump,
+            leaf_count: 0,
+            paused_before: 0,
+        };
+        let mut bytes = <pool::SettlementRoot as Discriminator>::DISCRIMINATOR.to_vec();
+        bytes.extend(borsh::to_vec(&final_layout).expect("a root serializes"));
+        assert_eq!(bytes.len(), C3_FINAL_ROOT_LEN);
+        bytes.truncate(C3_LEGACY_ROOT_LEN);
+        plant(f, &root_key, bytes).await;
+        out.push(root_key);
+    }
+    out
+}
+
+/// The `migrate_v1` instruction for `roots`, paid by the rig's funded key
+/// and signed only by the admin.
+fn c3_migrate_ix(f: &F, admin: &Pubkey, roots: &[Pubkey], leaf_counts: Vec<u32>) -> Instruction {
+    ixs::migrate_v1(
+        &addrs::pool(),
+        admin,
+        &f.ctx.payer.pubkey(),
+        roots,
+        leaf_counts,
+    )
+}
+
+// ===========================================================================
+// A-085 — MED — item Z: the ruled-challenger marker can be pre-funded, and a
+// funded marker makes the stands ruling impossible.
+// ===========================================================================
+
+/// **A-085 (MED): the R9 marker is born by a System-program `CreateAccount`
+/// into `[ruled, root, challenger]` — an address anyone can derive and fund
+/// BEFORE the ruling. `CreateAccount` refuses a target that holds lamports
+/// ("account already in use", custom 0), so a `RootStands` ruling for that
+/// challenger can never execute. One key freezes a root for good.**
+///
+/// * Where: `resolve_challenge`, stands branch. The owner check passes for a
+///   System-owned, merely funded PDA (`owner != pool program`), and the
+///   System program then refuses (`system_processor.rs`, `create_account`:
+///   `to.get_lamports() > 0` ⇒ `AccountAlreadyInUse`). Nobody can empty a
+///   PDA — the lamports stay, and with them the block.
+/// * Who: ANY key — the challenger himself, or an unrelated third party —
+///   for one transaction fee plus the rent-exempt minimum it parks (about
+///   0.0009 SOL: the runtime refuses to bring an account into existence
+///   below rent exemption, so the price has that floor). Nobody can spend
+///   the parked lamports again. The challenge itself still lands on a
+///   funded address, funded before or after it.
+/// * What it breaks: doctrine 5's "until the multisig rules". The multisig
+///   can no longer rule stands, and a challenged root never expires (R5),
+///   so the honest root stays frozen — with its whole unpaid total still
+///   reserved against refunds (A-083's hostage shape) — until the multisig
+///   rules it FALSE, which voids every unpaid leaf of an honest root.
+/// * Why the suite is green: doctrine 26 births the marker on a vacant PDA
+///   only; no sentence says what a funded-but-never-ruled address means.
+/// * Fix direction: stop relying on `CreateAccount`'s zero-lamport
+///   precondition (for a System-owned target: PDA-signed `Assign`, top-up,
+///   `allocate`, then write), or create the marker at CHALLENGE time and
+///   refuse a challenge whose marker address holds lamports; plus the
+///   sentence "a marker address that holds lamports but is not
+///   program-owned blocks nothing".
+#[tokio::test]
+async fn poc_c3_a085_med_a_prefunded_marker_pda_makes_a_stands_ruling_impossible_so_one_key_freezes_a_root_for_good()
+ {
+    const LABEL: &str = "A-085 (C3 item Z)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree1 = merkle::Tree::new(&[f.leaf(0, 3 * USDC)]);
+    f.post_tree(LABEL, 1, &[f.leaf(0, 3 * USDC)], 3 * USDC)
+        .await;
+    f.post_tree(LABEL, 2, &[f.leaf(1, 3 * USDC)], 3 * USDC)
+        .await;
+    f.post_tree(LABEL, 3, &[f.leaf(2, 3 * USDC)], 3 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+
+    // ---- A THIRD PARTY funds the address before the challenger ever uses it.
+    let griefer = f.deps[2].insecure_clone();
+    let rogue = f.rogue.insecure_clone();
+    let marker2 = addrs::ruled(&addrs::root(2), &rogue.pubkey());
+    let rent = f.banks().get_rent().await.expect("bank answers");
+    let parked = rent.minimum_balance(8 + 1);
+    let before = f.lamports(&griefer.pubkey()).await;
+    lands(
+        "an unrelated key parks the rent-exempt minimum on a marker address",
+        f.send_as(
+            &griefer,
+            solana_system_interface::instruction::transfer(&griefer.pubkey(), &marker2, parked),
+        ),
+    )
+    .await;
+    let third_party_cost = before - f.lamports(&griefer.pubkey()).await;
+
+    // ---- The three challenges land; on W2 the marker address is already funded.
+    for window in [1u64, 2, 3] {
+        lands(
+            "the challenger freezes the root — a funded marker address stops no challenge",
+            f.challenge(&rogue, window),
+        )
+        .await;
+    }
+
+    // ---- The CHALLENGER funds his own marker address. The price has a
+    // floor: the runtime refuses to bring an account into existence below
+    // rent exemption, so a single lamport is not enough.
+    let marker1 = addrs::ruled(&addrs::root(1), &rogue.pubkey());
+    let step = "one lamport short of rent exemption: the runtime refuses the funding itself";
+    let err = refused(
+        step,
+        f.send_as(
+            &rogue,
+            solana_system_interface::instruction::transfer(&rogue.pubkey(), &marker1, 1),
+        ),
+    )
+    .await;
+    code_not_pool_error(step, &err);
+    let before = f.lamports(&rogue.pubkey()).await;
+    lands(
+        "the challenger parks the rent-exempt minimum on his own marker address",
+        f.send_as(
+            &rogue,
+            solana_system_interface::instruction::transfer(&rogue.pubkey(), &marker1, parked),
+        ),
+    )
+    .await;
+    let self_cost = before - f.lamports(&rogue.pubkey()).await;
+    assert_eq!(f.lamports(&marker1).await, parked);
+    assert_eq!(f.lamports(&marker2).await, parked);
+    let marker3 = addrs::ruled(&addrs::root(3), &rogue.pubkey());
+    assert_eq!(
+        f.lamports(&marker3).await,
+        0,
+        "control: the third address is vacant"
+    );
+
+    // ---- THE FLAW: stands is impossible on both funded addresses.
+    let pool_before = c3_bytes(&f, &addrs::pool()).await;
+    let step = "the multisig rules W1 STANDS (the challenger's own lamports on the marker)";
+    code(
+        step,
+        &refused(step, f.resolve(1, ixs::Ruling::Stands)).await,
+        SYSTEM_ACCOUNT_ALREADY_IN_USE,
+    );
+    let step = "the multisig rules W2 STANDS (marker holds the rent minimum)";
+    code(
+        step,
+        &refused(step, f.resolve(2, ixs::Ruling::Stands)).await,
+        SYSTEM_ACCOUNT_ALREADY_IN_USE,
+    );
+    assert_eq!(
+        (f.root(1).await.status, f.root(2).await.status),
+        (pool::RootStatus::Challenged, pool::RootStatus::Challenged),
+        "neither ruling landed"
+    );
+    assert_eq!(
+        c3_bytes(&f, &addrs::pool()).await,
+        pool_before,
+        "no counter moved"
+    );
+    for marker in [marker1, marker2] {
+        let owner = f
+            .banks()
+            .get_account(marker)
+            .await
+            .expect("bank answers")
+            .expect("the funded address exists")
+            .owner;
+        assert_eq!(
+            owner,
+            solana_system_interface::program::ID,
+            "still a System-owned stranger's lamports — not a ruled marker"
+        );
+    }
+
+    // ---- It is not about the payer: the admin paying from its own lamports
+    // gets the same refusal.
+    common::fund(f.banks(), &f.ctx.payer, &f.admin.pubkey(), 100_000_000).await;
+    let step = "stands on W1 again, the admin itself paying the marker's rent";
+    code(
+        step,
+        &refused(step, c3_stands_by(&f, &f.admin, 1)).await,
+        SYSTEM_ACCOUNT_ALREADY_IN_USE,
+    );
+
+    // ---- CONTROL: the identical ruling on the vacant address lands.
+    lands(
+        "control: stands on W3, whose marker address is vacant",
+        f.resolve(3, ixs::Ruling::Stands),
+    )
+    .await;
+    let owner = f
+        .banks()
+        .get_account(marker3)
+        .await
+        .expect("bank answers")
+        .expect("a stands ruling created the marker")
+        .owner;
+    assert_eq!(
+        owner,
+        common::program_id(),
+        "the program owns a real marker"
+    );
+    assert_eq!(f.root(3).await.status, pool::RootStatus::Active);
+
+    // ---- What the griefer bought: W1 is frozen for good.
+    c3_warp(&mut f, posted_at + pool::CHALLENGE_WINDOW_SLOTS + 1);
+    let step = "A's valid leaf on the frozen honest root";
+    code(
+        step,
+        &refused(step, f.claim(&f.deps[0], 1, &tree1, 0, &f.dep_w[0])).await,
+        ROOT_FROZEN,
+    );
+    let step = "a challenged root never lapses (R5): no clock frees it";
+    code(step, &refused(step, c3_expire(&f, 1)).await, ROOT_FROZEN);
+    let step = "and its promise stays reserved: the renter cannot refund it";
+    code(
+        step,
+        &refused(step, c3_refund(&f, 3 * USDC)).await,
+        RESERVED_BY_ROOT,
+    );
+    assert_eq!(
+        counters(&f).await,
+        (9 * USDC, 0),
+        "all three promises are still reserved"
+    );
+
+    // ---- The only exit the program still offers voids the honest root.
+    let victim = f.victim.pubkey();
+    lands(
+        "the multisig's ONLY exit: rule the honest root FALSE for zero",
+        f.resolve(
+            1,
+            ixs::Ruling::False {
+                slash_amount: 0,
+                victim: &victim,
+            },
+        ),
+    )
+    .await;
+    let step = "every leaf of the root that did nothing wrong is dead";
+    code(
+        step,
+        &refused(step, f.claim(&f.deps[0], 1, &tree1, 0, &f.dep_w[0])).await,
+        ROOT_FROZEN,
+    );
+    assert_eq!(
+        counters(&f).await,
+        (6 * USDC, 0),
+        "only the ruling freed W1's promise"
+    );
+    lands(
+        "its depositors' payout returns to the renter",
+        c3_refund(&f, 3 * USDC),
+    )
+    .await;
+    eprintln!(
+        "C3 A-085: a permanent freeze cost the challenger {self_cost} lamports and a \
+         third party {third_party_cost} lamports (each: one fee + {parked} parked)"
+    );
+}
+
+// ===========================================================================
+// A-086 — MED — items W and X: R8 freezes the END of a root's window during
+// a pause, but not the CLOCK the handlers read.
+// ===========================================================================
+
+/// **A-086 (MED): `effective_window_end` counts only COMPLETED pauses
+/// (`total_paused_slots` grows at `resume`), while `expire_root` and
+/// `challenge` read the real clock. During a pause the clock runs against a
+/// frozen end, so a root lapses DURING a pause that R8 says froze its time.**
+///
+/// * Where: `settlement::effective_window_end` (the formula) and
+///   `expire_root`, which has no pause gate and reads `Clock::get()`.
+/// * The harm (leg 1): an honest root is posted at S; the admin pauses at
+///   S+10 — inside the window, the compromise response — and the pause
+///   lasts three days. At S+100+432,000 (day two of the pause) ANY key runs
+///   `expire_root`: the root's whole unpaid total returns to the refundable
+///   pool. After the resume the depositor's valid leaf is `RootExpired`.
+///   By R8 the root's clock read S+10 and it owed the depositor the pause
+///   length plus the grace; the depositor never had one slot in which to
+///   claim (the pause began before the window ended).
+/// * The same gap from `challenge` (leg 3): during the pause the window
+///   closes in real time (`ChallengeWindowClosed` at the raw end, although
+///   R1 keeps challenge usable during a pause) and RE-OPENS at the resume
+///   for as many slots as the pause consumed inside the window.
+/// * Why the suite is green: sentences 27 and 28 resume BEFORE they
+///   challenge or expire; no sentence describes the clock during a pause.
+/// * Fix direction: one clock for every reader — count the in-progress
+///   pause too (`total_paused_slots − paused_before + (paused ? now −
+///   paused_at : 0)`), or at minimum refuse `expire_root` with `Paused`
+///   and add the sentences "a root does not lapse during a pause" and "a
+///   challenge inside a frozen window still lands while paused".
+#[tokio::test]
+async fn poc_c3_a086_med_r8_freezes_the_window_end_but_not_the_clock_so_a_root_expires_during_a_pause()
+ {
+    const LABEL: &str = "A-086 (C3 items W and X)";
+    let raw_lapse = |posted_at: i64| posted_at + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE;
+
+    // ---- Leg 1: the harm — expiry DURING a pause.
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = f
+        .post_tree(LABEL, 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+    c3_warp(&mut f, posted_at + 10);
+    c3_toggle(&f, "pause").await;
+    assert!(f.paused().await);
+    // Day two of the pause. On chain only the END of the window is frozen;
+    // the clock the handler reads is the real one.
+    c3_warp(&mut f, raw_lapse(posted_at) + 1);
+    assert_eq!(
+        c3_pool(&f).await.total_paused_slots,
+        0,
+        "an in-progress pause has been booked nowhere"
+    );
+    lands(
+        "permissionless expire_root DURING the pause, at the RAW lapse",
+        c3_expire(&f, 1),
+    )
+    .await;
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Expired);
+    assert_eq!(counters(&f).await, (0, 0));
+    c3_toggle(&f, "resume").await;
+    assert_eq!(
+        c3_pool(&f).await.total_paused_slots,
+        raw_lapse(posted_at) + 1 - (posted_at + 10),
+        "resume books the whole pause — too late for this root"
+    );
+    let step = "A's leaf after the resume: the depositor never had one slot to claim in";
+    code(
+        step,
+        &refused(step, f.claim(&f.deps[0], 1, &tree, 0, &f.dep_w[0])).await,
+        ROOT_EXPIRED,
+    );
+    let renter_before = f.wallet(&f.renter_source).await;
+    lands(
+        "the depositors' whole payout is back with the renter",
+        c3_refund(&f, 10 * USDC),
+    )
+    .await;
+    assert_eq!(f.wallet(&f.renter_source).await - renter_before, 10 * USDC);
+
+    // ---- Leg 2: CONTROL — the same pause, resumed before the raw lapse, is
+    // exactly what R8 promised.
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = f
+        .post_tree(LABEL, 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+    c3_warp(&mut f, posted_at + 10);
+    c3_toggle(&f, "pause").await;
+    c3_warp(&mut f, posted_at + 10 + 1_000);
+    c3_toggle(&f, "resume").await;
+    let effective_end = posted_at + pool::CHALLENGE_WINDOW_SLOTS + 1_000;
+    c3_warp(&mut f, effective_end);
+    lands(
+        "control: A is paid in full after a 1,000-slot pause",
+        f.claim(&f.deps[0], 1, &tree, 0, &f.dep_w[0]),
+    )
+    .await;
+    c3_warp(&mut f, raw_lapse(posted_at) + 1);
+    let step = "control: at the RAW lapse the EFFECTIVE lapse is 1,000 slots away";
+    code(
+        step,
+        &refused(step, c3_expire(&f, 1)).await,
+        CHALLENGE_WINDOW_OPEN,
+    );
+    c3_warp(&mut f, effective_end + C3_GRACE);
+    lands(
+        "control: expire_root lands at the EFFECTIVE lapse",
+        c3_expire(&f, 1),
+    )
+    .await;
+
+    // ---- Leg 3: the same gap seen from `challenge`.
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    f.post_tree(LABEL, 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+    c3_warp(&mut f, posted_at + 10);
+    c3_toggle(&f, "pause").await;
+    c3_warp(&mut f, posted_at + pool::CHALLENGE_WINDOW_SLOTS);
+    let step = "a challenge DURING the pause, at the raw window end";
+    code(
+        step,
+        &refused(step, f.challenge(&f.rogue, 1)).await,
+        CHALLENGE_WINDOW_CLOSED,
+    );
+    c3_warp(&mut f, posted_at + 110);
+    c3_toggle(&f, "resume").await;
+    lands(
+        "the same challenge lands after the resume: the window re-opened for 90 slots",
+        f.challenge(&f.rogue, 1),
+    )
+    .await;
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Challenged);
+}
+
+// ===========================================================================
+// A-087 — LOW — item AA: `migrate_v1` trusts the admin's root list.
+// ===========================================================================
+
+/// **A-087 (LOW, admin-only input): `migrate_v1` neither refuses a
+/// duplicated root nor lets a later call finish an incomplete one. A
+/// duplicate is counted twice and its ghost stays in both counters for
+/// good; a root omitted from the first run can never be migrated or paid,
+/// and its money is refundable away.**
+///
+/// * Where: the counter loop of `migrate_v1` (every supplied root adds to
+///   the sums — a repeat adds again) and its "idempotent" path, which
+///   accepts final-size roots ONLY, so a legacy-size root left out of the
+///   first call is refused forever (`AccountDidNotDeserialize`).
+/// * Leg A: window 77 listed twice ⇒ `reserved_by_roots = live_declared =
+///   8 USDC` where the truth is 4. After the root expires, 4 USDC stays in
+///   each counter with no root behind it: the renter can never refund it
+///   (`ReservedByRoot`) and the operator can never post against it
+///   (`BondBelowRoot`). A-083's stranded-reservation shape, permanent.
+/// * Leg B: windows 77 and 78 exist, the admin supplies 77 only. 78 is
+///   bricked (3003 on claim, on expiry and on the rerun), and because its
+///   promise was never counted the renter refunds the vault below what
+///   78's depositor is owed — the A-072 shape.
+/// * Why the suite is green: sentence 30 supplies each root exactly once
+///   and reruns with the same complete list.
+/// * Fix direction: refuse a repeated key in `remaining_accounts`; make
+///   the rerun migrate root-by-root (legacy size ⇒ migrate, final size ⇒
+///   skip) so an incomplete first call is resumable; and add the two
+///   sentences above.
+#[tokio::test]
+async fn poc_c3_a087_low_migrate_v1_trusts_its_root_list_a_duplicate_double_reserves_and_an_omitted_root_is_bricked()
+ {
+    const LABEL: &str = "A-087 (C3 item AA)";
+    // Every legacy root below is posted at the rig's first slot.
+    let lapse = 1 + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE;
+
+    // ---- Leg A: the same root twice.
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree_a = merkle::Tree::new(&[f.leaf(0, 4 * USDC)]);
+    let roots = c3_legacy_state(
+        &mut f,
+        &[C3LegacyRoot {
+            window: 77,
+            merkle_root: tree_a.root(),
+            status: pool::RootStatus::Active,
+            total_payout: 4 * USDC,
+            paid_out: 0,
+            ruled_slash: 0,
+            posted_at: 1,
+        }],
+    )
+    .await;
+    lands(
+        "the admin lists window 77 TWICE — nothing refuses",
+        f.send(
+            c3_migrate_ix(&f, &f.admin.pubkey(), &[roots[0], roots[0]], vec![1, 1]),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    let pool = c3_pool(&f).await;
+    assert_eq!(
+        (pool.reserved_by_roots, pool.live_declared),
+        (8 * USDC, 8 * USDC),
+        "one 4-USDC root is reserved and declared twice; the truth is 4"
+    );
+    lands(
+        "the renter refunds only the 2 USDC the doubled reservation leaves",
+        c3_refund(&f, 2 * USDC),
+    )
+    .await;
+    let step = "one micro-unit more, under a reservation no root backs";
+    code(
+        step,
+        &refused(step, c3_refund(&f, 1)).await,
+        RESERVED_BY_ROOT,
+    );
+    c3_warp(&mut f, lapse);
+    lands("the root expires", c3_expire(&f, 77)).await;
+    let pool = c3_pool(&f).await;
+    assert_eq!(
+        (pool.reserved_by_roots, pool.live_declared),
+        (4 * USDC, 4 * USDC),
+        "the root released ITS 4; the ghost of the duplicate stays for good"
+    );
+    let big = merkle::Tree::new(&[f.leaf(1, 7 * USDC)]);
+    let step = "post 7 USDC over a bond no live root uses any more";
+    code(
+        step,
+        &refused(
+            step,
+            f.send(f.post_ix(5, big.root(), 7 * USDC, 1), &[&f.backend]),
+        )
+        .await,
+        BOND_BELOW_ROOT,
+    );
+    lands(
+        "refund 4 more — the vault's other free 4",
+        c3_refund(&f, 4 * USDC),
+    )
+    .await;
+    let step = "the last 4 USDC of renter money refuses for good";
+    code(
+        step,
+        &refused(step, c3_refund(&f, 1)).await,
+        RESERVED_BY_ROOT,
+    );
+    assert_eq!(
+        f.vault().await,
+        4 * USDC,
+        "reserved by nobody, refundable by nobody"
+    );
+    code(
+        "nothing repeats: the root is terminal",
+        &refused("expire the expired root", c3_expire(&f, 77)).await,
+        ROOT_EXPIRED,
+    );
+
+    // ---- Leg B: one root omitted from the only call that could migrate it.
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree_a = merkle::Tree::new(&[f.leaf(0, 4 * USDC)]);
+    let tree_b = merkle::Tree::new(&[f.leaf(1, 2 * USDC)]);
+    let roots = c3_legacy_state(
+        &mut f,
+        &[
+            C3LegacyRoot {
+                window: 77,
+                merkle_root: tree_a.root(),
+                status: pool::RootStatus::Active,
+                total_payout: 4 * USDC,
+                paid_out: 0,
+                ruled_slash: 0,
+                posted_at: 1,
+            },
+            C3LegacyRoot {
+                window: 78,
+                merkle_root: tree_b.root(),
+                status: pool::RootStatus::Active,
+                total_payout: 2 * USDC,
+                paid_out: 0,
+                ruled_slash: 0,
+                posted_at: 1,
+            },
+        ],
+    )
+    .await;
+    lands(
+        "the admin migrates window 77 only",
+        f.send(
+            c3_migrate_ix(&f, &f.admin.pubkey(), &[roots[0]], vec![1]),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    assert_eq!(
+        counters(&f).await,
+        (4 * USDC, 0),
+        "78's 2 USDC was never counted"
+    );
+    assert_eq!(
+        c3_bytes(&f, &roots[1]).await.len(),
+        C3_LEGACY_ROOT_LEN,
+        "78 is still a legacy-size account"
+    );
+    c3_warp(&mut f, 1 + pool::CHALLENGE_WINDOW_SLOTS);
+    let step = "B's valid leaf on the omitted root";
+    code(
+        step,
+        &refused(step, f.claim(&f.deps[1], 78, &tree_b, 0, &f.dep_w[1])).await,
+        ANCHOR_ACCOUNT_DID_NOT_DESERIALIZE,
+    );
+    let step = "the idempotent rerun cannot finish the job";
+    code(
+        step,
+        &refused(
+            step,
+            f.send(
+                c3_migrate_ix(&f, &f.admin.pubkey(), &[roots[1]], vec![1]),
+                &[&f.admin],
+            ),
+        )
+        .await,
+        ANCHOR_ACCOUNT_DID_NOT_DESERIALIZE,
+    );
+    let step = "nor can the root lapse";
+    code(
+        step,
+        &refused(step, c3_expire(&f, 78)).await,
+        ANCHOR_ACCOUNT_DID_NOT_DESERIALIZE,
+    );
+    lands(
+        "and because nothing reserves it, the renter refunds B's money away",
+        c3_refund(&f, 6 * USDC),
+    )
+    .await;
+    assert_eq!(
+        f.vault().await,
+        4 * USDC,
+        "less than root 77 (4) and root 78 (2) are owed together"
+    );
+}
+
+// ===========================================================================
+// Item AA — OBSERVATIONS (executable): what the migration imports.
+// ===========================================================================
+
+/// **OBSERVATION (item AA): three migration facts, each recorded as the
+/// behaviour of a founder ruling, not a flaw.**
+///
+/// * A legacy `ProvenFalse` ruling above the live bond (A-075's stranded
+///   shape) is imported faithfully: `pending_slash > bond`. Afterwards
+///   EVERY false ruling refuses `SlashExceedsBond` — including a ZERO-slash
+///   one, the only ruling that frees a false root's reservation — and the
+///   old slash is stuck at the Token program. The operator's own
+///   `fund_bond` clears both; nothing is lost, nothing wraps.
+/// * A legacy `Active` root whose window and grace are long past migrates
+///   like any other, pays until somebody cranks (the lapse is a crank, not
+///   a claim-time check), and `expire_root` lands at once — which is what
+///   R7 wants.
+/// * `leaf_count` stays the operator's attestation, now permanently: an
+///   overstated count on an odd tree pays the last leaf twice (C2-N,
+///   through the migration door). The operator gains only what a
+///   dishonest posting would already let it take, inside the declared
+///   total; an honest miscount double-pays by accident and no later call
+///   can correct it.
+#[tokio::test]
+async fn obs_c3_aa_what_the_migration_imports_an_overhung_pending_slash_a_long_past_root_and_an_attested_leaf_count()
+ {
+    const LABEL: &str = "C3 item AA (observations)";
+
+    // ---- Leg 1: an over-hung pending slash.
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 4 * USDC).await;
+    let roots = c3_legacy_state(
+        &mut f,
+        &[C3LegacyRoot {
+            window: 80,
+            merkle_root: [0xA5; 32],
+            status: pool::RootStatus::ProvenFalse,
+            total_payout: 2 * USDC,
+            paid_out: 0,
+            ruled_slash: 6 * USDC,
+            posted_at: 1,
+        }],
+    )
+    .await;
+    lands(
+        "migrate: a 6-USDC ruling over a 4-USDC bond",
+        f.send(
+            c3_migrate_ix(&f, &f.admin.pubkey(), &roots, vec![1]),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    assert_eq!(
+        (counters(&f).await, f.bond().await),
+        ((0, 6 * USDC), 4 * USDC)
+    );
+    f.post_tree(LABEL, 1, &[f.leaf(0, USDC)], USDC).await;
+    lands("challenge W1", f.challenge(&f.rogue, 1)).await;
+    let zero = ixs::Ruling::False {
+        slash_amount: 0,
+        victim: &f.victim.pubkey(),
+    };
+    let step = "a ZERO-slash false ruling while pending exceeds the bond";
+    code(
+        step,
+        &refused(step, f.resolve(1, zero)).await,
+        SLASH_EXCEEDS_BOND,
+    );
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Challenged);
+    let step = "the over-ruled slash is stuck at the Token program";
+    code(
+        step,
+        &refused(step, f.slash(80, &f.victim_w)).await,
+        TOKEN_INSUFFICIENT_FUNDS,
+    );
+    f.fund_bond("the operator tops the bond up to its ruling", 6 * USDC)
+        .await;
+    lands("the slash executes", f.slash(80, &f.victim_w)).await;
+    assert_eq!(
+        (
+            f.wallet(&f.victim_w).await,
+            f.bond().await,
+            counters(&f).await
+        ),
+        (6 * USDC, 4 * USDC, (USDC, 0))
+    );
+    lands("the zero-slash ruling lands", f.resolve(1, zero)).await;
+
+    // ---- Leg 2: a root whose window and grace are long past.
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree_a = merkle::Tree::new(&[f.leaf(0, 4 * USDC)]);
+    let roots = c3_legacy_state(
+        &mut f,
+        &[C3LegacyRoot {
+            window: 77,
+            merkle_root: tree_a.root(),
+            status: pool::RootStatus::Active,
+            total_payout: 4 * USDC,
+            paid_out: 0,
+            ruled_slash: 0,
+            posted_at: 1,
+        }],
+    )
+    .await;
+    c3_warp(&mut f, 1 + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE);
+    lands(
+        "migrate a root whose lapse is already behind it",
+        f.send(
+            c3_migrate_ix(&f, &f.admin.pubkey(), &roots, vec![1]),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    lands(
+        "until somebody cranks, the lapse takes nothing from a valid claim",
+        f.claim(&f.deps[0], 77, &tree_a, 0, &f.dep_w[0]),
+    )
+    .await;
+    lands(
+        "expire_root lands at once, with nothing left to release",
+        c3_expire(&f, 77),
+    )
+    .await;
+    assert_eq!(
+        (f.wallet(&f.dep_w[0]).await, counters(&f).await),
+        (4 * USDC, (0, 0))
+    );
+
+    // ---- Leg 3: the attested leaf count, honest and overstated by one.
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = merkle::Tree::new(&[f.leaf(0, USDC), f.leaf(1, USDC), f.op_leaf(USDC)]);
+    assert_eq!(
+        tree.leaf_count(),
+        3,
+        "an ODD tree: its last leaf self-pairs"
+    );
+    let spec = |window: u64| C3LegacyRoot {
+        window,
+        merkle_root: tree.root(),
+        status: pool::RootStatus::Active,
+        total_payout: 4 * USDC,
+        paid_out: 0,
+        ruled_slash: 0,
+        posted_at: 1,
+    };
+    let roots = c3_legacy_state(&mut f, &[spec(77), spec(78)]).await;
+    lands(
+        "migrate: count 4 for window 77 (overstated), the honest 3 for 78",
+        f.send(
+            c3_migrate_ix(&f, &f.admin.pubkey(), &roots, vec![4, 3]),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    c3_warp(&mut f, 1 + pool::CHALLENGE_WINDOW_SLOTS);
+    let phantom = tree.proof(2);
+    let step = "78, honest count: the last leaf again at the phantom index 3";
+    code(
+        step,
+        &refused(
+            step,
+            f.claim_at(
+                &f.backend,
+                78,
+                3,
+                &f.backend.pubkey(),
+                &f.backend_w,
+                USDC,
+                &phantom,
+            ),
+        )
+        .await,
+        INVALID_PROOF,
+    );
+    f.claim_as(0, 77, 0, USDC, &tree.proof(0))
+        .await
+        .expect("A is paid");
+    f.claim_as(1, 77, 1, USDC, &tree.proof(1))
+        .await
+        .expect("B is paid");
+    let operator = f.backend.pubkey();
+    let operator_leaf = |index: u32| {
+        f.claim_at(
+            &f.backend,
+            77,
+            index,
+            &operator,
+            &f.backend_w,
+            USDC,
+            &phantom,
+        )
+    };
+    lands("77: the operator's leaf at its own index", operator_leaf(2)).await;
+    lands(
+        "77: the SAME leaf again at the phantom index — paid twice",
+        operator_leaf(3),
+    )
+    .await;
+    assert_eq!(
+        (f.root(77).await.paid_out, f.wallet(&f.backend_w).await),
+        (4 * USDC, 992 * USDC),
+        "1,000 bonded 10, paid 2: the operator took the leaf twice"
+    );
+}
+
+// ===========================================================================
+// Item AB — the two event contracts A3b left to this session (PINS: green
+// on main by design; a fix must keep them green).
+// ===========================================================================
+
+/// Lamports, bytes and owner of the Pool and of every root, in list order.
+async fn c3_state_snapshots(
+    f: &F,
+    pool_key: &Pubkey,
+    roots: &[Pubkey],
+) -> Vec<(u64, Vec<u8>, Pubkey)> {
+    let mut out = vec![c3_snapshot(f, pool_key).await];
+    for root in roots {
+        out.push(c3_snapshot(f, root).await);
+    }
+    out
+}
+
+/// True when `before` and `after` differ ONLY inside `allowed` byte ranges.
+fn c3_only_differs_in(before: &[u8], after: &[u8], allowed: &[std::ops::Range<usize>]) -> bool {
+    before.len() == after.len()
+        && before
+            .iter()
+            .zip(after)
+            .enumerate()
+            .all(|(i, (b, a))| b == a || allowed.iter().any(|range| range.contains(&i)))
+}
+
+/// **PIN (item AB): `expire_root` emits exactly ONE event per state change
+/// — a `RootExpired` naming the window and the exact micro-USDC it
+/// released — the account changes are the status byte and the two counters
+/// and nothing else, and a refused repeat emits nothing and moves nothing.**
+#[tokio::test]
+async fn c3_pin_expire_root_emits_exactly_one_root_expired_naming_what_it_released() {
+    const LABEL: &str = "AB (C3) — expire_root";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = f
+        .post_tree(
+            LABEL,
+            1,
+            &[f.leaf(0, 4 * USDC), f.leaf(1, 2 * USDC)],
+            6 * USDC,
+        )
+        .await;
+    let posted_at = f.posted_at(1).await;
+    let lapse = posted_at + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE;
+    c3_warp(&mut f, posted_at + pool::CHALLENGE_WINDOW_SLOTS);
+    lands(
+        "A's 4 USDC is paid inside the grace",
+        f.claim(&f.deps[0], 1, &tree, 0, &f.dep_w[0]),
+    )
+    .await;
+    c3_warp(&mut f, lapse - 1);
+    let step = "expire_root one slot before the lapse";
+    code(
+        step,
+        &refused(step, c3_expire(&f, 1)).await,
+        CHALLENGE_WINDOW_OPEN,
+    );
+
+    // ---- THE STATE CHANGE: one event, one status byte, two counters.
+    c3_warp(&mut f, lapse);
+    let pool_before = c3_bytes(&f, &addrs::pool()).await;
+    let root_before = c3_bytes(&f, &addrs::root(1)).await;
+    let decoded = c3_events(&f, ixs::expire_root(&addrs::pool(), &addrs::root(1)), &[]).await;
+    assert_eq!(
+        c3_names(&decoded),
+        vec!["RootExpired"],
+        "exactly one event, and it is RootExpired"
+    );
+    let body = decoded[0].body.clone();
+    assert_eq!(body.len(), 16, "window(8) + released(8)");
+    assert_eq!(
+        (events::u64_at(&body, 0), events::u64_at(&body, 8)),
+        (1, 2 * USDC),
+        "the event names the window and the exact unpaid remainder"
+    );
+    assert_eq!(
+        c3_bytes(&f, &addrs::pool()).await,
+        pool_before,
+        "the simulation moved nothing"
+    );
+    lands("expire_root at the lapse", c3_expire(&f, 1)).await;
+    let pool_after = c3_bytes(&f, &addrs::pool()).await;
+    let root_after = c3_bytes(&f, &addrs::root(1)).await;
+    assert!(
+        c3_only_differs_in(&root_before, &root_after, std::slice::from_ref(&(88..89))),
+        "the root changed in its status byte alone"
+    );
+    assert_eq!(root_after[88], 4, "Expired is wire ordinal 4");
+    assert!(
+        c3_only_differs_in(&pool_before, &pool_after, &[234..242, 250..258]),
+        "the pool changed in reserved_by_roots and live_declared alone"
+    );
+    let pool = c3_pool(&f).await;
+    assert_eq!(
+        (
+            pool.reserved_by_roots,
+            pool.pending_slash,
+            pool.live_declared
+        ),
+        (0, 0, 0),
+        "released the 2 unpaid; the declared 6 left the live set"
+    );
+
+    // ---- The refused repeat: no event, no byte.
+    let step = "expire_root a SECOND time";
+    code(step, &refused(step, c3_expire(&f, 1)).await, ROOT_EXPIRED);
+    assert_eq!(c3_bytes(&f, &addrs::pool()).await, pool_after);
+    assert_eq!(c3_bytes(&f, &addrs::root(1)).await, root_after);
+
+    // ---- An events-only subscriber sees the terminal status from the event.
+    let mut subscriber = events::Subscriber::default();
+    subscriber.apply(&decoded[0]);
+    assert_eq!(subscriber.status.get(&1), Some(&pool::RootStatus::Expired));
+}
+
+/// **PIN (item AB): `migrate_v1` emits exactly ONE event per call — an
+/// `AccountsMigrated` equal to the counters recomputed from the roots —
+/// the rerun emits the same event and changes no lamport and no byte, the
+/// realloc rent comes from the payer to the byte (a payer without lamports
+/// fails the whole call atomically), and a non-admin meets the gate
+/// before anything moves.**
+#[tokio::test]
+async fn c3_pin_migrate_v1_emits_exactly_one_accounts_migrated_per_call_and_the_rerun_changes_no_byte()
+ {
+    const LABEL: &str = "AB (C3) — migrate_v1";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree_a = merkle::Tree::new(&[f.leaf(0, 4 * USDC)]);
+    let roots = c3_legacy_state(
+        &mut f,
+        &[
+            C3LegacyRoot {
+                window: 77,
+                merkle_root: tree_a.root(),
+                status: pool::RootStatus::Active,
+                total_payout: 4 * USDC,
+                paid_out: 0,
+                ruled_slash: 0,
+                posted_at: 1,
+            },
+            C3LegacyRoot {
+                window: 78,
+                merkle_root: [0x5C; 32],
+                status: pool::RootStatus::ProvenFalse,
+                total_payout: 2 * USDC,
+                paid_out: USDC,
+                ruled_slash: 3 * USDC,
+                posted_at: 1,
+            },
+        ],
+    )
+    .await;
+    let (pool_key, _) = Pubkey::find_program_address(&[pool::SEED_POOL], &common::program_id());
+    let rent = f.banks().get_rent().await.expect("bank answers");
+    let top_up = |old_len: usize, new_len: usize| {
+        rent.minimum_balance(new_len) - rent.minimum_balance(old_len)
+    };
+    let expected_top_up = top_up(C3_LEGACY_POOL_LEN, C3_FINAL_POOL_LEN)
+        + 2 * top_up(C3_LEGACY_ROOT_LEN, C3_FINAL_ROOT_LEN);
+    assert!(expected_top_up > 0, "the final sizes really need more rent");
+
+    // ---- A non-admin holding the correct-looking legacy pool: the gate, and
+    // nothing moves (sentence 30 pins this on the RERUN; this is the first run).
+    let legacy = c3_state_snapshots(&f, &pool_key, &roots).await;
+    assert_eq!(
+        legacy[0].1.len(),
+        C3_LEGACY_POOL_LEN,
+        "still the devnet-v1 Pool"
+    );
+
+    // ---- A rent payer without lamports fails the migration atomically: no
+    // account is left half-reallocated.
+    let broke = Keypair::new();
+    let step = "migrate_v1 with an UNFUNDED rent payer";
+    let err = refused(
+        step,
+        f.send(
+            ixs::migrate_v1(
+                &addrs::pool(),
+                &f.admin.pubkey(),
+                &broke.pubkey(),
+                &roots,
+                vec![1, 1],
+            ),
+            &[&f.admin, &broke],
+        ),
+    )
+    .await;
+    code_not_pool_error(step, &err);
+    assert_eq!(
+        c3_state_snapshots(&f, &pool_key, &roots).await,
+        legacy,
+        "atomic: not one account was reallocated"
+    );
+    let step = "non-admin migrate_v1 on the first run";
+    code(
+        step,
+        &refused(
+            step,
+            f.send(
+                c3_migrate_ix(&f, &f.rogue.pubkey(), &roots, vec![1, 1]),
+                &[&f.rogue],
+            ),
+        )
+        .await,
+        ANCHOR_CONSTRAINT_HAS_ONE,
+    );
+    assert_eq!(
+        c3_state_snapshots(&f, &pool_key, &roots).await,
+        legacy,
+        "the refused call is atomic"
+    );
+
+    // ---- THE STATE CHANGE: one event, equal to the recomputed counters.
+    let counts = vec![1u32, 1];
+    let ix = c3_migrate_ix(&f, &f.admin.pubkey(), &roots, counts);
+    let decoded = c3_events(&f, ix.clone(), &[&f.admin]).await;
+    assert_eq!(
+        c3_names(&decoded),
+        vec!["AccountsMigrated"],
+        "exactly one event"
+    );
+    let body = decoded[0].body.clone();
+    assert_eq!(body.len(), 32, "four u64 fields");
+    assert_eq!(
+        (
+            events::u64_at(&body, 0),
+            events::u64_at(&body, 8),
+            events::u64_at(&body, 16),
+            events::u64_at(&body, 24),
+        ),
+        (2, 4 * USDC, 3 * USDC, 4 * USDC),
+        "root_count, then reserved = 4, pending = 3, live declared = 4"
+    );
+    assert_eq!(
+        c3_state_snapshots(&f, &pool_key, &roots).await,
+        legacy,
+        "the simulation moved nothing"
+    );
+
+    // ---- The landing: the payer funds every realloc, to the lamport.
+    let fee_payer = f.ctx.payer.pubkey();
+    let payer_before = f.lamports(&fee_payer).await;
+    let total_before = payer_before
+        + c3_state_snapshots(&f, &pool_key, &roots)
+            .await
+            .iter()
+            .map(|(lamports, _, _)| *lamports)
+            .sum::<u64>();
+    lands("the migration lands", f.send(ix, &[&f.admin])).await;
+    let paid = payer_before - f.lamports(&fee_payer).await;
+    assert!(
+        paid >= expected_top_up,
+        "the payer paid at least the rent the larger sizes need ({paid} < {expected_top_up})"
+    );
+    assert!(
+        paid - expected_top_up <= C3_FEE_BOUND,
+        "and nothing beyond a transaction fee"
+    );
+    let migrated = c3_state_snapshots(&f, &pool_key, &roots).await;
+    let total_after = f.lamports(&fee_payer).await
+        + migrated
+            .iter()
+            .map(|(lamports, _, _)| *lamports)
+            .sum::<u64>();
+    assert_eq!(
+        total_before - total_after,
+        paid - expected_top_up,
+        "only the fee left the group: no lamport was created or burned"
+    );
+    assert_eq!(
+        (migrated[0].0, migrated[0].1.len(), migrated[0].2),
+        (
+            rent.minimum_balance(C3_FINAL_POOL_LEN),
+            C3_FINAL_POOL_LEN,
+            common::program_id()
+        ),
+        "the Pool is rent-exempt at its final size, still program-owned"
+    );
+    for ((lamports, data, owner), _) in migrated[1..].iter().zip(&roots) {
+        assert_eq!(
+            (*lamports, data.len(), *owner),
+            (
+                rent.minimum_balance(C3_FINAL_ROOT_LEN),
+                C3_FINAL_ROOT_LEN,
+                common::program_id()
+            ),
+            "each root is rent-exempt at its final size, still program-owned"
+        );
+    }
+
+    // ---- THE RERUN: one event with the same counters, and no byte moves.
+    let rerun = c3_migrate_ix(&f, &f.admin.pubkey(), &roots, vec![99, 99]);
+    let decoded = c3_events(&f, rerun.clone(), &[&f.admin]).await;
+    assert_eq!(c3_names(&decoded), vec!["AccountsMigrated"]);
+    assert_eq!(
+        decoded[0].body, body,
+        "the rerun's event carries the same counters"
+    );
+    let payer_before = f.lamports(&fee_payer).await;
+    lands("the rerun lands", f.send(rerun, &[&f.admin])).await;
+    assert_eq!(
+        c3_state_snapshots(&f, &pool_key, &roots).await,
+        migrated,
+        "a true no-op: lamports, bytes, owners"
+    );
+    let fee = payer_before - f.lamports(&fee_payer).await;
+    assert!(fee <= C3_FEE_BOUND, "the rerun costs the fee alone ({fee})");
+
+    // ---- An events-only subscriber is untouched by the aggregate event.
+    let mut subscriber = events::Subscriber::default();
+    let untouched = events::Subscriber::default();
+    subscriber.apply(&decoded[0]);
+    assert_eq!(subscriber, untouched);
+}
+
+// ===========================================================================
+// Item Y — OBSERVATION: `live_declared` outlives a fully paid root.
+// ===========================================================================
+
+/// **OBSERVATION (item Y, with the arithmetic the kickoff asked for): a
+/// fully paid root keeps its DECLARED total against the bond until it
+/// expires. Sentence 30 pins exactly this ("including a fully paid Active
+/// root"), so it is doctrine, not a defect — and it is the honest
+/// operator's price for R7b.**
+///
+/// * No instruction finalises a root. `reserved_by_roots` shrinks as leaves
+///   are paid, `live_declared` does not; only a false ruling, expiry or a
+///   slash-path event removes a declared total. A fully paid root can no
+///   longer be challenged (the window is shut), so it cannot be ruled
+///   false: expiry is its only exit.
+/// * What that costs: a root occupies `posted_at + 100 + 432,000` slots of
+///   bond capacity = 432,100 slots ≈ 47.9 h at 400 ms — AFTER its last
+///   leaf is paid. An operator posting every W slots needs a bond of at
+///   least `ceil(432,100 / W)` window totals: 3× for daily windows
+///   (216,000 slots — the 100-slot window tips 2 into 3), 2× for two-day
+///   windows, 1× only for windows of 432,100 slots or more.
+/// * Nobody loses money: the limit fails closed against the operator's
+///   own next posting (`BondBelowRoot`), never against a depositor or a
+///   renter. Fix direction if the founder wants the capacity back: let
+///   `live_declared` release a root's total when `paid_out == total_payout`
+///   (in `claim`), or add an explicit `finalize_root`.
+#[tokio::test]
+async fn obs_c3_y_a_fully_paid_root_holds_its_declared_total_against_the_bond_until_it_expires() {
+    const LABEL: &str = "C3 item Y";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = f
+        .post_tree(LABEL, 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+    let lapse = posted_at + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE;
+    c3_warp(&mut f, posted_at + pool::CHALLENGE_WINDOW_SLOTS);
+    lands(
+        "the whole root is paid in its first claimable slot",
+        f.claim(&f.deps[0], 1, &tree, 0, &f.dep_w[0]),
+    )
+    .await;
+    let step = "so no false ruling can ever release its declared total";
+    code(
+        step,
+        &refused(step, f.challenge(&f.rogue, 1)).await,
+        CHALLENGE_WINDOW_CLOSED,
+    );
+    assert_eq!(counters(&f).await, (0, 0), "no refund reservation is left…");
+    assert_eq!(
+        c3_pool(&f).await.live_declared,
+        10 * USDC,
+        "…but the whole bond is still spoken for by a root that owes nobody"
+    );
+    let next = merkle::Tree::new(&[f.leaf(1, USDC)]);
+    let step = "a 1-USDC root over a bond that was PAID OUT in full";
+    code(
+        step,
+        &refused(
+            step,
+            f.send(f.post_ix(2, next.root(), USDC, 1), &[&f.backend]),
+        )
+        .await,
+        BOND_BELOW_ROOT,
+    );
+    c3_warp(&mut f, lapse - 1);
+    let step = "one slot before the lapse: still refused";
+    code(
+        step,
+        &refused(
+            step,
+            f.send(f.post_ix(2, next.root(), USDC, 1), &[&f.backend]),
+        )
+        .await,
+        BOND_BELOW_ROOT,
+    );
+    c3_warp(&mut f, lapse);
+    lands(
+        "expire_root: nothing left to release but the declared total",
+        c3_expire(&f, 1),
+    )
+    .await;
+    assert_eq!(c3_pool(&f).await.live_declared, 0);
+    lands(
+        "the SAME post lands at once",
+        f.send(f.post_ix(2, next.root(), USDC, 1), &[&f.backend]),
+    )
+    .await;
+    let lock = pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE;
+    eprintln!(
+        "C3 item Y: a fully paid root holds its declared total for {lock} slots ≈ {:.1} h at 400 ms; \
+         a daily-window operator (216,000 slots) needs a bond of 3 window totals",
+        lock as f64 * 0.4 / 3600.0
+    );
+}
+
+// ===========================================================================
+// Item X — ATTEMPTED CLEAN: expiry releases exactly the unpaid remainder.
+// ===========================================================================
+
+/// **CLEAN (item X): expiry releases exactly `total − paid_out` — for a
+/// partly paid root the remainder, for a fully paid root nothing — and the
+/// released vault room and bond capacity are reusable by the very next
+/// post. The lapse boundary is exact to the slot.**
+#[tokio::test]
+async fn clean_c3_x_expiry_releases_exactly_the_unpaid_remainder_and_the_capacity_is_reusable_at_once()
+ {
+    const LABEL: &str = "C3 item X";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 20 * USDC).await;
+    let first = f
+        .post_tree(
+            LABEL,
+            1,
+            &[f.leaf(0, 6 * USDC), f.leaf(1, 4 * USDC)],
+            10 * USDC,
+        )
+        .await;
+    let first_post = f.posted_at(1).await;
+    c3_warp(&mut f, first_post + pool::CHALLENGE_WINDOW_SLOTS);
+    lands(
+        "A is paid 6 of the declared 10",
+        f.claim(&f.deps[0], 1, &first, 0, &f.dep_w[0]),
+    )
+    .await;
+    assert_eq!(counters(&f).await, (4 * USDC, 0));
+    let first_lapse = first_post + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE;
+    c3_warp(&mut f, first_lapse);
+    lands(
+        "expire: paid_out 6 > 0, so exactly the 4 nobody claimed are released",
+        c3_expire(&f, 1),
+    )
+    .await;
+    assert_eq!(counters(&f).await, (0, 0));
+    assert_eq!(
+        c3_pool(&f).await.live_declared,
+        0,
+        "expiry removed the whole declared total from the live set"
+    );
+    let step = "B's never-claimed leaf";
+    code(
+        step,
+        &refused(step, f.claim(&f.deps[1], 1, &first, 1, &f.dep_w[1])).await,
+        ROOT_EXPIRED,
+    );
+
+    // The released room is reusable AT ONCE, to both ceilings' exact edge:
+    // vault 20 − 6 paid = 14 ≥ 10; bond 10 live + 10 = 20 = the bond.
+    let second = f
+        .post_tree(LABEL, 2, &[f.leaf(2, 10 * USDC)], 10 * USDC)
+        .await;
+    assert_eq!(
+        c3_pool(&f).await.live_declared,
+        10 * USDC,
+        "the expired root's total is gone; the next root is the whole live set"
+    );
+    let second_post = f.posted_at(2).await;
+    c3_warp(&mut f, second_post + pool::CHALLENGE_WINDOW_SLOTS);
+    lands(
+        "C is paid in full",
+        f.claim(&f.deps[2], 2, &second, 0, &f.dep_w[2]),
+    )
+    .await;
+    c3_warp(
+        &mut f,
+        second_post + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE - 1,
+    );
+    let step = "a FULLY PAID root one slot before its lapse";
+    code(
+        step,
+        &refused(step, c3_expire(&f, 2)).await,
+        CHALLENGE_WINDOW_OPEN,
+    );
+    c3_warp(
+        &mut f,
+        second_post + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE,
+    );
+    lands(
+        "at the lapse it expires: nothing to release but its declared total",
+        c3_expire(&f, 2),
+    )
+    .await;
+    let pool = c3_pool(&f).await;
+    assert_eq!(
+        (
+            pool.reserved_by_roots,
+            pool.pending_slash,
+            pool.live_declared
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(f.vault().await, 4 * USDC, "20 prepaid − 6 − 10 paid");
+    f.post_tree(LABEL, 3, &[f.leaf(0, 4 * USDC)], 4 * USDC)
+        .await;
+    assert_eq!(
+        counters(&f).await,
+        (4 * USDC, 0),
+        "the last of the vault posts at once"
+    );
+}
+
+// ===========================================================================
+// Item W — OBSERVATION: a no-op toggle emits an event; boundary pauses.
+// ===========================================================================
+
+/// **OBSERVATION (item W): `pause` while paused and `resume` while active
+/// are state no-ops that still emit `PauseToggled`. Invariant 8 is about
+/// reconstructing STATE from events, and a subscriber's `paused` mirror
+/// still ends equal to the chain (true then true, false then false), so
+/// this is not a finding — but "exactly one event per state change" does
+/// not hold in its converse form here, nor for the migration rerun.**
+///
+/// The no-ops are also the SAFE behaviour: a second `pause` does not
+/// restart `paused_at` (it could otherwise stretch every live root's
+/// window for one admin fee) and a second `resume` books no second pause.
+/// The boundary legs: a pause that starts exactly AT a root's effective
+/// end shifts that end by the pause, re-opens no challenge window, and the
+/// claim pays at the new end.
+#[tokio::test]
+async fn obs_c3_w_a_no_op_toggle_emits_an_event_but_changes_no_byte_and_a_pause_at_the_effective_end_reopens_no_window()
+ {
+    const LABEL: &str = "C3 item W";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = f
+        .post_tree(LABEL, 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+
+    // ---- pause while paused: one event, no state change.
+    c3_warp(&mut f, posted_at + 10);
+    c3_toggle(&f, "pause").await;
+    let paused_once = c3_bytes(&f, &addrs::pool()).await;
+    assert_eq!(c3_pool(&f).await.paused_at, posted_at + 10);
+    let pause_again = ixs::toggle("pause", &addrs::pool(), &f.admin.pubkey());
+    let pause_event = c3_events(&f, pause_again.clone(), &[&f.admin]).await;
+    assert_eq!(c3_names(&pause_event), vec!["PauseToggled"]);
+    assert!(
+        events::bool_at(&pause_event[0].body, 0),
+        "it says `paused: true` although nothing changed"
+    );
+    lands("pause while paused", f.send(pause_again, &[&f.admin])).await;
+    assert_eq!(
+        c3_bytes(&f, &addrs::pool()).await,
+        paused_once,
+        "paused_at is NOT restarted"
+    );
+    assert_eq!(c3_pool(&f).await.total_paused_slots, 0);
+
+    // ---- resume while active: one event, no state change.
+    c3_warp(&mut f, posted_at + 110);
+    c3_toggle(&f, "resume").await;
+    let resumed_once = c3_bytes(&f, &addrs::pool()).await;
+    let pool = c3_pool(&f).await;
+    assert_eq!(
+        (pool.total_paused_slots, pool.paused_at, pool.paused),
+        (100, 0, false),
+        "exactly one pause of 100 slots was booked"
+    );
+    let resume_again = ixs::toggle("resume", &addrs::pool(), &f.admin.pubkey());
+    let resume_event = c3_events(&f, resume_again.clone(), &[&f.admin]).await;
+    assert_eq!(c3_names(&resume_event), vec!["PauseToggled"]);
+    assert!(!events::bool_at(&resume_event[0].body, 0));
+    lands("resume while active", f.send(resume_again, &[&f.admin])).await;
+    assert_eq!(
+        c3_bytes(&f, &addrs::pool()).await,
+        resumed_once,
+        "no second pause was booked"
+    );
+
+    // ---- The events-only mirror of `paused` still equals the chain.
+    let mut mirrored = false;
+    for event in [&pause_event[0], &resume_event[0]] {
+        mirrored = events::bool_at(&event.body, 0);
+    }
+    assert_eq!(mirrored, f.paused().await);
+    assert!(!mirrored);
+
+    // ---- Boundary: a pause that starts exactly AT the effective end.
+    let effective_end = posted_at + pool::CHALLENGE_WINDOW_SLOTS + 100;
+    c3_warp(&mut f, effective_end);
+    c3_toggle(&f, "pause").await;
+    c3_warp(&mut f, effective_end + 60);
+    c3_toggle(&f, "resume").await;
+    assert_eq!(c3_pool(&f).await.total_paused_slots, 160);
+    lands(
+        "A is paid AT the new effective end",
+        f.claim(&f.deps[0], 1, &tree, 0, &f.dep_w[0]),
+    )
+    .await;
+    let step = "a challenge at that same slot: the boundary pause re-opened nothing";
+    code(
+        step,
+        &refused(step, f.challenge(&f.rogue, 1)).await,
+        CHALLENGE_WINDOW_CLOSED,
+    );
+}
+
+// ===========================================================================
+// Item X — OBSERVATION: a late challenge outlives the lapse.
+// ===========================================================================
+
+/// **OBSERVATION / DOCTRINE QUESTION (item X, "a challenge landed one slot
+/// before the effective end and the lapse after it"): the claim grace is a
+/// CLOCK, and a challenge does not stop it. A challenge in the window's
+/// last slot freezes the root; two days later the lapse has passed; a
+/// stands ruling then returns the root to `Active` with its grace already
+/// gone, and one permissionless `expire_root` voids every leaf.**
+///
+/// * Who and what: any non-backend key, for one fee, sets a two-day fuse
+///   on an honest root: rule stands inside the claim grace or the root's
+///   depositors lose their payouts (the money returns to the refundable
+///   pool). Until the ruling nothing is lost (a challenged root cannot
+///   lapse: sentence 28), so this is a runbook fact for the multisig, not a
+///   program defect: "rule inside the root's claim grace".
+/// * It compounds A-073's accepted residual ("no challenge expiry"): the
+///   freeze is already open-ended; what is new since D2 is that the lapse
+///   keeps running underneath it.
+/// * Sentence for the director, if the founder wants the grace to wait:
+///   "a ruling of stands extends the root's lapse by the slots its
+///   challenge was pending" — or the runbook line above.
+#[tokio::test]
+async fn obs_c3_x_a_challenge_one_slot_before_the_effective_end_outlives_the_lapse_and_a_late_stands_ruling_is_at_once_expirable()
+ {
+    const LABEL: &str = "C3 item X (late challenge)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = f
+        .post_tree(LABEL, 1, &[f.leaf(0, 6 * USDC)], 6 * USDC)
+        .await;
+    f.post_tree(LABEL, 2, &[f.leaf(1, 4 * USDC)], 4 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+    let end = posted_at + pool::CHALLENGE_WINDOW_SLOTS;
+    c3_warp(&mut f, end - 1);
+    lands(
+        "a challenge ONE slot before the effective end",
+        f.challenge(&f.rogue, 1),
+    )
+    .await;
+    c3_warp(&mut f, end);
+    let step = "control: on the still-Active sibling no challenge attaches at the end";
+    code(
+        step,
+        &refused(step, f.challenge(&f.deps[3], 2)).await,
+        CHALLENGE_WINDOW_CLOSED,
+    );
+    c3_warp(&mut f, end + C3_GRACE);
+    let step = "two days on, the unanswered challenge still holds the root: no lapse";
+    code(step, &refused(step, c3_expire(&f, 1)).await, ROOT_FROZEN);
+    let step = "and no payout";
+    code(
+        step,
+        &refused(step, f.claim(&f.deps[0], 1, &tree, 0, &f.dep_w[0])).await,
+        ROOT_FROZEN,
+    );
+    lands(
+        "the multisig rules stands AFTER the lapse",
+        f.resolve(1, ixs::Ruling::Stands),
+    )
+    .await;
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Active);
+    lands(
+        "one permissionless crank then voids every leaf",
+        c3_expire(&f, 1),
+    )
+    .await;
+    let step = "A's valid leaf on a root the multisig just upheld";
+    code(
+        step,
+        &refused(step, f.claim(&f.deps[0], 1, &tree, 0, &f.dep_w[0])).await,
+        ROOT_EXPIRED,
+    );
+    lands(
+        "the renter refunds the whole payout (root 2's 4 USDC stay reserved)",
+        c3_refund(&f, 6 * USDC),
+    )
+    .await;
+
+    // ---- CONTROL: the same challenge, ruled one slot INSIDE the grace.
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree = f
+        .post_tree(LABEL, 1, &[f.leaf(0, 6 * USDC)], 6 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+    c3_warp(&mut f, posted_at + pool::CHALLENGE_WINDOW_SLOTS - 1);
+    lands(
+        "control: the same last-slot challenge",
+        f.challenge(&f.rogue, 1),
+    )
+    .await;
+    c3_warp(
+        &mut f,
+        posted_at + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE - 1,
+    );
+    lands(
+        "control: stands one slot inside the grace",
+        f.resolve(1, ixs::Ruling::Stands),
+    )
+    .await;
+    lands(
+        "control: A's leaf still pays",
+        f.claim(&f.deps[0], 1, &tree, 0, &f.dep_w[0]),
+    )
+    .await;
+    assert_eq!(f.wallet(&f.dep_w[0]).await, 6 * USDC);
+}
+
+// ===========================================================================
+// Item Z — ATTEMPTED CLEAN: the marker's rent payer.
+// ===========================================================================
+
+/// **CLEAN (item Z, "what can a malicious payer do"): nothing but pay the
+/// marker's rent, or fail its own transaction.**
+///
+/// * An UNFUNDED payer fails its own ruling (the System program refuses
+///   the transfer); the root stays `Challenged`, no marker, no counter.
+/// * The payer may be the admin itself — one key in two signer seats. The
+///   runtime merges a repeated account (Agave 4.1.2 `invoke_context.rs`,
+///   the caller/callee maps), which is the shape
+///   `scripts/devnet-soak/src/bin/m11_sync.rs` builds for Squads: the
+///   vault as admin AND as rent payer.
+/// * An unrelated payer loses exactly the marker's rent plus the fee; the
+///   marker is the program's, 9 bytes, its bump the canonical one. The
+///   payer chooses neither the amount nor the content: both are the
+///   program's.
+#[tokio::test]
+async fn clean_c3_z_the_marker_rent_payer_can_only_fund_the_marker_or_fail_its_own_transaction() {
+    const LABEL: &str = "C3 item Z (payer)";
+    let f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    f.post_tree(LABEL, 1, &[f.leaf(0, 3 * USDC)], 3 * USDC)
+        .await;
+    f.post_tree(LABEL, 2, &[f.leaf(1, 3 * USDC)], 3 * USDC)
+        .await;
+    lands("challenge W1", f.challenge(&f.rogue, 1)).await;
+    lands("challenge W2", f.challenge(&f.rogue, 2)).await;
+    common::fund(f.banks(), &f.ctx.payer, &f.admin.pubkey(), 100_000_000).await;
+    let marker1 = addrs::ruled(&addrs::root(1), &f.rogue.pubkey());
+    let marker2 = addrs::ruled(&addrs::root(2), &f.rogue.pubkey());
+
+    // ---- (1) An unfunded payer fails its own transaction.
+    let broke = Keypair::new();
+    assert_eq!(f.lamports(&broke.pubkey()).await, 0);
+    let pool_before = c3_bytes(&f, &addrs::pool()).await;
+    let step = "stands with an UNFUNDED payer";
+    let err = refused(step, c3_stands_by(&f, &broke, 1)).await;
+    code_not_pool_error(step, &err);
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Challenged);
+    assert_eq!(c3_bytes(&f, &addrs::pool()).await, pool_before);
+    assert!(
+        f.banks()
+            .get_account(marker1)
+            .await
+            .expect("bank answers")
+            .is_none(),
+        "no marker was born"
+    );
+
+    // ---- (2) The admin as its own rent payer.
+    lands(
+        "stands with the ADMIN paying itself",
+        c3_stands_by(&f, &f.admin, 1),
+    )
+    .await;
+    let marker = f
+        .banks()
+        .get_account(marker1)
+        .await
+        .expect("bank answers")
+        .expect("the marker was born");
+    assert_eq!(
+        (marker.owner, marker.data.len()),
+        (common::program_id(), 9),
+        "the program's 9-byte marker"
+    );
+    let (_, bump) = Pubkey::find_program_address(
+        &[
+            pool::SEED_RULED,
+            addrs::root(1).as_ref(),
+            f.rogue.pubkey().as_ref(),
+        ],
+        &common::program_id(),
+    );
+    assert_eq!(
+        marker.data[8], bump,
+        "the canonical bump, written by the program"
+    );
+
+    // ---- (3) An unrelated payer pays exactly the rent, nothing else.
+    let payer = f.deps[2].insecure_clone();
+    let before = f.lamports(&payer.pubkey()).await;
+    lands(
+        "stands on W2 with an UNRELATED payer",
+        c3_stands_by(&f, &payer, 2),
+    )
+    .await;
+    let paid = before - f.lamports(&payer.pubkey()).await;
+    let rent = f.banks().get_rent().await.expect("bank answers");
+    let marker_rent = rent.minimum_balance(9);
+    assert!(
+        paid >= marker_rent && paid - marker_rent <= C3_FEE_BOUND,
+        "the payer lost the marker's rent ({marker_rent}) plus a fee, nothing more ({paid})"
+    );
+    assert_eq!(
+        f.lamports(&marker2).await,
+        marker_rent,
+        "and every lamport it paid rests on the marker"
+    );
+    assert_eq!(
+        (f.root(1).await.status, f.root(2).await.status),
+        (pool::RootStatus::Active, pool::RootStatus::Active)
+    );
+}
+
+// ===========================================================================
+// Item AA — OBSERVATION: a paused legacy pool can neither migrate nor resume.
+// ===========================================================================
+
+/// **OBSERVATION (item AA, "the migration of a paused legacy pool — refused
+/// by design: prove it"): a paused devnet-v1 Pool cannot be migrated, and
+/// the new program cannot resume it either. `migrate_v1` refuses with
+/// `Paused` (a legacy pause has no `paused_at` to invent), and `resume` —
+/// like every other instruction of the new program — dies at Anchor's
+/// deserialization of the old-size Pool (3003). An upgrade performed WHILE
+/// the pool is paused locks every instruction out until the multisig
+/// upgrades again.**
+///
+/// * The operator's path: `resume` under the OLD program BEFORE the
+///   upgrade (the legacy `resume` only flips the bool), then upgrade, then
+///   `migrate_v1`. Never upgrade during an incident pause. If it happens
+///   anyway, the only exit is the upgrade authority: a build that accepts
+///   a paused legacy pool, or the previous ELF to resume and then this one
+///   again.
+/// * Fail-closed throughout: no key moves the escrow (below, by balance),
+///   and no account changes a byte.
+#[tokio::test]
+async fn obs_c3_aa_a_paused_legacy_pool_refuses_migration_and_the_new_program_cannot_resume_it() {
+    const LABEL: &str = "C3 item AA (paused legacy pool)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let tree_a = merkle::Tree::new(&[f.leaf(0, 4 * USDC)]);
+    let roots = c3_legacy_state(
+        &mut f,
+        &[C3LegacyRoot {
+            window: 77,
+            merkle_root: tree_a.root(),
+            status: pool::RootStatus::Active,
+            total_payout: 4 * USDC,
+            paid_out: 0,
+            ruled_slash: 0,
+            posted_at: 1,
+        }],
+    )
+    .await;
+    // The legacy program's `pause`: only the bool exists to flip. In the
+    // devnet-v1 Pool it is the byte after the five pubkeys.
+    let (pool_key, _) = Pubkey::find_program_address(&[pool::SEED_POOL], &common::program_id());
+    let mut paused_legacy = c3_bytes(&f, &pool_key).await;
+    assert_eq!(paused_legacy.len(), C3_LEGACY_POOL_LEN);
+    assert_eq!(paused_legacy[168], 0, "unpaused so far");
+    paused_legacy[168] = 1;
+    plant(&mut f, &pool_key, paused_legacy).await;
+    let before = c3_state_snapshots(&f, &pool_key, &roots).await;
+
+    let step = "migrate_v1 on a PAUSED legacy pool";
+    code(
+        step,
+        &refused(
+            step,
+            f.send(
+                c3_migrate_ix(&f, &f.admin.pubkey(), &roots, vec![1]),
+                &[&f.admin],
+            ),
+        )
+        .await,
+        PAUSED,
+    );
+    for name in ["resume", "pause"] {
+        let step = format!("{name} on the legacy-size pool: the new program cannot even resume");
+        let err = refused(
+            &step,
+            f.send(
+                ixs::toggle(name, &addrs::pool(), &f.admin.pubkey()),
+                &[&f.admin],
+            ),
+        )
+        .await;
+        code(&step, &err, ANCHOR_ACCOUNT_DID_NOT_DESERIALIZE);
+    }
+    let step = "the renter's own refund";
+    code(
+        step,
+        &refused(step, c3_refund(&f, USDC)).await,
+        ANCHOR_ACCOUNT_DID_NOT_DESERIALIZE,
+    );
+    assert_eq!(
+        c3_state_snapshots(&f, &pool_key, &roots).await,
+        before,
+        "every refusal is atomic"
+    );
+    assert_eq!(f.vault().await, 10 * USDC, "and the escrow did not move");
+}
+
+// ===========================================================================
+// A-088 — MED — item AD (the suite, recursively): three release paths of the
+// second round are unpinned. PINS: green on the real ELF, red on a named
+// mutant of it.
+// ===========================================================================
+
+/// **A-088 pin 1 (red on mutant m7): an expired root frees its DECLARED
+/// bond capacity for the next root.** D47 R7: `expire_root` "releases its
+/// unpaid refund reservation and its declared bond capacity". Sentence 28
+/// reads only `reserved_by_roots`; a program that forgets the declared
+/// half passes it — and then every lapsed root eats bond capacity for
+/// good, until the operator can post nothing.
+#[tokio::test]
+async fn c3_pin_expiry_frees_the_declared_bond_capacity_for_the_next_root() {
+    const LABEL: &str = "A-088 pin 1 (mutant m7)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    f.post_tree(LABEL, 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+    let other = merkle::Tree::new(&[f.leaf(1, 10 * USDC)]);
+    let step = "while the root is live, the bond is fully spoken for";
+    code(
+        step,
+        &refused(
+            step,
+            f.send(f.post_ix(2, other.root(), 10 * USDC, 1), &[&f.backend]),
+        )
+        .await,
+        BOND_BELOW_ROOT,
+    );
+    // The lapse comes and nobody claims a micro-unit of the root.
+    c3_warp(&mut f, posted_at + pool::CHALLENGE_WINDOW_SLOTS + C3_GRACE);
+    lands(
+        "expire_root releases the whole unpaid root",
+        c3_expire(&f, 1),
+    )
+    .await;
+    assert_eq!(
+        c3_pool(&f).await.live_declared,
+        0,
+        "the declared total left the live set"
+    );
+    lands(
+        "the SAME post lands at once: the expired root's capacity is free",
+        f.send(f.post_ix(2, other.root(), 10 * USDC, 1), &[&f.backend]),
+    )
+    .await;
+}
+
+/// **A-088 pin 2 (red on mutant m8): a false ruling frees its DECLARED
+/// bond capacity for the next root.** D47 R7b speaks of "live promises";
+/// a root ruled false is no longer one, and `Pool.live_declared`'s own doc
+/// says "a false ruling or expiry removes the root's whole declared total".
+/// No sentence posts after a false ruling, so a program that forgets the
+/// release passes all thirty — and then every false root eats bond
+/// capacity for good, on top of the slash.
+#[tokio::test]
+async fn c3_pin_a_false_ruling_frees_the_declared_bond_capacity_for_the_next_root() {
+    const LABEL: &str = "A-088 pin 2 (mutant m8)";
+    let f = fixture().await;
+    f.prepay(LABEL, 20 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    f.post_tree(LABEL, 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
+        .await;
+    let other = merkle::Tree::new(&[f.leaf(1, 10 * USDC)]);
+    lands("challenge W1", f.challenge(&f.rogue, 1)).await;
+    let step = "before the ruling the bond is fully spoken for";
+    code(
+        step,
+        &refused(
+            step,
+            f.send(f.post_ix(2, other.root(), 10 * USDC, 1), &[&f.backend]),
+        )
+        .await,
+        BOND_BELOW_ROOT,
+    );
+    let victim = f.victim.pubkey();
+    lands(
+        "rule W1 FALSE for zero, so the bond itself does not shrink",
+        f.resolve(
+            1,
+            ixs::Ruling::False {
+                slash_amount: 0,
+                victim: &victim,
+            },
+        ),
+    )
+    .await;
+    assert_eq!(f.bond().await, 10 * USDC);
+    assert_eq!(
+        c3_pool(&f).await.live_declared,
+        0,
+        "the false root's declared total left the live set"
+    );
+    lands(
+        "the next root takes the whole bond at once",
+        f.send(f.post_ix(2, other.root(), 10 * USDC, 1), &[&f.backend]),
+    )
+    .await;
+}
+
+/// **A-088 pin 3 (red on mutant m9): a pause COMPLETED before a root is
+/// posted does not extend that root's window.** D47 R8: "only pauses after
+/// its posting extend its effective window" — the whole point of the
+/// `paused_before` snapshot. Sentence 27 pauses after posting only, so a
+/// program that never snapshots passes all thirty — and then every past
+/// pause delays every later root's payout and lapse, for good.
+#[tokio::test]
+async fn c3_pin_a_pause_completed_before_posting_does_not_extend_the_new_roots_window() {
+    const LABEL: &str = "A-088 pin 3 (mutant m9)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    c3_toggle(&f, "pause").await;
+    let paused_at = c3_pool(&f).await.paused_at;
+    c3_warp(&mut f, paused_at + 1_000);
+    c3_toggle(&f, "resume").await;
+    assert_eq!(c3_pool(&f).await.total_paused_slots, 1_000);
+
+    // Three roots posted AFTER the completed pause share one posting slot.
+    let tree1 = f
+        .post_tree(LABEL, 1, &[f.leaf(0, 4 * USDC)], 4 * USDC)
+        .await;
+    f.post_tree(LABEL, 2, &[f.leaf(1, 3 * USDC)], 3 * USDC)
+        .await;
+    f.post_tree(LABEL, 3, &[f.leaf(2, 3 * USDC)], 3 * USDC)
+        .await;
+    let posted_at = f.posted_at(1).await;
+    assert_eq!(
+        f.root(1).await.paused_before,
+        1_000,
+        "the new root snapshots the pause history behind it"
+    );
+    let raw_end = posted_at + pool::CHALLENGE_WINDOW_SLOTS;
+    c3_warp(&mut f, raw_end - 1);
+    lands(
+        "control: one slot before the raw end a challenge still lands",
+        f.challenge(&f.rogue, 3),
+    )
+    .await;
+    c3_warp(&mut f, raw_end);
+    lands(
+        "A is paid at the RAW window end: the old pause does not count",
+        f.claim(&f.deps[0], 1, &tree1, 0, &f.dep_w[0]),
+    )
+    .await;
+    let step = "and the window is shut at the raw end: no challenge attaches";
+    code(
+        step,
+        &refused(step, f.challenge(&f.rogue, 2)).await,
+        CHALLENGE_WINDOW_CLOSED,
+    );
+}
