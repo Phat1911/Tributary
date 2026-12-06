@@ -196,6 +196,15 @@ pub mod addrs {
     pub fn bond_vault() -> Pubkey {
         Pubkey::find_program_address(&[pool::SEED_POOL, pool::SEED_BOND_VAULT], &program_id()).0
     }
+
+    /// A ruled-challenger marker: `[SEED_RULED, root, challenger]` (R9).
+    pub fn ruled(root: &Pubkey, challenger: &Pubkey) -> Pubkey {
+        Pubkey::find_program_address(
+            &[pool::SEED_RULED, root.as_ref(), challenger.as_ref()],
+            &program_id(),
+        )
+        .0
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -841,6 +850,8 @@ pub mod events {
         "RootChallenged",
         "ChallengeResolved",
         "BondSlashed",
+        "RootExpired",
+        "AccountsMigrated",
     ];
 
     /// One emitted event: its declared name and its fields, verbatim.
@@ -977,6 +988,9 @@ pub mod events {
         pub total_payout: u64,
         pub posted_at: i64,
         pub bond: u64,
+        /// A-079: `None` is the explicit old-event gap; the fixed event
+        /// appends this field and an events-only mirror carries `Some`.
+        pub leaf_count: Option<u32>,
         pub challenger: Pubkey,
         pub evidence: [u8; 32],
         pub ruled_slash: u64,
@@ -1035,7 +1049,10 @@ pub mod events {
                     self.status.insert(u64_at(b, 0), pool::RootStatus::Slashed);
                 }
                 "RootPosted" => {
-                    // window(8) merkle_root(32) total_payout(8) bond(8) posted_at(8)
+                    // Fixed: window(8) merkle_root(32) total_payout(8)
+                    // bond(8) posted_at(8) leaf_count(4). On main the body
+                    // ends at 64; `None` records that A-079 gap without
+                    // disturbing the pre-existing mirror assertions.
                     let window = u64_at(b, 0);
                     self.roots.insert(
                         window,
@@ -1044,6 +1061,7 @@ pub mod events {
                             total_payout: u64_at(b, 40),
                             bond: u64_at(b, 48),
                             posted_at: i64_at(b, 56),
+                            leaf_count: (b.len() >= 68).then(|| u32_at(b, 64)),
                             ..RootMirror::default()
                         },
                     );
@@ -1094,6 +1112,13 @@ pub mod events {
                         },
                     );
                 }
+                "RootExpired" => {
+                    // window(8) released(8); terminal status is the mirror fact.
+                    self.status.insert(u64_at(b, 0), pool::RootStatus::Expired);
+                }
+                // The migration event carries aggregate counters, which this
+                // subscriber does not otherwise track; it changes no root status.
+                "AccountsMigrated" => {}
                 // ---- M8 events that touch no settlement mirror
                 "PoolOpened"
                 | "ContributionRecorded"
@@ -1399,18 +1424,23 @@ pub mod ixs {
                 AccountMeta::new_readonly(*challenger, true),
                 AccountMeta::new(*settlement_root, false),
                 AccountMeta::new_readonly(CLOCK_SYSVAR, false),
+                AccountMeta::new_readonly(addrs::ruled(settlement_root, challenger), false),
             ],
         )
     }
 
     /// `resolve_challenge(window, ruling)` — signer: the admin (multisig).
-    /// The final readonly account is R6's victim-owned pool-USDC proof.
+    /// R9 appends the recorded challenger's writable marker, a rent payer and
+    /// the system program after R6's readonly victim-owned pool-USDC proof.
+    #[allow(clippy::too_many_arguments)]
     pub fn resolve_challenge(
         pool: &Pubkey,
         admin: &Pubkey,
         settlement_root: &Pubkey,
         bond: &Pubkey,
         victim_token_account: &Pubkey,
+        challenger: &Pubkey,
+        payer: &Pubkey,
         window: u64,
         ruling: Ruling<'_>,
     ) -> Instruction {
@@ -1424,6 +1454,9 @@ pub mod ixs {
                 AccountMeta::new(*settlement_root, false),
                 AccountMeta::new_readonly(*bond, false),
                 AccountMeta::new_readonly(*victim_token_account, false),
+                AccountMeta::new(addrs::ruled(settlement_root, challenger), false),
+                AccountMeta::new(*payer, true),
+                AccountMeta::new_readonly(solana_system_interface::program::ID, false),
             ],
         )
     }
@@ -1451,6 +1484,44 @@ pub mod ixs {
                 AccountMeta::new_readonly(TOKEN_V3, false),
             ],
         )
+    }
+
+    /// A3 / R7a: `expire_root()` has no signer and only two writable accounts.
+    /// The handler reads `Clock::get()` directly; no clock meta is added.
+    pub fn expire_root(pool: &Pubkey, settlement_root: &Pubkey) -> Instruction {
+        ix(
+            "expire_root",
+            (),
+            vec![
+                AccountMeta::new(*pool, false),
+                AccountMeta::new(*settlement_root, false),
+            ],
+        )
+    }
+
+    /// A3 / A-084: `migrate_v1(leaf_counts)` takes one count per root account,
+    /// in the same order. The admin authorizes; a separate payer funds realloc.
+    /// Root accounts follow the four fixed metas as `remaining_accounts`.
+    pub fn migrate_v1(
+        pool: &Pubkey,
+        admin: &Pubkey,
+        payer: &Pubkey,
+        roots: &[Pubkey],
+        leaf_counts: Vec<u32>,
+    ) -> Instruction {
+        assert_eq!(
+            roots.len(),
+            leaf_counts.len(),
+            "one operator-attested leaf count per migrated root"
+        );
+        let mut accounts = vec![
+            AccountMeta::new(*pool, false),
+            AccountMeta::new_readonly(*admin, true),
+            AccountMeta::new(*payer, true),
+            AccountMeta::new_readonly(solana_system_interface::program::ID, false),
+        ];
+        accounts.extend(roots.iter().map(|root| AccountMeta::new(*root, false)));
+        ix("migrate_v1", (leaf_counts,), accounts)
     }
 
     /// A RAW Token v3 transfer — what any key would try against the vault

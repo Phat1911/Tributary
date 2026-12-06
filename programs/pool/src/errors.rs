@@ -122,8 +122,14 @@ pub enum PoolError {
     /// ruled; one challenger may not freeze the same root twice.
     #[msg("This challenger's challenge on the root was already ruled")]
     ChallengeAlreadyRuled,
-    /// A-074 / R6 — the victim is the backend, or the supplied token account
-    /// is not owned by the victim on the pool's USDC mint.
-    #[msg("Victim must not be the backend and must own a pool USDC token account")]
+    /// A-074 / R6 + A-082 — the victim is the backend, is off-curve, or the
+    /// supplied token account is not owned by the victim on the pool's mint.
+    #[msg("Victim must be an on-curve non-backend key owning a pool USDC token account")]
     VictimInvalid,
+    // ---- M11-A3 (2026-12-06): appended, unused until Session D2 ----
+    /// A-083 / R7a — the root's unpaid remainder has lapsed after its
+    /// effective challenge window plus `CLAIM_GRACE_SLOTS`; no claim or repeat
+    /// expiry may touch that terminal reservation again.
+    #[msg("Root expired after its effective challenge window and claim grace")]
+    RootExpired,
 }

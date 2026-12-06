@@ -10,11 +10,10 @@
   "docs": [
     "# Instructions",
     "",
-    "Nine implemented instructions: initialize, record_contribution,",
-    "burn_claims, prepay_renter, refund_renter, pause, resume, and two",
-    "authority rotations — plus six M11 settlement handlers that are",
-    "DECLARED with `todo!()` bodies (M11-A stubs, at the bottom of this",
-    "module). There is intentionally no `transfer_claim`, no `close_claim`,",
+    "Nine custody instructions: initialize, record_contribution, burn_claims,",
+    "prepay_renter, refund_renter, pause, resume, and two authority rotations —",
+    "plus six implemented M11 settlement handlers at the bottom of this module.",
+    "There is intentionally no `transfer_claim`, no `close_claim`,",
     "no instruction that takes depositor USDC as principal — the absence of",
     "an instruction IS a security property here (rules 1, 9 and 10)."
   ],
@@ -232,6 +231,13 @@
         {
           "name": "clock",
           "address": "SysvarC1ock11111111111111111111111111111111"
+        },
+        {
+          "name": "ruled_challenger",
+          "docs": [
+            "derived address and owner only after the effective-window gate, so a",
+            "late challenge consistently reports `ChallengeWindowClosed`."
+          ]
         }
       ],
       "args": [
@@ -492,6 +498,59 @@
           }
         }
       ]
+    },
+    {
+      "name": "expire_root",
+      "docs": [
+        "Release an Active root's unpaid remainder after its EFFECTIVE window",
+        "plus CLAIM_GRACE_SLOTS. Permissionless and terminal: a second expiry or",
+        "any later unclaimed leaf names `RootExpired`; challenged roots do not",
+        "expire because R5 gives an unanswered challenge no clock-based expiry."
+      ],
+      "discriminator": [
+        75,
+        50,
+        71,
+        231,
+        224,
+        137,
+        87,
+        165
+      ],
+      "accounts": [
+        {
+          "name": "pool",
+          "docs": [
+            "Expiry releases both the unpaid escrow reservation and declared bond capacity."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          },
+          "relations": [
+            "settlement_root"
+          ]
+        },
+        {
+          "name": "settlement_root",
+          "docs": [
+            "`has_one` binds the root to this pool; the handler also re-derives its",
+            "window PDA because this instruction deliberately takes no window argument."
+          ],
+          "writable": true
+        }
+      ],
+      "args": []
     },
     {
       "name": "fund_bond",
@@ -858,10 +917,78 @@
       ]
     },
     {
+      "name": "migrate_v1",
+      "docs": [
+        "Migrate the known unpaused devnet-v1 Pool and every supplied legacy root",
+        "directly to the final layout. The admin is checked against manually",
+        "parsed legacy bytes; counters are sums over roots, never trusted inputs."
+      ],
+      "discriminator": [
+        254,
+        34,
+        200,
+        199,
+        67,
+        106,
+        166,
+        134
+      ],
+      "accounts": [
+        {
+          "name": "pool",
+          "docs": [
+            "manually in the handler before any account is changed."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin_authority",
+          "docs": [
+            "Manual `has_one` against the parsed legacy Pool returns Anchor's existing",
+            "`ConstraintHasOne` (2001), without requiring the new layout first."
+          ],
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Explicit source of every realloc's additional rent-exempt lamports."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "leaf_counts",
+          "type": {
+            "vec": "u32"
+          }
+        }
+      ]
+    },
+    {
       "name": "pause",
       "docs": [
-        "Admin circuit breaker — halt deposits and withdrawals. Signed by",
-        "`admin_authority` only (the multisig vault PDA on devnet)."
+        "Admin circuit breaker — halt deposits, withdrawals, posting and claims.",
+        "R8 also records the start slot so paused slots do not age live roots."
       ],
       "discriminator": [
         211,
@@ -1660,6 +1787,29 @@
             "later permissionless slash moves the funds. Handler checks return",
             "`VictimInvalid` for a backend victim, wrong owner, or wrong mint."
           ]
+        },
+        {
+          "name": "ruled_challenger",
+          "docs": [
+            "because only the stands branch creates it; a false ruling accepts the",
+            "same account shape without initializing the marker."
+          ],
+          "writable": true
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Separate rent payer for a stands ruling's marker. It need not be admin."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "docs": [
+            "Used only on the stands branch to create the ruled-challenger PDA."
+          ],
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -1680,7 +1830,8 @@
     {
       "name": "resume",
       "docs": [
-        "Admin circuit breaker release."
+        "Admin circuit breaker release. Resume folds the completed pause into",
+        "the pool-wide total exactly once and clears its start marker."
       ],
       "discriminator": [
         1,
@@ -2072,6 +2223,19 @@
   ],
   "events": [
     {
+      "name": "AccountsMigrated",
+      "discriminator": [
+        173,
+        233,
+        46,
+        214,
+        67,
+        130,
+        155,
+        176
+      ]
+    },
+    {
       "name": "AdminAuthorityRotated",
       "discriminator": [
         1,
@@ -2241,6 +2405,19 @@
       ]
     },
     {
+      "name": "RootExpired",
+      "discriminator": [
+        77,
+        224,
+        185,
+        12,
+        118,
+        51,
+        222,
+        27
+      ]
+    },
+    {
       "name": "RootPosted",
       "discriminator": [
         245,
@@ -2258,7 +2435,7 @@
     {
       "code": 6000,
       "name": "Paused",
-      "msg": "Pool is paused: all registry and custody movements are disabled by admin"
+      "msg": "Pool is paused: custody movements and root posting are disabled; dispute resolution remains available"
     },
     {
       "code": 6001,
@@ -2383,10 +2560,43 @@
     {
       "code": 6025,
       "name": "VictimInvalid",
-      "msg": "Victim must not be the backend and must own a pool USDC token account"
+      "msg": "Victim must be an on-curve non-backend key owning a pool USDC token account"
+    },
+    {
+      "code": 6026,
+      "name": "RootExpired",
+      "msg": "Root expired after its effective challenge window and claim grace"
     }
   ],
   "types": [
+    {
+      "name": "AccountsMigrated",
+      "docs": [
+        "Legacy accounts reached the final layout and their aggregate counters were",
+        "recomputed from the supplied roots. Also emitted on the idempotent no-op."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "root_count",
+            "type": "u64"
+          },
+          {
+            "name": "reserved_by_roots",
+            "type": "u64"
+          },
+          {
+            "name": "pending_slash",
+            "type": "u64"
+          },
+          {
+            "name": "live_declared",
+            "type": "u64"
+          }
+        ]
+      }
+    },
     {
       "name": "AdminAuthorityRotated",
       "docs": [
@@ -2787,6 +2997,31 @@
               "a slash reduces the bond and this reservation by the same amount."
             ],
             "type": "u64"
+          },
+          {
+            "name": "live_declared",
+            "docs": [
+              "Sum of DECLARED totals for Active and Challenged roots. Unlike",
+              "`reserved_by_roots`, claims do not shrink this bond-capacity counter;",
+              "a false ruling or expiry removes the root's whole declared total."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "total_paused_slots",
+            "docs": [
+              "Total slots spent paused across all completed pauses. A root snapshots",
+              "this value at posting so only later pauses extend its effective window."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "paused_at",
+            "docs": [
+              "Slot in which the current pause began, or zero while active. Resume",
+              "adds `clock.slot - paused_at` to `total_paused_slots` and clears this."
+            ],
+            "type": "i64"
           }
         ]
       }
@@ -2944,6 +3179,26 @@
       }
     },
     {
+      "name": "RootExpired",
+      "docs": [
+        "A root left the live set through the claim-grace exit. `released` is the",
+        "exact unpaid micro-USDC returned to the refundable vault remainder."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "window",
+            "type": "u64"
+          },
+          {
+            "name": "released",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "RootPosted",
       "docs": [
         "A root was posted — every immutable field of `SettlementRoot`, plus the",
@@ -2976,6 +3231,14 @@
           {
             "name": "posted_at",
             "type": "i64"
+          },
+          {
+            "name": "leaf_count",
+            "docs": [
+              "A-079: the index bound is consensus state and therefore belongs in",
+              "the event stream as well as in the root account."
+            ],
+            "type": "u32"
           }
         ]
       }
@@ -3000,6 +3263,9 @@
           },
           {
             "name": "Slashed"
+          },
+          {
+            "name": "Expired"
           }
         ]
       }
@@ -3170,6 +3436,14 @@
               "Appended after every legacy field so existing read-back offsets stay put."
             ],
             "type": "u32"
+          },
+          {
+            "name": "paused_before",
+            "docs": [
+              "Pool-wide paused-slot total when this root was posted. Subtracting the",
+              "snapshot from the pool's current total excludes pauses before posting."
+            ],
+            "type": "i64"
           }
         ]
       }

@@ -86,8 +86,9 @@ const OPERATOR_SELF_CHALLENGE: u32 = 6022;
 const RESERVED_BY_ROOT: u32 = 6023;
 const CHALLENGE_ALREADY_RULED: u32 = 6024;
 const VICTIM_INVALID: u32 = 6025;
+const ROOT_EXPIRED: u32 = 6026;
 /// The highest `PoolError` code this branch declares.
-const LAST_POOL_ERROR: u32 = VICTIM_INVALID;
+const LAST_POOL_ERROR: u32 = ROOT_EXPIRED;
 /// Anchor's framework code for an account whose bytes do not deserialize
 /// into the declared type (`ErrorCode::AccountDidNotDeserialize`).
 const ANCHOR_ACCOUNT_DID_NOT_DESERIALIZE: u32 = 3003;
@@ -122,6 +123,7 @@ const _: () = {
     assert!(E::ReservedByRoot as u32 + 6000 == RESERVED_BY_ROOT);
     assert!(E::ChallengeAlreadyRuled as u32 + 6000 == CHALLENGE_ALREADY_RULED);
     assert!(E::VictimInvalid as u32 + 6000 == VICTIM_INVALID);
+    assert!(E::RootExpired as u32 + 6000 == ROOT_EXPIRED);
 };
 
 /// A challenger's commitment to an off-chain fraud proof (recorded, never
@@ -424,12 +426,25 @@ impl F {
     }
 
     fn resolve_ix(&self, window: u64, ruling: ixs::Ruling<'_>) -> Instruction {
+        self.resolve_ix_for(&self.rogue.pubkey(), window, ruling)
+    }
+
+    /// R9 ruling shape with the marker of the root's current challenger and
+    /// the fixture fee payer as explicit marker-rent payer.
+    fn resolve_ix_for(
+        &self,
+        challenger: &Pubkey,
+        window: u64,
+        ruling: ixs::Ruling<'_>,
+    ) -> Instruction {
         ixs::resolve_challenge(
             &addrs::pool(),
             &self.admin.pubkey(),
             &addrs::root(window),
             &addrs::bond(),
             &self.victim_w,
+            challenger,
+            &self.ctx.payer.pubkey(),
             window,
             ruling,
         )
@@ -521,8 +536,12 @@ impl F {
     }
 
     async fn resolve(&self, window: u64, ruling: ixs::Ruling<'_>) -> Result<(), BanksClientError> {
-        self.send(self.resolve_ix(window, ruling), &[&self.admin])
-            .await
+        let challenger = self.root(window).await.challenger;
+        self.send(
+            self.resolve_ix_for(&challenger, window, ruling),
+            &[&self.admin],
+        )
+        .await
     }
 
     async fn slash(&self, window: u64, destination: &Pubkey) -> Result<(), BanksClientError> {
@@ -2230,6 +2249,8 @@ async fn clean_clock_boundary_a_spoofed_clock_and_the_slashed_root_gates() {
             &addrs::root(4),
             &addrs::bond(),
             &f.victim_w,
+            &f.rogue.pubkey(),
+            &f.ctx.payer.pubkey(),
             4,
             ixs::Ruling::Stands,
         );
@@ -2479,7 +2500,7 @@ async fn clean_events_rebuild_the_state_on_paths_the_doctrine_suite_never_walks(
         observed(
             &f,
             "rule W1 stands",
-            f.resolve_ix(1, ixs::Ruling::Stands),
+            f.resolve_ix_for(&challenger.pubkey(), 1, ixs::Ruling::Stands),
             &[&f.admin],
             &mut sub,
             &mut names,
@@ -2922,6 +2943,7 @@ async fn freeze_round(f: &mut F, who: &Keypair, round: usize) -> u64 {
 ///   invariant-3 shape) — or restate the sentence as what is implemented
 ///   ("a challenger may not challenge twice in a row").
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine test 26"]
 async fn poc_c2_a078_low_two_alternating_keys_refreeze_a_root_r5_binds_only_the_last_challenger() {
     let mut f = fixture().await;
     f.prepay("renter prepays 10 USDC", 10 * USDC).await;
@@ -3062,6 +3084,7 @@ async fn root_posted_body(leaf_count: u32) -> (Vec<u8>, u32) {
 ///   the client decoders in `scripts/devnet-*` read fixed offsets), and
 ///   add it to the test-8 mirror and the test-7 snapshot.
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine test 24"]
 async fn poc_c2_a079_med_leaf_count_is_written_but_never_emitted_so_two_different_roots_share_one_event_stream()
  {
     let (body_honest, on_chain_honest) = root_posted_body(2).await;
@@ -3293,6 +3316,7 @@ async fn c2_pin_an_executed_slash_frees_its_capacity_for_the_next_ruling() {
 ///   incident runbook challenges every live root BEFORE pausing". Today
 ///   neither sentence exists.
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine test 27"]
 async fn poc_c2_a081_low_a_pause_does_not_stop_the_clock_a_root_posted_before_it_pays_on_resume() {
     let mut f = fixture().await;
     f.prepay("renter prepays 10 USDC", 10 * USDC).await;
@@ -3449,6 +3473,7 @@ async fn poc_c2_a081_low_a_pause_does_not_stop_the_clock_a_root_posted_before_it
 ///   (`require!(victim.is_on_curve(), VictimInvalid)`), or state that a PDA
 ///   victim is intended (a treasury) and add the sentence.
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine test 25"]
 async fn poc_c2_a082_low_r6_checks_ownership_not_spendability_a_pda_victim_passes_and_the_slash_sinks()
  {
     let f = fixture().await;
@@ -3471,6 +3496,8 @@ async fn poc_c2_a082_low_r6_checks_ownership_not_spendability_a_pda_victim_passe
         &addrs::root(1),
         &addrs::bond(),
         &sink,
+        &f.rogue.pubkey(),
+        &f.ctx.payer.pubkey(),
         1,
         ixs::Ruling::False {
             slash_amount: 4 * USDC,
@@ -3577,6 +3604,7 @@ async fn poc_c2_a082_low_r6_checks_ownership_not_spendability_a_pda_victim_passe
 ///   and `Σ live totals <= bond`) — plus a sentence for what a
 ///   never-claimed remainder is.
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine tests 28 and 29"]
 async fn poc_c2_a083_med_an_unclaimed_remainder_is_reserved_for_good_and_the_counter_can_exceed_the_vault()
  {
     let mut f = fixture().await;
@@ -3706,6 +3734,9 @@ fn new_pool_bytes(f: &F, bump: u8, reserved_by_roots: u64, pending_slash: u64) -
         reserved: [0u8; 64],
         reserved_by_roots,
         pending_slash,
+        live_declared: 0,
+        total_paused_slots: 0,
+        paused_at: 0,
     };
     let mut out = <pool::Pool as Discriminator>::DISCRIMINATOR.to_vec();
     out.extend(borsh::to_vec(&value).expect("Pool serializes"));
@@ -3738,6 +3769,7 @@ fn new_root_bytes(
         paid_out: 0,
         bump,
         leaf_count,
+        paused_before: 0,
     };
     let mut out = <pool::SettlementRoot as Discriminator>::DISCRIMINATOR.to_vec();
     out.extend(borsh::to_vec(&value).expect("a root serializes"));
@@ -3801,6 +3833,7 @@ async fn plant_legacy(f: &mut F, address: &Pubkey, new_layout: &[u8], appended: 
 ///   is reachable until an upgrade is attempted — and the next devnet step
 ///   is an upgrade.
 #[tokio::test]
+#[ignore = "fixed in D2; encoded as doctrine test 30"]
 async fn poc_c2_a084_low_an_in_place_upgrade_bricks_legacy_accounts_and_a_zeroed_migration_reopens_a072()
  {
     let mut f = fixture().await;
@@ -4365,6 +4398,8 @@ async fn clean_c2_a_victim_account_closed_before_the_slash_is_recreatable_and_a_
             &addrs::root(2),
             &addrs::bond(),
             proof,
+            &f.rogue.pubkey(),
+            &f.ctx.payer.pubkey(),
             2,
             ixs::Ruling::False {
                 slash_amount: USDC,
@@ -4422,12 +4457,20 @@ async fn clean_c2_a_victim_account_closed_before_the_slash_is_recreatable_and_a_
 /// and one micro-unit more refuses; when the last root settles, every
 /// micro-unit of the 20 USDC prepaid is accounted for — refunded, paid, or
 /// slashed — and both counters are zero.
+///
+/// R7b scenario (Session D2): the operator bonds 20 USDC so the 10 + 4 + 1
+/// USDC of simultaneous live roots is fully covered with headroom. After the
+/// original 15-USDC counter observation, an independent fixture-only root
+/// slashes the other 10 USDC of bond to depositor D. The three original roots
+/// still slash exactly 10 to the original victim, so every balance/counter
+/// assertion below remains byte-identical and every clean property is retained.
 #[tokio::test]
 async fn clean_c2_counters_equal_the_balances_they_summarise_and_a_paused_dispute_strands_nothing()
 {
     let mut f = fixture().await;
     f.prepay("renter prepays 20 USDC", 20 * USDC).await;
-    f.fund_bond("operator bonds 10 USDC", 10 * USDC).await;
+    f.fund_bond("operator bonds 20 USDC (R7b covers 15 live)", 20 * USDC)
+        .await;
     let w1 = f
         .post_tree("W1: [A 10 USDC]", 1, &[f.leaf(0, 10 * USDC)], 10 * USDC)
         .await;
@@ -4452,6 +4495,52 @@ async fn clean_c2_counters_equal_the_balances_they_summarise_and_a_paused_disput
         (15 * USDC, 0),
         "three live roots promise 10 + 4 + 1 USDC"
     );
+
+    // Fixture-only R7b balancing leg: after the observation above, add one
+    // more 1-USDC root (16 live <= 20 bond; 1 <= unreserved vault 5), rule it
+    // false for 10, and pay that slash to D rather than the original victim.
+    // Its false ruling releases its own reservation, and the executed slash
+    // leaves pending_slash at zero; the original roots' counters stay exact.
+    let other_victim = f.deps[3].pubkey();
+    f.post_tree(
+        "fixture: independent 1-USDC root to balance the 20-USDC bond",
+        5,
+        &[f.leaf(3, USDC)],
+        USDC,
+    )
+    .await;
+    lands(
+        "fixture: challenge the balancing root",
+        f.challenge(&f.rogue, 5),
+    )
+    .await;
+    lands(
+        "fixture: rule the balancing root false for 10 USDC to D",
+        f.send(
+            ixs::resolve_challenge(
+                &addrs::pool(),
+                &f.admin.pubkey(),
+                &addrs::root(5),
+                &addrs::bond(),
+                &f.dep_w[3],
+                &f.rogue.pubkey(),
+                &f.ctx.payer.pubkey(),
+                5,
+                ixs::Ruling::False {
+                    slash_amount: 10 * USDC,
+                    victim: &other_victim,
+                },
+            ),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    lands(
+        "fixture: execute the balancing slash, leaving 10 USDC of live bond",
+        f.slash(5, &f.dep_w[3]),
+    )
+    .await;
+
     lands("challenge W2", f.challenge(&f.rogue, 2)).await;
     lands("challenge W3", f.challenge(&f.rogue, 3)).await;
     let victim = f.victim.pubkey();
