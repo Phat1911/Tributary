@@ -119,14 +119,16 @@ each with its own tests in `programs/pool/tests`:
 | `burn_claims` | the depositor, or the backend key | burns a depositor's claim records |
 | `prepay_renter` | the renter **and** the backend key | USDC into the escrow, recorded per renter |
 | `refund_renter` | the renter, or the backend key; the program signs the transfer | USDC back to that renter only, capped by the renter's record |
-| `pause`, `resume` | the admin authority, the multisig's vault | halt or restore every movement of funds |
+| `pause`, `resume` | the admin authority, the multisig's vault | halt or restore prepayments, refunds, bond funding, root posting and claims; challenges, rulings and slashes stay available (D46) |
 | `set_backend_authority`, `set_admin_authority` | the admin authority | rotates the operator and admin keys |
 | `fund_bond` | the backend key (the operator), which also pays | USDC from the operator's own wallet into a bond vault; the bond backs every root the operator posts |
-| `post_root` | the backend key | records a window's Merkle root and its total, stamped with the slot; refuses a total above the escrow's balance, and a second root for the same window |
-| `claim` | the depositor, or the backend key; a payer covers the claim marker's rent | checks the proof against the root, waits for the challenge window, pays the leaf's depositor from the escrow and adds the amount to the root's `paid_out` |
-| `challenge` | any key | freezes a root's payouts until the multisig rules; only inside the challenge window |
-| `resolve_challenge` | the admin authority, the multisig's vault | rules a challenged root: it stands (the rest of the window is waived), or it is false, with an exact slash and its victim recorded |
+| `post_root` | the backend key | records a window's Merkle root, its leaf count and its total, stamped with the slot; refuses a total above the escrow's balance, a bond below the total, a zero bond, and a second root for the same window; reserves the total against refunds |
+| `claim` | the depositor, or the backend key; a payer covers the claim marker's rent | checks the proof at a leaf index below the root's leaf count, waits for the original challenge window (a stands ruling does not waive it), pays the leaf's depositor from the escrow and adds the amount to the root's `paid_out`; refuses while paused and a zero amount |
+| `challenge` | any key except the backend | freezes a root's payouts until the multisig rules; only inside the challenge window |
+| `resolve_challenge` | the admin authority, the multisig's vault | rules a challenged root: it stands (the root unfreezes; the window still applies), or it is false, with an exact slash capped by the live bond net of pending rulings, and a victim that is not the backend and owns a USDC account on the pool's mint |
 | `slash_bond` | no signer | executes a ruled slash from the bond vault to the recorded victim |
+
+This table describes the program on `main` (the SAT-3 fixes included). The program deployed on devnet is the pre-fix build; the fixed build reaches devnet only after the migration instruction (AUDIT A-084) and a multisig upgrade, which have not happened yet.
 
 Three facts a reader should not have to dig for. The escrow holds **devnet
 USDC only**; after the first paid claim it holds 0.050960, a renter's
@@ -492,28 +494,31 @@ provider keys are envelope-encrypted at rest, with the master key never in
 the database; the ledger is append-only, enforced at the database; quota and
 rate-limit checks always run at the gateway before any upstream call.
 
-### The adversarial audit (5 December 2026): one high finding, open
+### The adversarial audit (5 December 2026): one high finding, fixed in the repo, not yet on devnet
 
 An independent audit session (a different model from the implementer) attacked
-the settlement program and its suite; every finding ships with a proof-of-concept
-test in `programs/pool/tests/m11_audit_c.rs`, and the rows are A-068 to A-077 in
-[`AUDIT.md`](AUDIT.md). **A-068 is HIGH and is in the bytes deployed on devnet:**
-a Merkle proof is bound to its leaf index only modulo the tree depth, so one leaf
-with its own valid proof can pay at every index that shares its low bits, and a
-depositor whose leaf is at least half of a root's declared total can take the whole
-root after the challenge window; the other depositors then have no on-chain
-recourse. It has not been exploitable in the devnet runs above only because every
-root so far declared a total equal to its single leaf, which one honest claim
-exhausts. The medium findings: a paused pool still pays out of its vault (A-069);
-the bond need not cover the root, so a one-micro-USDC bond can back a whole-vault
-lie, and a paid claim is final (A-070); a "stands" ruling waives the window and the
-operator may challenge its own root (A-071); a renter refund can empty the vault
-under a live root (A-072); and two program mutants pass all twelve doctrine tests
-(A-077). The fix loop is the doctrine-suite one: the founder rules on each
-doctrine question, a suite session writes the sentences as failing tests, a fix
-session implements to green, a fresh audit re-attacks. Until A-068 is fixed, no
-root with more than one leaf should be posted on any network, and the "every
-instruction has run on devnet" receipts above should be read with this paragraph.
+the settlement program and its suite; every finding shipped with a
+proof-of-concept test in `programs/pool/tests/m11_audit_c.rs`, and the rows are
+A-068 to A-077 in [`AUDIT.md`](AUDIT.md). **A-068 was HIGH and reached the bytes
+deployed on devnet:** a Merkle proof was bound to its leaf index only modulo the
+tree depth, so one leaf with its own valid proof could pay at every index that
+shares its low bits. It was never exploitable in the devnet runs above, because
+every root declared a total equal to its single leaf, which one honest claim
+exhausts.
+
+The loop then closed in the doctrine-suite way: the founder ruled on each
+doctrine question (SPEC D46), a suite session wrote sentences 13 to 22 as
+failing tests, a fix session implemented them to green (`cc49476`), and a fresh
+auditor re-attacked the fixes (`6a5a881`). The ten original findings hold as
+fixed. The re-attack added seven more, A-078 to A-084 (three medium, four low),
+with PoCs and two further suite pins; they are open, and three of them are
+doctrine questions awaiting a ruling (A-078, A-081, A-083).
+
+**What is on devnet is still the pre-fix build.** The fixes changed two account
+layouts (Pool and SettlementRoot grew), so an in-place upgrade would brick every
+legacy account until a migration instruction lands (A-084); until then the
+devnet program keeps A-068, and the rule stands: no root with more than one leaf
+on any network.
 
 ## Questions we were asked
 
