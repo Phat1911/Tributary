@@ -4960,6 +4960,7 @@ fn c3_migrate_ix(f: &F, admin: &Pubkey, roots: &[Pubkey], leaf_counts: Vec<u32>)
 ///   sentence "a marker address that holds lamports but is not
 ///   program-owned blocks nothing".
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 26"]
 async fn poc_c3_a085_med_a_prefunded_marker_pda_makes_a_stands_ruling_impossible_so_one_key_freezes_a_root_for_good()
  {
     const LABEL: &str = "A-085 (C3 item Z)";
@@ -5192,6 +5193,7 @@ async fn poc_c3_a085_med_a_prefunded_marker_pda_makes_a_stands_ruling_impossible
 ///   and add the sentences "a root does not lapse during a pause" and "a
 ///   challenge inside a frozen window still lands while paused".
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 28"]
 async fn poc_c3_a086_med_r8_freezes_the_window_end_but_not_the_clock_so_a_root_expires_during_a_pause()
  {
     const LABEL: &str = "A-086 (C3 items W and X)";
@@ -5333,6 +5335,7 @@ async fn poc_c3_a086_med_r8_freezes_the_window_end_but_not_the_clock_so_a_root_e
 ///   skip) so an incomplete first call is resumable; and add the two
 ///   sentences above.
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 30"]
 async fn poc_c3_a087_low_migrate_v1_trusts_its_root_list_a_duplicate_double_reserves_and_an_omitted_root_is_bricked()
  {
     const LABEL: &str = "A-087 (C3 item AA)";
@@ -6067,6 +6070,7 @@ async fn c3_pin_migrate_v1_emits_exactly_one_accounts_migrated_per_call_and_the_
 ///   `live_declared` release a root's total when `paid_out == total_payout`
 ///   (in `claim`), or add an explicit `finalize_root`.
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 32"]
 async fn obs_c3_y_a_fully_paid_root_holds_its_declared_total_against_the_bond_until_it_expires() {
     const LABEL: &str = "C3 item Y";
     let mut f = fixture().await;
@@ -6261,6 +6265,7 @@ async fn clean_c3_x_expiry_releases_exactly_the_unpaid_remainder_and_the_capacit
 /// end shifts that end by the pause, re-opens no challenge window, and the
 /// claim pays at the new end.
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 33"]
 async fn obs_c3_w_a_no_op_toggle_emits_an_event_but_changes_no_byte_and_a_pause_at_the_effective_end_reopens_no_window()
  {
     const LABEL: &str = "C3 item W";
@@ -6365,6 +6370,7 @@ async fn obs_c3_w_a_no_op_toggle_emits_an_event_but_changes_no_byte_and_a_pause_
 ///   "a ruling of stands extends the root's lapse by the slots its
 ///   challenge was pending" — or the runbook line above.
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 31"]
 async fn obs_c3_x_a_challenge_one_slot_before_the_effective_end_outlives_the_lapse_and_a_late_stands_ruling_is_at_once_expirable()
  {
     const LABEL: &str = "C3 item X (late challenge)";
@@ -6473,6 +6479,7 @@ async fn obs_c3_x_a_challenge_one_slot_before_the_effective_end_outlives_the_lap
 ///   payer chooses neither the amount nor the content: both are the
 ///   program's.
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 26"]
 async fn clean_c3_z_the_marker_rent_payer_can_only_fund_the_marker_or_fail_its_own_transaction() {
     const LABEL: &str = "C3 item Z (payer)";
     let f = fixture().await;
