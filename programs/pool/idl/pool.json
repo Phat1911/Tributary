@@ -3414,10 +3414,8 @@
           {
             "name": "paused_before",
             "docs": [
-              "Signed active-time baseline: the pool-wide paused-slot total at posting,",
-              "decreased by every stands ruling's pending slots. Together with the",
-              "extension decoded from `challenged_at`, this stores R12 without growing",
-              "the 240-byte root and without extending the challenge/claim window."
+              "Pool-wide paused-slot total when this root was posted. It never changes:",
+              "subtracting the snapshot from the pool total excludes pauses before posting."
             ],
             "type": "i64"
           },
@@ -3432,10 +3430,16 @@
           {
             "name": "challenged_at",
             "docs": [
-              "While challenged, the actual slot that challenge landed. After a stands",
-              "ruling, cumulative R12 lapse extension plus one (positive even for a",
-              "same-slot ruling); zero before the first challenge. This dual encoding",
-              "keeps the root at 240 bytes and makes every extension cumulative."
+              "Slot in which the latest challenge landed, or zero before the first one.",
+              "A stands ruling leaves this timestamp unchanged."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "lapse_extension",
+            "docs": [
+              "Total slots challenges spent pending before stands rulings. Each ruling",
+              "adds `ruling_slot - challenged_at`; expiry adds this field after grace (R12)."
             ],
             "type": "i64"
           }

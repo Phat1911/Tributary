@@ -66,6 +66,20 @@
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
 
+### 2026-12-07 — M11-D4b: R12 gets its own field (doctrine-suite Session B continuation; model Kimi K3.1-Pro)
+
+**Scope.** Merged `origin/m11/fix3-suite-b` (`218c8b3`) as `5b6e49a`, keeping both PLAN entries. Replaced D4's dual encoding without changing an assertion. SPEC D48's separate amendment is `a8cfce3`.
+
+**Restored field meanings and layout.** `SettlementRoot` is **248 bytes** (`INIT_SPACE = 240`). `paused_before` is the posting-time pause-history snapshot and never changes afterwards; `challenged_at` is always the latest challenge's slot (zero before any challenge); `ruled_slash` is always the exact ruled slash (zero until false); **`lapse_extension: i64`@240** is exclusively the cumulative slots challenges spent pending before stands rulings. `ruled_rounds`@231 remains the stands count.
+
+**Behavior.** Posting and legacy migration initialize `lapse_extension = 0`; legacy roots migrate directly to 248 and final-size migration skips 248-byte roots. Challenge writes only `challenged_at` for R12. Stands performs checked `lapse_extension += ruling_slot − challenged_at` and increments `ruled_rounds`; it touches neither `paused_before` nor `challenged_at`. `effective_window_end` contains no R12 term, while expiry computes effective end + grace + `lapse_extension`. The dual-encoding helper and scratch comments are removed. IDL and the ops read-back mirror carry the field; audit fixture sizes/constructors follow mechanically.
+
+**Verification.** CI Rust is **GREEN** on implementation `a6f6dd3`: doctrine **37/37**, audit **22 green / 22 ignored**, fmt and both clippy legs green. Local `cargo check`, fresh SBF build, fmt and pool clippy are green; redundant local test relinks were stopped for the time-box. `serde_json` 1.0.154 → 1.0.157 in `Cargo.lock` fixes RUSTSEC-2026-0649/0650 without manifest changes (workflow step 10). The IDL field/docs delta is JSON-validated; the generator was interrupted at the time-box and its scratch tree removed.
+
+**Push and CI.** Implementation `a6f6dd3` is pushed; CI run [47821559750](https://github.com/Phat1911/Tributary/actions/runs/47821559750) is green except Supply chain on the two newly published serde_json advisories. Lock fix `6233116` and the final head are pushed; final verdict is stated in the report.
+
+**Site restoration.** Deleted the incomplete IDL build tree, failed-install scratch and dangling v1.57 symlink: **2,023,990,019 bytes reclaimed**. The pre-existing v1.54 SBF toolchain remains. Evidence stays under `target/d4b/`; no real-home write. No chain call, docker change, dependency change or DIRECTOR.md edit.
+
 ### 2026-12-07 — M11-D4: the third round implemented to green (doctrine-suite Session B, step 14; model Kimi K3.1-Pro)
 
 **Scope and commits.** Branch `m11/fix3`, cut from `origin/m11/fix3-suite` `29977f7494571b6d271435c9a3bb7832f537a2db`. The implementation is `fafd9c0` (program, the two mechanical builder migrations, generated IDL, offline ops clients and this branch's CI trigger). The founder separately authorized exactly seven C3 retirements after the fixed ELF made their old exploit/observation assertions false; those seven ignore lines alone are `08b54ee` (`test(pool): retire the C3 tests superseded by D4`). SPEC D48 is the separate `ffbc579`. No dependency changed; DIRECTOR.md was not touched; no devnet/mainnet call or docker change occurred.
