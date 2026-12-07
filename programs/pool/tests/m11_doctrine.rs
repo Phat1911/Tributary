@@ -3689,7 +3689,7 @@ async fn a_rulings_victim_must_be_on_curve_even_when_a_pda_owns_a_pool_usdc_acco
 ///
 /// The root's new byte: `ruled_rounds: u8` at offset 231, incremented by every
 /// stands ruling; `challenged_at: i64` at offset 232 (0 until challenged).
-/// Final layout: `SettlementRoot` = 240 bytes (231 + 1 + 8).
+/// Final layout: `SettlementRoot` = 248 bytes (231 + `ruled_rounds` + `challenged_at` + `lapse_extension`).
 ///
 /// Check order, ruled by the founder 2026-12-07: the WINDOW is checked before
 /// the ROUNDS. After the effective end every key — including the last ruled
@@ -3765,8 +3765,8 @@ async fn three_stands_rulings_admit_a_roots_disputes_and_a_fourth_challenge_by_a
     let root_bytes = f.account_data(&addrs::root(1)).await;
     assert_eq!(
         root_bytes.len(),
-        240,
-        "{LABEL} — final root = 231 + ruled_rounds + challenged_at"
+        248,
+        "{LABEL} — final root = 231 + ruled_rounds + challenged_at + lapse_extension"
     );
     assert_eq!(root_bytes[231], 1, "{LABEL} — one stands ruling so far");
     assert!(
@@ -3927,12 +3927,12 @@ fn effective_window_end(posted_at: i64, paused_after_posting: i64) -> i64 {
 /// counts the pause IN PROGRESS as well as completed pauses. A pause that
 /// started inside a root's window cannot close that window — a challenge by a
 /// fresh key lands WHILE PAUSED; a claim refuses `Paused` while paused and
-/// pays at the effective end after the resume; the root layout reads 240 bytes
+/// pays at the effective end after the resume; the root layout reads 248 bytes
 /// with `ruled_rounds` at 231 and `challenged_at` at 232.**
 ///
 /// The one clock (R11): `effective_end = posted_at + CHALLENGE_WINDOW_SLOTS +
 /// (total_paused_slots - paused_before) + (if paused: now - paused_at)`.
-/// Final layout pinned here: Pool stays 274 bytes; every root is 240 bytes
+/// Final layout pinned here: Pool stays 274 bytes; every root is 248 bytes
 /// (231 + `ruled_rounds: u8` + `challenged_at: i64`). Existing pause/resume
 /// account lists do not grow: their handlers read `Clock::get()`.
 ///
@@ -3961,20 +3961,26 @@ async fn one_clock_counts_the_pause_in_progress_so_a_challenge_lands_while_pause
     let posted_at = f.root(1).await.posted_at;
     assert_eq!(f.root(2).await.posted_at, posted_at);
 
-    // The final root layout, read before anything else: 240 bytes, the round
-    // count at 231, the challenge slot at 232, the pause snapshot at 223.
+    // The final root layout, read before anything else: 248 bytes, the round
+    // count at 231, the challenge slot at 232, the lapse extension at 240 and
+    // the pause snapshot at 223.
     for window in [1, 2] {
         let root_bytes = f.account_data(&addrs::root(window)).await;
         assert_eq!(
             root_bytes.len(),
-            240,
-            "{LABEL} — final root = 231 + ruled_rounds + challenged_at"
+            248,
+            "{LABEL} — final root = 231 + ruled_rounds + challenged_at + lapse_extension"
         );
         assert_eq!(root_bytes[231], 0, "{LABEL} — no stands ruling yet");
         assert_eq!(
             events::i64_at(&root_bytes, 232),
             0,
             "{LABEL} — never challenged"
+        );
+        assert_eq!(
+            events::i64_at(&root_bytes, 240),
+            0,
+            "{LABEL} — no ruling yet, so no lapse extension"
         );
         assert_eq!(
             events::i64_at(&root_bytes, 223),
@@ -4351,7 +4357,7 @@ async fn a_new_root_fits_the_unreserved_vault_and_live_declared_totals_fit_the_b
 
 // ===========================================================================
 // INVARIANT 30 — A-084 + A-087 (direct devnet-legacy -> final migration;
-// Session A4 amendment: the 240-byte root and the list handling)
+// Session A4 amendment: the 248-byte root and the list handling)
 // ===========================================================================
 
 // The devnet layout predates Session D. The migration must go straight to the
@@ -4359,7 +4365,7 @@ async fn a_new_root_fits_the_unreserved_vault_and_live_declared_totals_fit_the_b
 const LEGACY_POOL_LEN: usize = 234; // 8 + 226: no counters or pause fields
 const FINAL_POOL_LEN: usize = 274; // + three counters (24) + pause fields (16)
 const LEGACY_ROOT_LEN: usize = 219; // 8 + 211: no leaf_count or paused_before
-const FINAL_ROOT_LEN: usize = 240; // + leaf_count (4) + paused_before (8) + ruled_rounds (1) + challenged_at (8)
+const FINAL_ROOT_LEN: usize = 248; // + leaf_count (4) + paused_before (8) + ruled_rounds (1) + challenged_at (8) + lapse_extension (8)
 const ROOT_ACTIVE_WIRE: u8 = 0;
 const ROOT_CHALLENGED_WIRE: u8 = 1;
 const ROOT_PROVEN_FALSE_WIRE: u8 = 2;
@@ -4472,7 +4478,8 @@ fn migrate_ix(
 /// Σ ruled_slash over unexecuted ProvenFalse roots, leaf counts come from
 /// arguments, a non-admin gets existing Anchor `ConstraintHasOne` (2001), and
 /// an identical rerun is a byte-for-byte no-op even if counts differ. The root
-/// lands at 240 bytes with `ruled_rounds = 0` at 231 and `challenged_at = 0`
+/// lands at 248 bytes with `ruled_rounds = 0` at 231, `challenged_at = 0` at 232
+/// and `lapse_extension = 0` at 240
 /// at 232. A root listed TWICE refuses and changes nothing; a rerun over a mix
 /// of legacy-size and final-size roots migrates the legacy ones and skips the
 /// final ones, by bytes — an incomplete first call is resumable.**
@@ -4484,7 +4491,7 @@ fn migrate_ix(
 /// root in `ctx.remaining_accounts`; `leaf_counts[i]` belongs to root[i].
 /// Lengths must match. Pool 234 -> 274 bytes appends reserved_by_roots,
 /// pending_slash, live_declared=Σ declared totals over Active/Challenged roots,
-/// total_paused_slots=0, paused_at=0. Each root 219 -> 240 bytes appends its
+/// total_paused_slots=0, paused_at=0. Each root 219 -> 248 bytes appends its
 /// supplied leaf_count, paused_before=0, ruled_rounds=0 and challenged_at=0.
 /// The migration recomputes counters from roots, never zeroes them, and runs
 /// before any other new-program instruction. Realloc rent comes from the
@@ -4492,7 +4499,7 @@ fn migrate_ix(
 /// accounts refuses with Anchor's input-validation `ConstraintRaw` (2003) — the
 /// code the instruction already uses for a wrong-length list — and writes
 /// nothing. On the rerun a root of legacy size (219) is migrated with this
-/// call's attested leaf count; a root already at the final size (240) is
+/// call's attested leaf count; a root already at the final size (248) is
 /// skipped byte-for-byte, so a first call's attestations can never be rewritten.
 /// Every successful `migrate_v1` emits exactly ONE `AccountsMigrated` event
 /// (invariant 8). The event assertion is deliberately left to the re-attack.
@@ -4510,7 +4517,7 @@ fn migrate_ix(
 /// and an identical rerun is a byte-for-byte no-op even if counts differ."
 /// A-087 then showed the instruction trusts its list: a root listed twice is
 /// counted twice for good, and an omitted root can never be migrated afterwards.
-// RED on main at fbf72bb: the root migrates to 231 bytes, not 240; live_declared
+// RED on main at fbf72bb: the root migrates to 231 bytes, not 248; live_declared
 // 10, not 9; a list containing the SAME root twice LANDS and double-counts it;
 // and the rerun over a mix refuses with Anchor 3003
 // (AccountDidNotDeserialize) because it accepts final-size roots only, so an
@@ -4762,6 +4769,11 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
             events::i64_at(&bytes, 232),
             0,
             "{LABEL} — a migrated root starts with challenged_at 0"
+        );
+        assert_eq!(
+            events::i64_at(&bytes, 240),
+            0,
+            "{LABEL} — a migrated root starts with lapse_extension 0"
         );
     }
 
@@ -5041,6 +5053,11 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
     );
     assert_eq!(migrated_last[231], 0);
     assert_eq!(events::i64_at(&migrated_last, 232), 0);
+    assert_eq!(
+        events::i64_at(&migrated_last, 240),
+        0,
+        "{LABEL} — the rerun's root starts with lapse_extension 0"
+    );
     let g_pool_after = g.account_data(&g_pool).await;
     assert_eq!(
         (
@@ -5102,17 +5119,22 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
 /// refuses `ChallengeWindowOpen` until a fresh grace has passed after the
 /// ruling.**
 ///
-/// The root records `challenged_at` (offset 232) when it is challenged, so the
-/// extension is `ruling_slot - challenged_at` and the new lapse is
-/// `raw_lapse + (ruling_slot - challenged_at)`. The unanswered challenge is
-/// frozen, not lapsed (R5): expiry and claims refuse `RootFrozen` until the
-/// multisig rules. Builder: the public R10 builders (four-account challenge,
-/// five-account ruling).
+/// The root records `challenged_at` (offset 232) when it is challenged, and
+/// R12's extension has its OWN field, `lapse_extension: i64` at offset 240
+/// (director ruling 2026-12-07): 0 after posting, `ruling_slot - challenged_at`
+/// after the first stands ruling, and the SUM of both pending intervals after a
+/// second stands ruling on the same root. The new lapse is
+/// `raw_lapse + lapse_extension`. The unanswered challenge is frozen, not
+/// lapsed (R5): expiry and claims refuse `RootFrozen` until the multisig rules.
+/// Builder: the public R10 builders (four-account challenge, five-account
+/// ruling). This sentence therefore walks TWO rounds: an early one ruled inside
+/// the window, and the fuse — a challenge in the window's LAST slot ruled long
+/// after the lapse.
 // RED on main at fbf72bb: the R10 challenge shape is refused with Anchor 3005
 // (main still declares the R9 marker account); on the R9 shape the stands
 // ruling returns the root to Active with its grace already gone, and one
 // permissionless expire_root voids every leaf at once (C3 observation X); no
-// challenged_at byte exists.
+// challenged_at or lapse_extension byte exists.
 #[tokio::test]
 async fn a_stands_ruling_extends_the_lapse_by_the_slots_its_challenge_was_pending() {
     const LABEL: &str = "invariant 31 (R12, the fuse)";
@@ -5125,15 +5147,65 @@ async fn a_stands_ruling_extends_the_lapse_by_the_slots_its_challenge_was_pendin
     let window_end = posted_at + pool::CHALLENGE_WINDOW_SLOTS;
     let raw_lapse = window_end + CLAIM_GRACE_SLOTS;
 
-    // The challenge lands in the window's LAST slot and the root records it.
+    // R12's own field: nothing is extended until a stands ruling.
+    let root_bytes = f.account_data(&addrs::root(1)).await;
+    assert_eq!(
+        root_bytes.len(),
+        248,
+        "{LABEL} — final root = 231 + ruled_rounds + challenged_at + lapse_extension"
+    );
+    assert_eq!(
+        events::i64_at(&root_bytes, 240),
+        0,
+        "{LABEL} — lapse_extension is 0 after posting"
+    );
+
+    // Round 1 — an early dispute, ruled inside the window.
+    let challenged_at_1 = posted_at + 10;
+    warp_a3(&mut f, challenged_at_1);
+    lands(
+        LABEL,
+        "an early challenge inside the window",
+        f.send(
+            f.final_challenge_ix(&f.rogue.pubkey(), 1, EVIDENCE),
+            &[&f.rogue],
+        ),
+    )
+    .await;
+    assert_eq!(
+        events::i64_at(&f.account_data(&addrs::root(1)).await, 232),
+        challenged_at_1,
+        "{LABEL} — the root records challenged_at"
+    );
+    let ruling_slot_1 = challenged_at_1 + 5;
+    warp_a3(&mut f, ruling_slot_1);
+    lands(
+        LABEL,
+        "the multisig rules the first dispute stands",
+        f.send(f.final_resolve_ix(1, ixs::Ruling::Stands), &[&f.admin]),
+    )
+    .await;
+    assert_eq!(
+        events::i64_at(&f.account_data(&addrs::root(1)).await, 240),
+        ruling_slot_1 - challenged_at_1,
+        "{LABEL} — lapse_extension = the slots that challenge was pending"
+    );
+    assert_eq!(
+        f.account_data(&addrs::root(1)).await[231],
+        1,
+        "{LABEL} — one stands ruling"
+    );
+
+    // Round 2 — the fuse: a challenge in the window's LAST slot, by another
+    // key (the last ruled challenger may not re-open its own dispute).
     let challenged_at = window_end - 1;
     warp_a3(&mut f, challenged_at);
     lands(
         LABEL,
         "a challenge in the window's last slot",
         f.send(
-            f.final_challenge_ix(&f.rogue.pubkey(), 1, EVIDENCE),
-            &[&f.rogue],
+            f.final_challenge_ix(&f.depositors[3].pubkey(), 1, EVIDENCE),
+            &[&f.depositors[3]],
         ),
     )
     .await;
@@ -5170,13 +5242,19 @@ async fn a_stands_ruling_extends_the_lapse_by_the_slots_its_challenge_was_pendin
     assert_eq!(f.root(1).await.status, pool::RootStatus::Active);
     assert_eq!(
         f.account_data(&addrs::root(1)).await[231],
-        1,
-        "{LABEL} — one stands ruling"
+        2,
+        "{LABEL} — two stands rulings"
+    );
+    let extension = (ruling_slot_1 - challenged_at_1) + (ruling_slot - challenged_at);
+    assert_eq!(
+        events::i64_at(&f.account_data(&addrs::root(1)).await, 240),
+        extension,
+        "{LABEL} — lapse_extension is the SUM of both pending intervals"
     );
 
-    // The fuse: the lapse moved by the slots the challenge was pending, so a
+    // The fuse: the lapse moved by the slots the challenges were pending, so a
     // full grace lies ahead.
-    let fresh_lapse = raw_lapse + (ruling_slot - challenged_at);
+    let fresh_lapse = raw_lapse + extension;
     let step = "expire_root at once after the ruling";
     let err = refused(LABEL, step, f.expire(1)).await;
     assert_code(LABEL, step, &err, CHALLENGE_WINDOW_OPEN);
@@ -5567,4 +5645,138 @@ async fn a_pause_completed_before_posting_does_not_extend_the_new_roots_window()
     )
     .await;
     assert_code(LABEL, step, &err, CHALLENGE_WINDOW_CLOSED);
+
+    // R12's extension has its own field, so a stands ruling leaves the pause
+    // snapshot alone: the ruled root still reads the history behind it. The
+    // ruling comes FIVE slots after the challenge, so the pending interval is
+    // not zero.
+    warp_a3(&mut f, raw_end + 5);
+    lands(
+        LABEL,
+        "the multisig rules window 3's challenge stands",
+        f.send(f.resolve_ix(3, ixs::Ruling::Stands), &[&f.admin]),
+    )
+    .await;
+    assert_eq!(
+        f.root(3).await.paused_before,
+        1_000,
+        "{LABEL} — a stands ruling leaves paused_before unchanged"
+    );
+}
+
+// ===========================================================================
+// INVARIANT 37 — R12's storage ruling (pure)
+// ===========================================================================
+
+/// Director ruling 2026-12-07, under R12. **A root's three fields keep one
+/// meaning.** After a stands ruling on a root that was posted after a
+/// completed pause, `paused_before` still reads the value it read at posting,
+/// `challenged_at` still reads the slot of the challenge, and `ruled_slash`
+/// still reads zero — R12's extension lives in its own `lapse_extension` field
+/// (offset 240), so no other field is borrowed to carry it.
+///
+/// Setup: a 1,000-slot pause completes BEFORE the root is posted (so
+/// `paused_before = 1_000`), the root is challenged 10 slots after posting and
+/// ruled stands 20 slots later.
+// RED on m11/fix3 at 83e0597: the three fields are borrowed to store R12, so
+// after that stands ruling they read paused_before = 980 (1,000 minus the 20
+// pending slots, expected 1,000), challenged_at = 21 (the 20-slot extension
+// plus one, expected the challenge's slot) and ruled_slash = 0 (expected 0).
+#[tokio::test]
+async fn a_roots_paused_before_challenged_at_and_ruled_slash_keep_one_meaning_across_a_stands_ruling()
+ {
+    const LABEL: &str = "invariant 37 (R12's storage ruling)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+
+    // A completed pause BEFORE the posting: the root snapshots 1,000 slots.
+    lands(
+        LABEL,
+        "pause before the root exists",
+        f.send(
+            ixs::toggle("pause", &addrs::pool(), &f.admin.pubkey()),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    let paused_at = events::i64_at(&f.account_data(&addrs::pool()).await, 266);
+    warp_a3(&mut f, paused_at + 1_000);
+    lands(
+        LABEL,
+        "resume after 1,000 paused slots",
+        f.send(
+            ixs::toggle("resume", &addrs::pool(), &f.admin.pubkey()),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    assert_eq!(
+        events::i64_at(&f.account_data(&addrs::pool()).await, 258),
+        1_000
+    );
+
+    f.post(LABEL, 1, &[f.leaf(0, 2 * USDC)]).await;
+    let posted_at = f.root(1).await.posted_at;
+    assert_eq!(
+        f.root(1).await.paused_before,
+        1_000,
+        "{LABEL} — the root snapshots the pause history behind it"
+    );
+
+    // The dispute: challenged 10 slots after posting, ruled stands 20 later.
+    let challenged_at = posted_at + 10;
+    warp_a3(&mut f, challenged_at);
+    lands(
+        LABEL,
+        "a challenge inside the window",
+        f.send(
+            f.final_challenge_ix(&f.rogue.pubkey(), 1, EVIDENCE),
+            &[&f.rogue],
+        ),
+    )
+    .await;
+    assert_eq!(
+        events::i64_at(&f.account_data(&addrs::root(1)).await, 232),
+        challenged_at,
+        "{LABEL} — while challenged, challenged_at reads the slot of the challenge"
+    );
+    let ruling_slot = challenged_at + 20;
+    warp_a3(&mut f, ruling_slot);
+    lands(
+        LABEL,
+        "the multisig rules the dispute stands",
+        f.send(f.final_resolve_ix(1, ixs::Ruling::Stands), &[&f.admin]),
+    )
+    .await;
+    assert_eq!(f.root(1).await.status, pool::RootStatus::Active);
+
+    // The three fields keep one meaning across the ruling.
+    let root = f.root(1).await;
+    assert_eq!(
+        root.paused_before, 1_000,
+        "{LABEL} — paused_before still reads the value it read at posting"
+    );
+    assert_eq!(
+        events::i64_at(&f.account_data(&addrs::root(1)).await, 232),
+        challenged_at,
+        "{LABEL} — challenged_at still reads the slot of the challenge"
+    );
+    assert_eq!(
+        root.ruled_slash, 0,
+        "{LABEL} — ruled_slash still reads zero"
+    );
+    // And the extension itself lives in its own field (offset 240 of the
+    // 248-byte final root), so no other field was borrowed to carry it.
+    let root_bytes = f.account_data(&addrs::root(1)).await;
+    assert_eq!(
+        root_bytes.len(),
+        248,
+        "{LABEL} — final root = 231 + ruled_rounds + challenged_at + lapse_extension"
+    );
+    assert_eq!(
+        events::i64_at(&root_bytes, 240),
+        ruling_slot - challenged_at,
+        "{LABEL} — the extension lives in lapse_extension, and nowhere else"
+    );
 }
