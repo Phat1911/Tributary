@@ -107,6 +107,30 @@
 **Site restoration (workflow step 13).** Deleted the IDL scratch workspace, the session-installed Anchor 1.2.2 files and platform-tools v1.57, the intermediate audit source/duplicate IDL, and the disposable `/tmp` dashboard home. **5,255,233,744 bytes reclaimed** on the D-drive workspace; retained evidence under `target/d4/` is **7.9 MB**. The pre-existing v1.54 SBF toolchain, ops caches, protected stacks and demo assets remain. No container, volume, network, bound service or chain call was created; no C-drive or real-home target/cache was written. An unrelated tracked demo HTML deletion observed during close was restored and the final worktree is clean after this documentation commit. Evidence logs remain small under gitignored `target/d4/`; nothing was installed into the real home directory.
 
 **Fast jump.** `programs/pool/src/{lib,settlement,state,errors}.rs` · `programs/pool/tests/{common/mod.rs,m11_doctrine.rs,m11_audit_c.rs}` · `programs/pool/idl/pool.json` · `scripts/devnet-m11/src/main.rs` · `scripts/devnet-soak/src/bin/m11_sync.rs` · `SPEC.md` D48 · `AUDIT.md` A-085..A-088 · `.github/workflows/ci.yml` · `PLAN.md`.
+### 2026-12-07 — M11-A4c: one field for R12 (doctrine-suite Session A, step 14; model MiniMax-M4)
+
+**Scope and boundary.** Branch `m11/fix3-suite-b`, cut from `origin/m11/fix3-suite` `29977f7` (the A4b head). Three edits to `programs/pool/tests/m11_doctrine.rs`, nothing else: no product code, no `DIRECTOR.md`, no `m11_audit_c.rs`, no dependency.
+
+**The ruling (director, under R12).** The extension gets its own field: final `SettlementRoot` = **248** bytes — `ruled_rounds: u8` at 231, `challenged_at: i64` at 232, `lapse_extension: i64` at 240. `paused_before` never changes after posting; `challenged_at` is always a slot; `ruled_slash` is always a slash.
+
+**The edits.** (1) Sentences 27 and 30: every root-size and offset assertion moves 240 → 248 (plus `lapse_extension = 0` after posting / after migration); sentence 31 now walks TWO rounds and asserts `lapse_extension` at offset 240 — 0 after posting, `ruling_slot - challenged_at` after the first stands ruling, the SUM of both pending intervals after the second. (2) New sentence 37 (pure): a root's three fields keep one meaning across a stands ruling. (3) Sentence 36 gains one assertion: after a stands ruling the pin's `paused_before` is unchanged (the ruling is five slots after the challenge, so the pending interval is not zero). **One change beyond the three named:** sentence 26's root-size assertion also moved 240 → 248, because the ruling abolishes the 240-byte root and leaving it would make sentence 26 red on a correct implementation.
+
+**Run against the `m11/fix3` program (`83e0597`, ELF `fe3fa6dd…`, built in a scratch worktree):** doctrine **31 passed / 6 failed**.
+
+| # | Verdict on `m11/fix3` | Reason |
+|---|---|---|
+| 36 | **RED (stated)** | `paused_before` reads 994 after the stands ruling, expected 1,000 (D4 subtracts the 6 pending slots from the snapshot) |
+| 37 | **RED (stated)** | `paused_before` reads 980, expected 1,000; `challenged_at` would read 21 instead of the challenge's slot; `ruled_slash` reads 0 as required |
+| 26, 27, 30, 31 | **RED (layout)** | the root is 240 bytes, expected 248 — `lapse_extension` does not exist in `m11/fix3`; this is the direct consequence of the ruling and needs a follow-up implementation |
+| 28, 32, 33, 34, 35, 1–25, 29 | GREEN | unchanged |
+
+`cargo fmt -p pool -- --check` and `cargo clippy -p pool --all-targets -- -D warnings` are clean.
+
+**Branch head and CI verdict (workflow step 8).** Head **`ada8716`** is **pushed** on `m11/fix3-suite-b`; draft PR [#14](https://github.com/Phat1911/Tributary/pull/14) is unmerged. CI verdict is stated in the session report; CI runs main's program (231-byte root), so its Rust job is red on the whole suite, as on every doctrine-suite branch.
+
+**Site restoration (workflow step 13).** One scratch worktree (`target/a4c/fix3`) and its SBF build tree were created to build the `m11/fix3` ELF and were removed afterwards; evidence log `target/a4c/doctrine-d4.log` stays. Bytes reclaimed are stated in the session report. No container, port, chain call or home-directory write.
+
+**Fast jump.** `programs/pool/tests/m11_doctrine.rs` (sentences 26, 27, 30, 31, 36, 37) · `PLAN.md` (this entry). No other tracked file changed.
 
 ### 2026-12-06 — M11-A4: the third round as failing tests (doctrine-suite Session A, step 14; model MiniMax-M4)
 
