@@ -231,13 +231,6 @@
         {
           "name": "clock",
           "address": "SysvarC1ock11111111111111111111111111111111"
-        },
-        {
-          "name": "ruled_challenger",
-          "docs": [
-            "derived address and owner only after the effective-window gate, so a",
-            "late challenge consistently reports `ChallengeWindowClosed`."
-          ]
         }
       ],
       "args": [
@@ -1785,31 +1778,9 @@
             "R6 proof of a payable victim. Readonly: the ruling only verifies that",
             "this Token-v3 account is owned by `victim` on the pool's USDC mint; the",
             "later permissionless slash moves the funds. Handler checks return",
-            "`VictimInvalid` for a backend victim, wrong owner, or wrong mint."
+            "`VictimInvalid` for a backend victim, wrong owner, or wrong mint.",
+            "R10 creates no marker, so no rent payer or system program follows it."
           ]
-        },
-        {
-          "name": "ruled_challenger",
-          "docs": [
-            "because only the stands branch creates it; a false ruling accepts the",
-            "same account shape without initializing the marker."
-          ],
-          "writable": true
-        },
-        {
-          "name": "payer",
-          "docs": [
-            "Separate rent payer for a stands ruling's marker. It need not be admin."
-          ],
-          "writable": true,
-          "signer": true
-        },
-        {
-          "name": "system_program",
-          "docs": [
-            "Used only on the stands branch to create the ruled-challenger PDA."
-          ],
-          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -2555,7 +2526,7 @@
     {
       "code": 6024,
       "name": "ChallengeAlreadyRuled",
-      "msg": "This challenger's challenge on the root was already ruled"
+      "msg": "Challenge repeats the last ruled key or follows the root's third stands ruling"
     },
     {
       "code": 6025,
@@ -3001,9 +2972,9 @@
           {
             "name": "live_declared",
             "docs": [
-              "Sum of DECLARED totals for Active and Challenged roots. Unlike",
-              "`reserved_by_roots`, claims do not shrink this bond-capacity counter;",
-              "a false ruling or expiry removes the root's whole declared total."
+              "Sum of DECLARED totals for not-fully-paid Active and Challenged roots.",
+              "Partial claims shrink only `reserved_by_roots`; the completing claim,",
+              "a false ruling or expiry removes the root's whole declared total (R13)."
             ],
             "type": "u64"
           },
@@ -3392,7 +3363,10 @@
           {
             "name": "ruled_slash",
             "docs": [
-              "The exact slash the multisig ruled (0 until a `RootFalse` ruling)."
+              "The exact slash the multisig ruled (0 until a `RootFalse` ruling).",
+              "While a previously upheld root is challenged again, this temporarily",
+              "carries R12's prior lapse extension so the next stands ruling accumulates",
+              "it; stands restores zero and a false ruling replaces it with the slash."
             ],
             "type": "u64"
           },
@@ -3440,8 +3414,28 @@
           {
             "name": "paused_before",
             "docs": [
-              "Pool-wide paused-slot total when this root was posted. Subtracting the",
-              "snapshot from the pool's current total excludes pauses before posting."
+              "Signed active-time baseline: the pool-wide paused-slot total at posting,",
+              "decreased by every stands ruling's pending slots. Together with the",
+              "extension decoded from `challenged_at`, this stores R12 without growing",
+              "the 240-byte root and without extending the challenge/claim window."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "ruled_rounds",
+            "docs": [
+              "Stands rulings accepted so far. Every ruling increments this checked",
+              "counter; at three the root is final and no new dispute may open (R10)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "challenged_at",
+            "docs": [
+              "While challenged, the actual slot that challenge landed. After a stands",
+              "ruling, cumulative R12 lapse extension plus one (positive even for a",
+              "same-slot ruling); zero before the first challenge. This dual encoding",
+              "keeps the root at 240 bytes and makes every extension cumulative."
             ],
             "type": "i64"
           }

@@ -94,9 +94,9 @@ pub struct Pool {
     /// A new false ruling is capped by `bond.amount - pending_slash`; executing
     /// a slash reduces the bond and this reservation by the same amount.
     pub pending_slash: u64,
-    /// Sum of DECLARED totals for Active and Challenged roots. Unlike
-    /// `reserved_by_roots`, claims do not shrink this bond-capacity counter;
-    /// a false ruling or expiry removes the root's whole declared total.
+    /// Sum of DECLARED totals for not-fully-paid Active and Challenged roots.
+    /// Partial claims shrink only `reserved_by_roots`; the completing claim,
+    /// a false ruling or expiry removes the root's whole declared total (R13).
     pub live_declared: u64,
     /// Total slots spent paused across all completed pauses. A root snapshots
     /// this value at posting so only later pauses extend its effective window.

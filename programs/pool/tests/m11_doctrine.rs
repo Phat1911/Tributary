@@ -362,22 +362,15 @@ impl Fixture {
         )
     }
 
-    /// Legacy R9 shape, kept green until D4; D4 is authorized to switch these
-    /// call sites to the public builders. Sentences 1-25, 29 and 34-36 merely
-    /// WALK a dispute and must stay green on main, whose program still declares
-    /// the R9 accounts; the R10 legs (26-33) use `final_challenge_ix` instead.
+    /// D4 mechanical switch: every legacy dispute walker now uses the public
+    /// R10 builder directly; no assertion or scenario changes.
     fn challenge_ix(&self, challenger: &Pubkey, window: u64, evidence: [u8; 32]) -> Instruction {
-        let mut ix = self.final_challenge_ix(challenger, window, evidence);
-        ix.accounts.push(AccountMeta::new_readonly(
-            legacy_marker(&addrs::root(window), challenger),
-            false,
-        ));
-        ix
+        self.final_challenge_ix(challenger, window, evidence)
     }
 
-    /// Legacy R9 shape, kept green until D4 (see [`Fixture::challenge_ix`]).
+    /// The public five-account R10 ruling shape, with the fixture victim proof.
     fn resolve_ix(&self, window: u64, ruling: ixs::Ruling<'_>) -> Instruction {
-        self.legacy_resolve_for(&self.rogue.pubkey(), &self.victim_wallet, window, ruling)
+        self.final_resolve_ix(window, ruling)
     }
 
     fn slash_ix(&self, window: u64, destination: &Pubkey) -> Instruction {
@@ -1212,8 +1205,6 @@ async fn challenge_inside_the_window_freezes_that_roots_payouts_until_the_multis
             &addrs::root(1),
             &addrs::bond(),
             &f.victim_wallet,
-            &f.rogue.pubkey(),
-            &f.ctx.payer.pubkey(),
             1,
             ixs::Ruling::Stands,
         );
@@ -2487,8 +2478,7 @@ impl Fixture {
         victim: &Pubkey,
         victim_token_account: &Pubkey,
     ) -> Instruction {
-        self.legacy_resolve_for(
-            &self.rogue.pubkey(),
+        self.final_resolve_for(
             victim_token_account,
             window,
             ixs::Ruling::False {
@@ -3367,8 +3357,6 @@ impl Fixture {
             &addrs::root(window),
             &addrs::bond(),
             victim_token_account,
-            &self.rogue.pubkey(),
-            &self.ctx.payer.pubkey(),
             window,
             ruling,
         )
@@ -3377,31 +3365,6 @@ impl Fixture {
     /// The FINAL (R10) ruling shape with the fixture's own victim wallet.
     fn final_resolve_ix(&self, window: u64, ruling: ixs::Ruling<'_>) -> Instruction {
         self.final_resolve_for(&self.victim_wallet, window, ruling)
-    }
-
-    /// Legacy R9 shape, kept green until D4; D4 is authorized to switch these
-    /// call sites to the public builders. It is the R10 ruling plus the three
-    /// accounts main's program still declares: the recorded challenger's
-    /// writable marker, a writable signer rent payer and the system program.
-    fn legacy_resolve_for(
-        &self,
-        challenger: &Pubkey,
-        victim_token_account: &Pubkey,
-        window: u64,
-        ruling: ixs::Ruling<'_>,
-    ) -> Instruction {
-        let mut ix = self.final_resolve_for(victim_token_account, window, ruling);
-        ix.accounts.push(AccountMeta::new(
-            legacy_marker(&addrs::root(window), challenger),
-            false,
-        ));
-        ix.accounts
-            .push(AccountMeta::new(self.ctx.payer.pubkey(), true));
-        ix.accounts.push(AccountMeta::new_readonly(
-            solana_system_interface::program::ID,
-            false,
-        ));
-        ix
     }
 
     /// Raw account bytes for layout-sensitive migration and pause assertions.

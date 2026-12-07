@@ -6,8 +6,8 @@ use anchor_lang::prelude::*;
 #[error_code]
 pub enum PoolError {
     /// Pool is paused: contributions, burns, prepay, refunds, bond funding,
-    /// root posting and claims refuse. Challenges, rulings and ruled slashes
-    /// remain available so the multisig can resolve an incident (R1).
+    /// root posting, claims and expiry refuse. Challenges, rulings and ruled
+    /// slashes remain available so the multisig can resolve an incident (R1/R11).
     #[msg(
         "Pool is paused: custody movements and root posting are disabled; dispute resolution remains available"
     )]
@@ -118,9 +118,9 @@ pub enum PoolError {
     /// reserved by all Active and Challenged roots.
     #[msg("Refund would spend USDC reserved by a live settlement root")]
     ReservedByRoot,
-    /// A-073 / R5 — this challenger already had its challenge on this root
-    /// ruled; one challenger may not freeze the same root twice.
-    #[msg("This challenger's challenge on the root was already ruled")]
+    /// R5/R10 — the last ruled challenger may not replay back-to-back, and
+    /// three stands rounds make the root final for every subsequent challenger.
+    #[msg("Challenge repeats the last ruled key or follows the root's third stands ruling")]
     ChallengeAlreadyRuled,
     /// A-074 / R6 + A-082 — the victim is the backend, is off-curve, or the
     /// supplied token account is not owned by the victim on the pool's mint.
