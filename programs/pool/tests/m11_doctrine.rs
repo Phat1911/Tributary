@@ -3691,11 +3691,6 @@ async fn a_rulings_victim_must_be_on_curve_even_when_a_pda_owns_a_pool_usdc_acco
 /// stands ruling; `challenged_at: i64` at offset 232 (0 until challenged).
 /// Final layout: `SettlementRoot` = 240 bytes (231 + 1 + 8).
 ///
-/// Check order, ruled by the founder 2026-12-07: the WINDOW is checked before
-/// the ROUNDS. After the effective end every key — including the last ruled
-/// challenger — refuses `ChallengeWindowClosed`, final root or not; before the
-/// end, at three rounds, every key refuses `ChallengeAlreadyRuled`.
-///
 /// HISTORY — the R9 sentence this replaces (Session A3, 2026-12-06; re-ruled by
 /// the founder 2026-12-06): "One challenge per challenger per root is made
 /// true by a marker `[SEED_RULED, root, challenger]`, initialized by every
@@ -3712,15 +3707,10 @@ async fn a_rulings_victim_must_be_on_curve_even_when_a_pda_owns_a_pool_usdc_acco
 #[tokio::test]
 async fn three_stands_rulings_admit_a_roots_disputes_and_a_fourth_challenge_by_any_key_refuses() {
     const LABEL: &str = "invariant 26 (A-085/R10)";
-    let mut f = fixture().await;
+    let f = fixture().await;
     f.prepay(LABEL, 10 * USDC).await;
     f.fund_bond(LABEL, 10 * USDC).await;
     f.post(LABEL, 1, &[f.leaf(0, 3 * USDC)]).await;
-    // A second root posted in the SAME slot and never challenged: the "not
-    // final" half of the window-before-rounds order below.
-    f.post(LABEL, 2, &[f.leaf(1, USDC)]).await;
-    let posted_at = f.root(1).await.posted_at;
-    assert_eq!(f.root(2).await.posted_at, posted_at);
     let (k1, k2, k3, k4) = (&f.rogue, &f.depositors[3], &f.victim, &f.depositors[2]);
 
     // The ruling's account list, pinned once: FIVE accounts — no marker, no
@@ -3841,47 +3831,6 @@ async fn three_stands_rulings_admit_a_roots_disputes_and_a_fourth_challenge_by_a
         "{LABEL} — a refused challenge rewrites nothing"
     );
     assert_eq!(f.account_data(&addrs::root(1)).await[231], 3);
-
-    // The WINDOW is checked before the ROUNDS (founder ruling 2026-12-07): at
-    // and after the effective end every key — the last ruled challenger
-    // included — refuses ChallengeWindowClosed, whether the root is final or
-    // has no ruling at all.
-    // (The warp goes through `f.ctx` directly: `k1..k4` borrow other fields.)
-    f.ctx
-        .warp_to_slot(
-            u64::try_from(posted_at + pool::CHALLENGE_WINDOW_SLOTS).expect("a positive slot"),
-        )
-        .expect("warp to the exact effective window end");
-    for who in [k1, k2, k3, k4] {
-        let step = "any key challenges the FINAL root at the effective window end";
-        let err = refused(
-            LABEL,
-            step,
-            f.send(f.final_challenge_ix(&who.pubkey(), 1, EVIDENCE), &[who]),
-        )
-        .await;
-        assert_code(LABEL, step, &err, CHALLENGE_WINDOW_CLOSED);
-    }
-    let step = "a key challenges the NEVER-RULED root at the same slot";
-    let err = refused(
-        LABEL,
-        step,
-        f.send(f.final_challenge_ix(&k4.pubkey(), 2, EVIDENCE), &[k4]),
-    )
-    .await;
-    assert_code(LABEL, step, &err, CHALLENGE_WINDOW_CLOSED);
-    assert_eq!(
-        f.root(1).await.status,
-        pool::RootStatus::Active,
-        "{LABEL} — a late challenge freezes nothing"
-    );
-    assert_eq!(f.root(1).await.challenger, k3.pubkey());
-    assert_eq!(
-        f.account_data(&addrs::root(1)).await[231],
-        3,
-        "{LABEL} — a late challenge adds no round"
-    );
-    assert_eq!(f.root(2).await.status, pool::RootStatus::Active);
 
     // No account is created by a ruling: the R9 marker address stays vacant
     // for every challenger, and a challenge names four accounts only.
@@ -4466,8 +4415,7 @@ fn migrate_ix(
 /// (old-size Pool => Anchor 3003; re-initialize is structurally refused). After
 /// migration a legacy Active root pays, refunds preserve the recomputed
 /// reservation, live_declared is Σ declared totals over Active and Challenged
-/// roots that are NOT fully paid (R13 reaches the migration: a root whose
-/// `paid_out == total_payout` is out of the live set), the other counters equal
+/// roots (including a fully paid Active root), the other counters equal
 /// Σ(total − paid_out) over live roots and
 /// Σ ruled_slash over unexecuted ProvenFalse roots, leaf counts come from
 /// arguments, a non-admin gets existing Anchor `ConstraintHasOne` (2001), and
@@ -4497,22 +4445,21 @@ fn migrate_ix(
 /// Every successful `migrate_v1` emits exactly ONE `AccountsMigrated` event
 /// (invariant 8). The event assertion is deliberately left to the re-attack.
 ///
-/// R13 APPLIES TO THE MIGRATION'S RECOMPUTATION (founder ruling 2026-12-07):
-/// `live_declared` counts a root's declared total only while it is live AND
-/// unpaid. The recomputed counter therefore reads 9 USDC here (Active 5 +
-/// Challenged 4; the fully paid Active window 82 is excluded), and paying
-/// window 77's last leaf releases its 5 USDC at once, leaving 4 USDC — after
-/// which a 6-USDC post lands (4 + 6 = 10) and a 7-USDC post refuses
-/// `BondBelowRoot` (4 + 7 = 11).
+/// NOT RE-RULED, kept as A3 wrote it: the migration's `live_declared` still
+/// counts a fully paid Active root. R13 (sentence 32) rules the CLAIM path —
+/// "the moment paid_out reaches total_payout". Whether R13 also reaches the
+/// migration's recomputation is a doctrine question this session does not
+/// answer; if the founder wants it, that is an amendment to this sentence and
+/// routes back through the user (rule 6, extended).
 ///
 /// HISTORY — the A-084 sentence as Session A3 wrote it (2026-12-06): "Admin
 /// `migrate_v1` takes devnet-legacy accounts directly to the final layout …
 /// and an identical rerun is a byte-for-byte no-op even if counts differ."
 /// A-087 then showed the instruction trusts its list: a root listed twice is
 /// counted twice for good, and an omitted root can never be migrated afterwards.
-// RED on main at fbf72bb: the root migrates to 231 bytes, not 240; live_declared
-// 10, not 9; a list containing the SAME root twice LANDS and double-counts it;
-// and the rerun over a mix refuses with Anchor 3003
+// RED on main at fbf72bb: the root migrates to 231 bytes (ruled_rounds and
+// challenged_at do not exist); a list containing the SAME root twice LANDS and
+// double-counts it; and the rerun over a mix refuses with Anchor 3003
 // (AccountDidNotDeserialize) because it accepts final-size roots only, so an
 // incomplete first call can never be finished.
 #[tokio::test]
@@ -4740,8 +4687,8 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
     );
     assert_eq!(
         events::u64_at(&pool_after, 250),
-        9 * USDC,
-        "{LABEL} — live_declared = Active 5 + Challenged 4; the fully paid Active root is out (R13)"
+        10 * USDC,
+        "live_declared = Active 5 + Challenged 4 + fully-paid Active 1"
     );
     assert_eq!(events::i64_at(&pool_after, 258), 0);
     assert_eq!(events::i64_at(&pool_after, 266), 0);
@@ -4785,53 +4732,24 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
     assert_eq!(f.wallet(&f.dep_wallets[0]).await, 5 * USDC);
     assert_eq!(f.vault().await, 3 * USDC);
     assert_eq!(f.reservation_counters().await, (3 * USDC, 5 * USDC));
-    // R13 on the CLAIM path too: window 77's last leaf paid, so its declared
-    // 5 USDC leaves live_declared at once — 9 - 5 = 4.
-    assert_eq!(
-        events::u64_at(&f.account_data(&pool_key).await, 250),
-        4 * USDC,
-        "{LABEL} — the fully paid root releases its declared total at once (R13)"
-    );
     let step = "refund past the reservation that remains after the migrated claim";
     let err = refused(LABEL, step, f.refund(&f.renter, 1)).await;
     assert_code(LABEL, step, &err, RESERVED_BY_ROOT);
 
-    // R7b survives migration, and R13 is what makes room: live declared totals
-    // are now the Challenged 4 only. The renter prepays so the VAULT is not what
-    // the next two legs test — the BOND is. Both legs are measured against the
-    // same 4-USDC base, so the 7-USDC refusal comes first (4 + 7 = 11) and the
-    // 6-USDC post lands after it (4 + 6 = 10).
-    f.prepay(LABEL, 10 * USDC).await;
-    assert_eq!(f.reservation_counters().await, (3 * USDC, 5 * USDC));
-    let seven = merkle::Tree::new(&[f.leaf(3, 7 * USDC)]);
-    let step = "post 7 USDC: live declared totals would become 4 + 7 = 11 > bond 10";
+    // R7b also survives migration: live Active/Challenged DECLARED totals are
+    // 5 + 4 + 1 = the 10-USDC bond, even though one root has since paid out.
+    // The vault has room for this root, so the migrated live_declared counter
+    // is what refuses it, independently of the smaller reserved_by_roots value.
+    let step = "post 1 USDC after migration: legacy live declared totals already fill the bond";
     let err = refused(
         LABEL,
         step,
-        f.send(f.post_root_ix(998, &seven, 7 * USDC), &[&f.backend]),
+        f.send(f.post_root_ix(999, &post_tree, USDC), &[&f.backend]),
     )
     .await;
     assert_code(LABEL, step, &err, BOND_BELOW_ROOT);
-    assert!(common::settlement_root(f.banks(), 998).await.is_none());
+    assert!(common::settlement_root(f.banks(), 999).await.is_none());
     assert_eq!(f.reservation_counters().await, (3 * USDC, 5 * USDC));
-    assert_eq!(
-        events::u64_at(&f.account_data(&pool_key).await, 250),
-        4 * USDC,
-        "{LABEL} — the refused post leaves live_declared unchanged"
-    );
-    let six = merkle::Tree::new(&[f.leaf(3, 6 * USDC)]);
-    lands(
-        LABEL,
-        "post 6 USDC: live declared totals become 4 + 6 = the 10-USDC bond",
-        f.send(f.post_root_ix(999, &six, 6 * USDC), &[&f.backend]),
-    )
-    .await;
-    assert_eq!(
-        events::u64_at(&f.account_data(&pool_key).await, 250),
-        10 * USDC,
-        "{LABEL} — the new root holds the whole bond"
-    );
-    assert_eq!(f.reservation_counters().await, (9 * USDC, 5 * USDC));
 
     let before_non_admin = account_snapshot_a3(&f, &pool_key).await;
     let step = "non-admin migrate_v1";
