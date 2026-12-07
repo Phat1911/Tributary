@@ -795,9 +795,10 @@ pub mod pool_program {
         root.paid_out = 0;
         root.bump = ctx.bumps.settlement_root;
         // R10/R12 start empty: no stands ruling has completed and no challenge
-        // has supplied a pending interval. These appended bytes pin 240 total.
+        // has supplied a pending interval. These appended bytes pin 248 total.
         root.ruled_rounds = 0;
         root.challenged_at = 0;
+        root.lapse_extension = 0;
 
         emit!(RootPosted {
             window,
@@ -1007,11 +1008,8 @@ pub mod pool_program {
         root.status = RootStatus::Challenged;
         root.challenger = challenger;
         root.evidence = evidence;
-        // R12: preserve the actual challenge slot. The otherwise-zero slash
-        // field temporarily carries the previous cumulative extension while this
-        // challenge is open, so a later stands ruling can extend it, not reset it.
-        root.ruled_slash =
-            u64::try_from(stands_lapse_extension(root)?).map_err(|_| PoolError::Overflow)?;
+        // R12: record only the challenge slot. The slash and pause snapshot
+        // retain their own meanings and are never borrowed for lapse storage.
         root.challenged_at = now;
         // A different challenger's new dispute outranks an earlier "stands":
         // the multisig must rule on the LATEST challenge, so its record clears.
@@ -1052,9 +1050,8 @@ pub mod pool_program {
             // and replay protection, never a payout-time waiver. A stand
             // slashes nothing and names no victim, so those fields are cleared.
             Ruling::RootStands => {
-                // R12: preserve a fresh claim grace by extending ONLY the lapse.
-                // The open challenge's scratch field carries the previous total;
-                // adding this pending interval makes repeated stands cumulative.
+                // R12: accumulate the pending interval in its own field. The
+                // challenge timestamp and posting-time pause snapshot stay intact.
                 let ruling_slot =
                     i64::try_from(Clock::get()?.slot).map_err(|_| PoolError::Overflow)?;
                 require!(root.challenged_at > 0, PoolError::Overflow);
@@ -1062,15 +1059,10 @@ pub mod pool_program {
                     .checked_sub(root.challenged_at)
                     .ok_or(PoolError::Overflow)?;
                 require!(pending >= 0, PoolError::Overflow);
-                let previous = i64::try_from(root.ruled_slash).map_err(|_| PoolError::Overflow)?;
-                let extension = previous.checked_add(pending).ok_or(PoolError::Overflow)?;
-                root.paused_before = root
-                    .paused_before
-                    .checked_sub(pending)
+                root.lapse_extension = root
+                    .lapse_extension
+                    .checked_add(pending)
                     .ok_or(PoolError::Overflow)?;
-                // Positive `extension + 1` distinguishes a same-slot ruling from
-                // never challenged; the one-clock reader decodes it by helper.
-                root.challenged_at = extension.checked_add(1).ok_or(PoolError::Overflow)?;
                 // R10: each stands ruling is one round; the challenge gate caps
                 // this at three. No marker, payer or system account is involved.
                 root.ruled_rounds = root
@@ -1182,13 +1174,11 @@ pub mod pool_program {
         );
 
         let now = i64::try_from(Clock::get()?.slot).map_err(|_| PoolError::Overflow)?;
-        // R12 extends the LAPSE alone: the shared window excludes the encoded
-        // extension, then expiry adds every stands ruling's pending slots back
-        // after CLAIM_GRACE_SLOTS. Claims and challenges never inherit this fuse.
-        let extension = stands_lapse_extension(root)?;
+        // R12 extends the LAPSE alone: expiry adds the dedicated cumulative
+        // field after CLAIM_GRACE_SLOTS. Claims and challenges never read it.
         let lapse_at = effective_window_end(&ctx.accounts.pool, root, now)?
             .checked_add(CLAIM_GRACE_SLOTS)
-            .and_then(|lapse| lapse.checked_add(extension))
+            .and_then(|lapse| lapse.checked_add(root.lapse_extension))
             .ok_or(PoolError::Overflow)?;
         require!(now >= lapse_at, PoolError::ChallengeWindowOpen);
 
@@ -1335,6 +1325,7 @@ pub mod pool_program {
                         paused_before: 0,
                         ruled_rounds: 0,
                         challenged_at: 0,
+                        lapse_extension: 0,
                     };
                     // Migration and every later reader validate through the one
                     // R11 clock, with this call's slot and zero pause history.
@@ -1414,9 +1405,9 @@ pub mod pool_program {
             .checked_add(live_delta)
             .ok_or(PoolError::Overflow)?;
 
-        // Preserve each legacy prefix and append leaf_count, the signed pause
-        // baseline, ruled_rounds and challenged_at. Final roots are not resized
-        // or serialized, which keeps their lamports and every byte untouched.
+        // Preserve each legacy prefix and append leaf_count, the pause snapshot,
+        // ruled_rounds, challenged_at and lapse_extension. Final roots are not
+        // resized or serialized, keeping their lamports and every byte untouched.
         for (account, leaf_count) in ctx.remaining_accounts.iter().zip(leaf_counts.iter()) {
             if account.data_len() != LEGACY_ROOT_LEN {
                 continue;

@@ -3778,6 +3778,7 @@ fn new_root_bytes(
         paused_before: 0,
         ruled_rounds: 0,
         challenged_at: 0,
+        lapse_extension: 0,
     };
     let mut out = <pool::SettlementRoot as Discriminator>::DISCRIMINATOR.to_vec();
     out.extend(borsh::to_vec(&value).expect("a root serializes"));
@@ -4737,7 +4738,7 @@ const ANCHOR_CONSTRAINT_HAS_ONE: u32 = 2001;
 /// Final account sizes after D2: Pool and SettlementRoot, discriminators
 /// included (mirrors of the doctrine file's constants).
 const C3_FINAL_POOL_LEN: usize = 274;
-const C3_FINAL_ROOT_LEN: usize = 240;
+const C3_FINAL_ROOT_LEN: usize = 248;
 /// Legacy (devnet-v1) sizes the migration starts from.
 const C3_LEGACY_POOL_LEN: usize = 234;
 const C3_LEGACY_ROOT_LEN: usize = 219;
@@ -4901,6 +4902,7 @@ async fn c3_legacy_state(f: &mut F, roots: &[C3LegacyRoot]) -> Vec<Pubkey> {
             paused_before: 0,
             ruled_rounds: 0,
             challenged_at: 0,
+            lapse_extension: 0,
         };
         let mut bytes = <pool::SettlementRoot as Discriminator>::DISCRIMINATOR.to_vec();
         bytes.extend(borsh::to_vec(&final_layout).expect("a root serializes"));

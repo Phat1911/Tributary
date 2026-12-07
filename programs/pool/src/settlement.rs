@@ -223,9 +223,6 @@ pub struct SettlementRoot {
     /// verified: the chain cannot read the books, the multisig reads them.
     pub evidence: [u8; 32],
     /// The exact slash the multisig ruled (0 until a `RootFalse` ruling).
-    /// While a previously upheld root is challenged again, this temporarily
-    /// carries R12's prior lapse extension so the next stands ruling accumulates
-    /// it; stands restores zero and a false ruling replaces it with the slash.
     pub ruled_slash: u64,
     /// Whom the ruled slash pays (default pubkey until ruled).
     pub victim: Pubkey,
@@ -243,19 +240,18 @@ pub struct SettlementRoot {
     /// high-bit aliases and odd-tree self-pairing from creating phantom leaves.
     /// Appended after every legacy field so existing read-back offsets stay put.
     pub leaf_count: u32,
-    /// Signed active-time baseline: the pool-wide paused-slot total at posting,
-    /// decreased by every stands ruling's pending slots. Together with the
-    /// extension decoded from `challenged_at`, this stores R12 without growing
-    /// the 240-byte root and without extending the challenge/claim window.
+    /// Pool-wide paused-slot total when this root was posted. It never changes:
+    /// subtracting the snapshot from the pool total excludes pauses before posting.
     pub paused_before: i64,
     /// Stands rulings accepted so far. Every ruling increments this checked
     /// counter; at three the root is final and no new dispute may open (R10).
     pub ruled_rounds: u8,
-    /// While challenged, the actual slot that challenge landed. After a stands
-    /// ruling, cumulative R12 lapse extension plus one (positive even for a
-    /// same-slot ruling); zero before the first challenge. This dual encoding
-    /// keeps the root at 240 bytes and makes every extension cumulative.
+    /// Slot in which the latest challenge landed, or zero before the first one.
+    /// A stands ruling leaves this timestamp unchanged.
     pub challenged_at: i64,
+    /// Total slots challenges spent pending before stands rulings. Each ruling
+    /// adds `ruling_slot - challenged_at`; expiry adds this field after grace (R12).
+    pub lapse_extension: i64,
 }
 
 /// Proof that leaf `leaf_index` of one root has been paid. Created by `claim`
@@ -326,30 +322,14 @@ pub(crate) struct LegacySettlementRootV1 {
     pub bump: u8,
 }
 
-/// Decode the cumulative R12 extension after a stands ruling. `+1` keeps a
-/// same-slot ruling distinguishable from a never-challenged root; an unanswered
-/// re-challenge has no active extension until its own ruling completes.
-pub fn stands_lapse_extension(root: &SettlementRoot) -> Result<i64> {
-    if root.ruled_rounds == 0 || !root.stands_ruled {
-        return Ok(0);
-    }
-    require!(root.challenged_at > 0, PoolError::Overflow);
-    root.challenged_at
-        .checked_sub(1)
-        .ok_or_else(|| PoolError::Overflow.into())
-}
-
 /// Compute the one settlement clock used by challenge, claim, expiry and
 /// migration: posting time plus completed and in-progress pauses after posting.
-/// The signed baseline includes R12, which this window-only reader subtracts;
-/// expiry adds that extension back AFTER the claim grace, never to claim time.
+/// R12's independent `lapse_extension` is deliberately absent from this window.
 /// Every step is checked because slot arithmetic must fail closed, never wrap.
 pub fn effective_window_end(pool: &Pool, root: &SettlementRoot, now: i64) -> Result<i64> {
-    let extension = stands_lapse_extension(root)?;
     let paused_after_posting = pool
         .total_paused_slots
         .checked_sub(root.paused_before)
-        .and_then(|paused| paused.checked_sub(extension))
         .ok_or(PoolError::Overflow)?;
     // R11: an open pause ages no root. Count its elapsed slots in the same
     // function as completed pauses instead of letting each reader improvise.

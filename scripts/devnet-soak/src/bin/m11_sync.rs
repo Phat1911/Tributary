@@ -541,6 +541,8 @@ async fn settle_verify(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error:
     let ruled_rounds = r.data[231];
     let challenged_at =
         i64::from_le_bytes(r.data[232..240].try_into().expect("challenged_at"));
+    let lapse_extension =
+        i64::from_le_bytes(r.data[240..248].try_into().expect("lapse_extension"));
     let status_name = match status {
         0 => "Active",
         1 => "Challenged",
@@ -555,7 +557,7 @@ async fn settle_verify(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error:
     println!("[m11-sync]   merkle_root=0x{}", hex32(&merkle));
     println!("[m11-sync]   total_payout={total} paid_out={paid_out} bond_snapshot={bond}");
     println!(
-        "[m11-sync]   leaf_count={leaf_count} paused_before={paused_before} ruled_rounds={ruled_rounds} challenged_at={challenged_at}"
+        "[m11-sync]   leaf_count={leaf_count} paused_before={paused_before} ruled_rounds={ruled_rounds} challenged_at={challenged_at} lapse_extension={lapse_extension}"
     );
     println!(
         "[m11-sync]   stands_ruled={stands_ruled} challenger={challenger} evidence=0x{}",
