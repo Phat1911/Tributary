@@ -198,12 +198,6 @@ pub mod addrs {
     }
 
     /// A ruled-challenger marker: `[SEED_RULED, root, challenger]` (R9).
-    ///
-    /// R10 (A-085) DROPS this account from the program: nothing derives or
-    /// creates it any more. The helper stays ONLY because the untouched
-    /// `m11_audit_c.rs` and the doctrine suite's legacy R9 wrapper still name
-    /// the address; Session D4 removes `SEED_RULED` from the program and this
-    /// helper with it.
     pub fn ruled(root: &Pubkey, challenger: &Pubkey) -> Pubkey {
         Pubkey::find_program_address(
             &[pool::SEED_RULED, root.as_ref(), challenger.as_ref()],
@@ -1415,10 +1409,6 @@ pub mod ixs {
     }
 
     /// `challenge(window, evidence)` — signer: ANY key (SPEC §10).
-    ///
-    /// R10 (A-085) account list — FOUR accounts: pool, challenger, root,
-    /// clock. The R9 readonly marker account is GONE: a challenge creates
-    /// nothing and names no account but the root it freezes.
     pub fn challenge(
         pool: &Pubkey,
         challenger: &Pubkey,
@@ -1434,20 +1424,14 @@ pub mod ixs {
                 AccountMeta::new_readonly(*challenger, true),
                 AccountMeta::new(*settlement_root, false),
                 AccountMeta::new_readonly(CLOCK_SYSVAR, false),
+                AccountMeta::new_readonly(addrs::ruled(settlement_root, challenger), false),
             ],
         )
     }
 
     /// `resolve_challenge(window, ruling)` — signer: the admin (multisig).
-    ///
-    /// R10 (A-085) account list — FIVE accounts: pool, admin, root, bond and
-    /// R6's readonly victim-owned pool-USDC proof. The R9 marker, the separate
-    /// rent payer and the system program are GONE: a ruling creates no account.
-    ///
-    /// `_challenger` and `_payer` remain in the SIGNATURE only so the untouched
-    /// `m11_audit_c.rs` still compiles (its call sites pass them positionally);
-    /// they contribute no account meta. Session D4 may drop the two parameters
-    /// when it is authorized to touch the audit file's call sites.
+    /// R9 appends the recorded challenger's writable marker, a rent payer and
+    /// the system program after R6's readonly victim-owned pool-USDC proof.
     #[allow(clippy::too_many_arguments)]
     pub fn resolve_challenge(
         pool: &Pubkey,
@@ -1455,8 +1439,8 @@ pub mod ixs {
         settlement_root: &Pubkey,
         bond: &Pubkey,
         victim_token_account: &Pubkey,
-        _challenger: &Pubkey,
-        _payer: &Pubkey,
+        challenger: &Pubkey,
+        payer: &Pubkey,
         window: u64,
         ruling: Ruling<'_>,
     ) -> Instruction {
@@ -1470,6 +1454,9 @@ pub mod ixs {
                 AccountMeta::new(*settlement_root, false),
                 AccountMeta::new_readonly(*bond, false),
                 AccountMeta::new_readonly(*victim_token_account, false),
+                AccountMeta::new(addrs::ruled(settlement_root, challenger), false),
+                AccountMeta::new(*payer, true),
+                AccountMeta::new_readonly(solana_system_interface::program::ID, false),
             ],
         )
     }
