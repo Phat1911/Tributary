@@ -1429,7 +1429,13 @@ pub mod pool_program {
             data[LEGACY_ROOT_LEN..LEGACY_ROOT_LEN + 4].copy_from_slice(&leaf_count.to_le_bytes());
             data[LEGACY_ROOT_LEN + 4..LEGACY_ROOT_LEN + 12].copy_from_slice(&0i64.to_le_bytes());
             data[231] = 0;
-            data[232..8 + SettlementRoot::INIT_SPACE].fill(0);
+            let migrated_challenged_at = if data[88] == RootStatus::Challenged as u8 {
+                now
+            } else {
+                0
+            };
+            data[232..240].copy_from_slice(&migrated_challenged_at.to_le_bytes());
+            data[240..8 + SettlementRoot::INIT_SPACE].fill(0);
         }
         if pool_is_legacy {
             realloc_with_rent(
