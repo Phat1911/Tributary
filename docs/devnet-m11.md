@@ -508,3 +508,78 @@ no ops-tool code — and agreed on every number.
    `claim_slashed` are the three new step commands.
 3. The stale approved-but-unexecuted proposals 7 and 8 remain on the
    multisig, unchanged (lesson 3 still holds: the live index skips them).
+
+## Part 4 — the frozen design reaches simulation, not upgrade (M11-E, 2026-12-08)
+
+Status: **STOPPED BEFORE PROPOSAL 14 — DEVNET STATE UNMIGRATED.** The
+required atomic shape is not executable on Solana: after instruction 0's
+`Upgrade` succeeds, instruction 1's call to the program fails with
+`UnsupportedProgramId` / `Program is not deployed`. An upgraded program is not
+callable later in the same transaction and slot. No proposal was created, no
+multi-leaf root was posted, and the three legacy accounts remain 219 bytes.
+
+### 29. Re-run preflight (read-only)
+
+- Multisig `transaction_index = 13` at slot **530,711,083**, so proposal 14 is
+  next; both recorded members and threshold 2 are unchanged.
+- Vault = **5,000,000,000 lamports** at slot **530,711,103**; extension payer
+  (the deploy key) = **7,475,979,804 lamports** at slot **530,711,104**.
+- ProgramData = **414,317 B** (area 414,272 B) at slot **530,711,091**;
+  authority is still the vault. Pool = 234 B, unpaused, admin/backend unchanged
+  at slot **530,711,096**. Escrow = **150,960** and bond = **99,040** micro-USDC
+  at slots **530,711,105** and **530,711,107**.
+- Enumeration at slots **530,711,097–530,711,101** returned exactly the three
+  recorded 219-byte roots and no unknown account. Their computed post-migration
+  counters are `reserved_by_roots = 0`, `pending_slash = 0`, `live_declared = 0`.
+
+### 30. Gate 0 and the artifact
+
+Anchor CLI 1.2.2 was installed only under `target/`. It requires `--out` (not
+`--out-file`), a one-member Anchor workspace declaration and the `idl-build`
+feature. The regenerated IDL is structurally identical to the hand-adjusted
+file: 17 instructions, five account types, 16 events and 27 errors. Ignoring
+metadata, its only change removes the stale R12 scratch-encoding text from the
+`SettlementRoot.ruled_slash` documentation. The CLI installation and duplicate
+IDL were deleted afterwards (**33,595,446 bytes reclaimed**).
+
+The rebuilt ELF is **457,760 B**, SHA-256
+`f30adef9ab7768b5c460a3dfe7b05a7c500e1344d86f40ae9199d5a7fd9c6350`.
+The buffer's body matches it byte for byte.
+
+| Step | Signature | Slot | Read-back |
+|---|---|---:|---|
+| buffer authority → vault | [`54KykjoX…`](https://explorer.solana.com/tx/54KykjoXUKRDVjeZdMNtnnSMoLPavn5imyU5545UsdNYZ4niE2NBThEhzCfSdDmBhKyEsRdgxFeNQTvRrRiLgmsa?cluster=devnet) | 530,721,777 | buffer `216JYYwPP1fq2N9A2LFSSDALsJuDd6qdN8GEpHfRdKoQ`, 457,797 B, authority = vault |
+| ProgramData +65,536 B | [`3drETPiX…`](https://explorer.solana.com/tx/3drETPiXbREi2wj1s1wXy4aUozgfvWTK35jKetQnhjd956FYmY6268xbVJBkxn53pvurqrv4abRW9nSsH1mzk3Dy?cluster=devnet) | 530,721,935 | ProgramData = **479,853 B**; program area = **479,808 B** |
+
+### 31. The required simulation, and why creation stopped
+
+The exact vault-paid legacy transaction carried `[Upgrade, migrate_v1]` with
+all three roots and one leaf per root. `simulateTransaction` returned:
+
+```text
+Program BPFLoaderUpgradeab1e11111111111111111111111 invoke [1]
+Upgraded program 9pEmyxftdRUZV2iw6ZzCNgZz9QygG53i7APNaWcEHvjX
+Program BPFLoaderUpgradeab1e11111111111111111111111 success
+Program 9pEmyxftdRUZV2iw6ZzCNgZz9QygG53i7APNaWcEHvjX invoke [1]
+Program is not deployed
+Program 9pEmyxftdRUZV2iw6ZzCNgZz9QygG53i7APNaWcEHvjX failed: Unsupported program id
+InstructionError(1, UnsupportedProgramId), units_consumed=2370
+```
+
+The ops command therefore stopped before `vault_transaction_create` or
+`proposal_create`. Proposal 15 and every money-moving multi-leaf step were left
+untouched. At slot **530,728,919** the multisig index was still **13**; at slots
+**530,728,912–530,728,913** the Pool was still 234 B and ProgramData's last
+deployment slot was 530,721,935 (the extension, not the fixed ELF).
+
+A different deployment order needs a director/founder ruling. One possible
+route is separate upgrade and immediate migration proposals; the original
+single-transaction atomicity requirement was NOT weakened or bypassed here.
+
+### 32. What the verifier should click
+
+1. **Buffer authority** `54KykjoX…`: `setAuthority` on the BPF upgradeable
+   loader, with the vault as authority; the buffer body hash above is the ELF.
+2. **Extension** `3drETPiX…`: `extendProgram` by 65,536 B, not an upgrade.
+3. **Pool and roots on devnet:** Pool remains 234 B and all three roots 219 B;
+   no `AccountsMigrated` event exists and no proposal-14 signature exists.

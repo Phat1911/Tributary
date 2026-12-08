@@ -429,5 +429,129 @@
       "last_deployed_slot": 527064271,
       "cross_checked_with_raw_rpc_json": true
     }
+  },
+  "upgrade_and_migration": {
+    "status": "BLOCKED_BEFORE_PROPOSAL_14_UNSUPPORTED_PROGRAM_ID_IN_SAME_TRANSACTION",
+    "date": "2026-12-08",
+    "branch": "m11/devnet-upgrade",
+    "preflight_rerun": {
+      "multisig_slot": 530711083,
+      "multisig_transaction_index": 13,
+      "next_proposal_index": 14,
+      "vault_lamports": 5000000000,
+      "vault_slot": 530711103,
+      "extension_payer": "4N2nTJ8WWwDKVoULt9bymaB6XsrB7HP973y8Ebw6tQhV",
+      "extension_payer_lamports": 7475979804,
+      "extension_payer_slot": 530711104,
+      "program_data_space_bytes": 414317,
+      "program_data_program_area_bytes": 414272,
+      "program_data_slot": 530711091,
+      "pool_data_bytes": 234,
+      "pool_paused": false,
+      "pool_slot": 530711096,
+      "escrow_micro_usdc": 150960,
+      "escrow_slot": 530711105,
+      "bond_vault_micro_usdc": 99040,
+      "bond_vault_slot": 530711107,
+      "enumeration_slot_before": 530711097,
+      "enumeration_slot_after": 530711101,
+      "enumerated_roots": [
+        {
+          "address": "AyNb6DyMCo2j82X5adbJnAPHknt98Kr6L9iSguhzQJyQ",
+          "window": 1795831842,
+          "status": "Active",
+          "total_payout": 149040,
+          "paid_out": 149040,
+          "ruled_slash": 0,
+          "posted_at": 527077535,
+          "leaf_count": 1
+        },
+        {
+          "address": "HNVozXXxMsheuDSZEgSYL5J84mBAczqjGpNpPXME9VGt",
+          "window": 1795831843,
+          "status": "Active",
+          "total_payout": 100000,
+          "paid_out": 100000,
+          "ruled_slash": 0,
+          "posted_at": 527099690,
+          "leaf_count": 1
+        },
+        {
+          "address": "6491XukKY4bzCr6FcPmCF5SStW5VAZGzgHRRypZH4Dr7",
+          "window": 1795831844,
+          "status": "Slashed",
+          "total_payout": 100000,
+          "paid_out": 0,
+          "ruled_slash": 50000,
+          "posted_at": 527191516,
+          "leaf_count": 1
+        }
+      ],
+      "expected_counters_after_migration": {
+        "reserved_by_roots": 0,
+        "pending_slash": 0,
+        "live_declared": 0
+      }
+    },
+    "gate0": {
+      "anchor_cli": "1.2.2",
+      "structural_match": true,
+      "instruction_count": 17,
+      "account_type_count": 5,
+      "event_count": 16,
+      "error_count": 27,
+      "only_non_metadata_difference": "SettlementRoot.ruled_slash stale R12 scratch-encoding docs removed",
+      "cli_and_duplicate_idl_bytes_reclaimed": 33595446
+    },
+    "program": {
+      "elf_path": "target/deploy/pool.so",
+      "elf_bytes": 457760,
+      "elf_sha256": "f30adef9ab7768b5c460a3dfe7b05a7c500e1344d86f40ae9199d5a7fd9c6350"
+    },
+    "buffer": {
+      "address": "216JYYwPP1fq2N9A2LFSSDALsJuDd6qdN8GEpHfRdKoQ",
+      "keypair_path": "target/m11-keys/buffer-m11e.json",
+      "data_bytes": 457797,
+      "body_matches_elf": true,
+      "authority": "BhLQqw5rkr3otQoXvJSRjiaNHTgdcgXVkqXv8mwEhhJq",
+      "authority_set_sig": "54KykjoXUKRDVjeZdMNtnnSMoLPavn5imyU5545UsdNYZ4niE2NBThEhzCfSdDmBhKyEsRdgxFeNQTvRrRiLgmsa",
+      "authority_set_slot": 530721777
+    },
+    "extend": {
+      "additional_bytes": 65536,
+      "sig": "3drETPiXbREi2wj1s1wXy4aUozgfvWTK35jKetQnhjd956FYmY6268xbVJBkxn53pvurqrv4abRW9nSsH1mzk3Dy",
+      "slot": 530721935,
+      "program_data_space_bytes_after": 479853,
+      "program_data_program_area_bytes_after": 479808,
+      "paid_by": "4N2nTJ8WWwDKVoULt9bymaB6XsrB7HP973y8Ebw6tQhV"
+    },
+    "proposal_14_simulation": {
+      "created": false,
+      "instructions": [
+        "Upgrade",
+        "migrate_v1"
+      ],
+      "admin_and_realloc_payer": "BhLQqw5rkr3otQoXvJSRjiaNHTgdcgXVkqXv8mwEhhJq",
+      "error": "InstructionError(1, UnsupportedProgramId)",
+      "program_log": "Program is not deployed",
+      "units_consumed": 2370,
+      "reason": "An upgraded program is not callable later in the same transaction and slot; proposal 14 was not created"
+    },
+    "state_after_stop": {
+      "multisig_slot": 530728919,
+      "multisig_transaction_index": 13,
+      "pool_slot": 530728912,
+      "pool_data_bytes": 234,
+      "legacy_root_count_at_219_bytes": 3,
+      "program_data_slot": 530728913,
+      "last_deployed_slot": 530721935,
+      "migration_executed": false
+    }
+  },
+  "multi_leaf": {
+    "status": "NOT_RUN",
+    "reason": "Proposal 14 simulation failed; no three-leaf root, claims or A-068 refusal was attempted",
+    "depositor_a": "4BeYxngV6tpSBR8QZbeYrFdxdreUWqd3CLoGnCmtH2Fb",
+    "depositor_b": "RR9BpvccvHausfgstAjdHM6DJQZhvAo2VEU8ERXHdeq"
   }
 }
