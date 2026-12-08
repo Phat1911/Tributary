@@ -4,6 +4,7 @@
 
 ## Current state
 
+- **M11-E / U1: DONE ON DEVNET UNDER R15 (2026-12-08, release-engineering session; model Kimi K3.1-Pro).** Proposal 14 upgraded alone at slot 530,814,831; proposal 15 migrated at 530,815,097 after a successful 0/0/0 simulation; Pool/three roots now read 274/248 B. The first three-leaf root (window 1796731218) paid two different depositors through direct and assisted doors, proposal 16 ruled its challenge stands, and phantom index 3 landed `InvalidProof` 6013 at slot 530,816,056. The 266-slot fail-closed window and mainnet runbook are recorded in `docs/devnet-m11.md` Parts 4–5; machine evidence is in `deploy/devnet-m11.json`. A-091 is fixed by R15.
 - **ROUND THREE MERGED TO MAIN (2026-12-08, director merge chore).** The four reverts of the mistaken 2026-12-07 push were reverted, m11/fix3 (D4, D4b, D4c) and m11/audit-c4 (C4) were merged, the A-090 PoC was retired with its mapping to sentence 38, CI's push trigger is main only. Doctrine 38/38; the audit file green with 23 ignored. The design is frozen after C4: the next change to the settlement program is the devnet migration and upgrade, in their own session.
 - **SUPPLY CHAIN (2026-12-07, director chore):** `serde_json` 1.0.154 → 1.0.157 in `Cargo.lock` for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (both reachable: the gateway parses untrusted JSON). Justification (workflow step 10): a patch release inside the same minor, no API change, no new dependency; adopted because the advisory is live and the crates are production. AUDIT A-089. Branches cut before this commit (m11/fix3, m11/fix3-suite) carry the old lock; their Supply-chain job reads red until they take main's lock at merge.
 - **M11-C4: THE THIRD ROUND RE-ATTACKED on `m11/audit-c4` (2026-12-07/08, doctrine-suite Session C; model GLM 5.4).** The D4/D4b fixes hold: R10's rounds, the one clock, R12's field, R13's release, the migration, the events and the original surfaces A–L and W–AD came back clean (nine `clean_c4_*` checks; the 22 ignored PoCs red at their exploit steps; 22/22 mappings verified; the IDL a structural match; both ops clients compile `--locked`). **One PoC-backed finding: A-090 MED** (a legacy `Challenged` root loses its STANDS ruling in `migrate_v1` — `challenged_at = 0` against a positive-only guard — so an honest root that is pending at upgrade time can only be ruled FALSE; devnet has no pending challenge today). **The freeze sentence is NOT issued: A-090 blocks it until the founder rules** — fix it, or accept it with the runbook line "rule every pending challenge before the upgrade". Doctrine 37/37; audit file 32 green / 22 ignored; full pool 111 green / 22 ignored. CI verdict of the pushed head: see the session report.
@@ -68,6 +69,36 @@
 | M12–M14 | pending | V3 — Operator network |
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
+
+### 2026-12-08 — M11-E / U1 under R15: fixed program migrated; first multi-leaf root paid
+
+**Ruling and fail-closed window.** R15 replaced the impossible same-transaction shape (A-091) with upgrade-only proposal 14 and migration proposal 15, executed back to back. Upgrade execute `2yHPwSuA…` @530,814,831; migration execute `3Q8pBNDx…` @530,815,097. Between the 266 slots, old-size accounts under the new program made every ordinary instruction `AccountDidNotDeserialize`; escrow/bond stayed 150,960/99,040. The runbook requires both proposals created and approved in advance for mainnet, then executed back to back at a quiet time.
+
+**Upgrade/migration.** ProgramData reads 457,805 B (457,760-byte ELF +45), last deployed slot 530,814,831, authority still the vault. Migration simulation succeeded at 20,782 CU and emitted `AccountsMigrated 3/0/0/0` before proposal 15 was created. Post-execution: Pool 274 B, every legacy root 248 B with challenged_at 0, counters 0/0/0, authorities/pause and token balances unchanged.
+
+**First multi-leaf root.** Window 1796731218, root `B9X4EPwz…`, three 100,000-micro-USDC leaves for A, B and the operator; Merkle root `0xdddead…2f85`. Prepay `HBvCfdbh…` @530,815,245; bond top-up `5m9EFULQ…` @530,815,384 (bond 399,040); post `5nvQtsU2…` @530,815,580. Rogue challenge `5qGtDxTc…` landed 45 slots after posting; proposal 16's stands shape simulated at 11,250 CU before create, then executed `jm7avP5V…` @530,815,786. Direct A claim `3gUGaMLn…` @530,815,893 and assisted B claim `2byK12Kz…` @530,815,940 each paid exactly 100,000. Final: paid_out 200,000, escrow 250,960, A/B 100,000 each, ruled_rounds 1, challenged_at 530,815,625, lapse_extension 161.
+
+**A-068 receipt.** Leaf 0's content/proof at phantom index 3 first simulated `Custom(6013)`, then landed `3bbxZUW1…` @530,816,056 as `InvalidProof` / `0x177d`; marker absent, paid_out/escrow/A unchanged. The README's pre-fix paragraph is replaced and the no-multi-leaf rule retired 2026-12-08.
+
+**Verification and site.** All success-path writes were simulated before sending; the intentional failed claim was simulated for its exact refusal before skip-preflight broadcast. No dependency changed in this continuation. Branch CI rides the existing `m11/devnet-upgrade` trigger; the final pushed-head verdict is stated in the session report. Disposable ops build caches are removed at close; keys, toolchains, ELF and small `target/m11e/` logs remain.
+
+**Fast jump.** `scripts/devnet-soak/src/bin/m11_sync.rs` · `docs/devnet-m11.md` Parts 4–5 · `deploy/devnet-m11.json` `upgrade_and_migration`/`multi_leaf` · `README.md` · `AUDIT.md` A-091 · `PLAN.md`.
+
+### 2026-12-08 — M11-E / U1: same-transaction upgrade + migration refused by the runtime
+
+**Scope and outcome.** Branch `m11/devnet-upgrade`, cut from `df52db9` (newer than the required 794a20d floor). The rerun preflight matched every record: index 13 → proposal 14, vault 5,000,000,000 lamports at slot 530,711,103, extension payer 7,475,979,804 at slot 530,711,104, three recorded roots, escrow 150,960 and bond 99,040, expected counters 0/0/0. Gate 0's regenerated IDL is structurally identical; its only non-metadata change removes stale R12 scratch-encoding docs. Buffer `216JYYwPP1fq2N9A2LFSSDALsJuDd6qdN8GEpHfRdKoQ` holds the exact 457,760-byte ELF and has vault authority (`54KykjoX…` @530,721,777). ProgramData was extended +65,536 B (`3drETPiX…` @530,721,935) before the larger upgrade.
+
+**Stop condition.** The exact vault-paid `[Upgrade, migrate_v1]` simulation succeeded at instruction 0 and failed at instruction 1 with `UnsupportedProgramId` / `Program is not deployed` (2,370 CU). An upgraded program cannot be invoked later in that same transaction and slot. Proposal 14 was NOT created; proposal 15 and the multi-leaf flow were not attempted. At slot 530,728,919 the multisig index was still 13; Pool/roots remained 234/219 B. A-091 records the fail-closed deployment-design incompatibility. Any split or different order needs a director/founder ruling; nothing was retried blindly.
+
+**Ops implementation.** `m11_sync` now enumerates all 219-byte roots with explicit Base64/dataSize filtering, refuses unknown/missing/duplicate roots, simulates the vault's inner sequence before proposal creation, wires `expire_root`, and carries the three-leaf tree, direct/assisted claims and phantom-index refusal builders. These commands were compiled and the proposal-14 simulation was exercised; the money-moving multi-leaf commands were not run on chain.
+
+**Dependencies (workflow step 10).** Gate 0's `idl-build` feature adds six compile-time TOML support packages to `Cargo.lock` (`cargo_toml`, `serde_spanned`, `toml`, `toml_datetime`, `toml_writer`, `winnow`), required by Anchor 1.2.2's own feature; no program dependency version moved. `solana-account-decoder =1.18.26` becomes a direct ops dependency solely for explicit Base64 RPC enumeration; it was already in the standalone lock lattice through `solana-client`, whose version is unchanged.
+
+**Verification and CI.** SBF build green in 1m51s; release ops client builds green; buffer body hash independently equals the ELF. Branch CI rides the deliberate `m11/devnet-upgrade` push trigger, as earlier worker branches did. The pushed-head verdict is stated in the session report; local results never substitute for it.
+
+**Site restoration.** Gate 0's CLI installation and duplicate IDL were deleted: **33,595,446 bytes reclaimed**. Small evidence logs remain under `target/m11e/`; keypairs remain unprinted under the two gitignored key directories. No container, volume, network, service or mainnet call was created or touched.
+
+**Fast jump.** `programs/pool/{Anchor.toml,Cargo.toml,idl/pool.json}` · `Cargo.lock` · `scripts/devnet-soak/{Cargo.toml,Cargo.lock,src/bin/m11_sync.rs}` · `.github/workflows/ci.yml` · `docs/devnet-m11.md` Part 4 · `deploy/devnet-m11.json` `upgrade_and_migration` and `multi_leaf` · `AUDIT.md` A-091 · `PLAN.md`.
 
 ### 2026-12-08 — M11-D4c: the A-090 line (R14)
 

@@ -13,6 +13,11 @@ solana_version = "4.1.2"
 seeds = false
 skip-lint = false
 
+[workspace]
+# Anchor 1.2.2 otherwise searches for a nested programs/* directory and finds
+# no program; this crate is itself the complete Anchor workspace.
+members = ["."]
+
 [programs.devnet]
 pool = "9pEmyxftdRUZV2iw6ZzCNgZz9QygG53i7APNaWcEHvjX"
 

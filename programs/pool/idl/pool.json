@@ -3363,10 +3363,7 @@
           {
             "name": "ruled_slash",
             "docs": [
-              "The exact slash the multisig ruled (0 until a `RootFalse` ruling).",
-              "While a previously upheld root is challenged again, this temporarily",
-              "carries R12's prior lapse extension so the next stands ruling accumulates",
-              "it; stands restores zero and a false ruling replaces it with the slash."
+              "The exact slash the multisig ruled (0 until a `RootFalse` ruling)."
             ],
             "type": "u64"
           },

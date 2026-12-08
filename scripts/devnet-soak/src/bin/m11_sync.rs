@@ -47,15 +47,25 @@
 //! https://api.devnet.solana.com), M11_RENTER_WALLET (default the
 //! provisioned custodial renter USDC account from the M8 soak).
 
+#[path = "../../../devnet-m11/src/merkle.rs"]
+mod multi_merkle;
+
+use multi_merkle::{Leaf, Tree};
 use sha2::{Digest, Sha256};
+use solana_account_decoder::UiAccountEncoding;
 use solana_client::nonblocking::rpc_client::RpcClient;
-use solana_client::rpc_config::{RpcSendTransactionConfig, RpcTransactionConfig};
+use solana_client::rpc_config::{
+    RpcAccountInfoConfig, RpcProgramAccountsConfig, RpcSendTransactionConfig,
+    RpcSimulateTransactionConfig, RpcTransactionConfig,
+};
+use solana_client::rpc_filter::RpcFilterType;
 use solana_sdk::bpf_loader_upgradeable;
 use solana_sdk::commitment_config::CommitmentConfig;
 use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::message::Message;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signature, Signer};
+use solana_sdk::system_instruction;
 use solana_sdk::transaction::Transaction;
 use squads_multisig::anchor_lang::AnchorSerialize;
 use squads_multisig::client as squads;
@@ -98,6 +108,12 @@ const EXPECTED_DEPOSITOR_STR: &str = "Ah3TyjuC3agXQcsYty1VpNBWLRg4DkFWkhugsyoGLU
 const CHALLENGE_EVIDENCE_PREIMAGE: &[u8] = b"reviewer-requested challenge, 2026-11-28";
 const CHALLENGE_WINDOW_SLOTS: u64 = 100;
 const WINDOW_MARGIN_SLOTS: u64 = 5;
+const MULTI_LEAF_AMOUNT: u64 = 100_000;
+const MULTI_LEAF_TOTAL: u64 = 3 * MULTI_LEAF_AMOUNT;
+/// The two record files' complete legacy-root cross-check. An enumerated
+/// account outside this set stops the run for a human identification report.
+const RECORDED_MIGRATION_ROOTS: [(u64, u32); 3] =
+    [(1_795_831_842, 1), (1_795_831_843, 1), (1_795_831_844, 1)];
 
 const SEED_POOL: &[u8] = b"pool";
 const SEED_VAULT: &[u8] = b"vault";
@@ -139,6 +155,8 @@ struct Ctx {
     teammate_rotated: Keypair,
     backend: Keypair,
     depositor: Keypair,
+    depositor_a: Keypair,
+    depositor_b: Keypair,
     rogue_upgrader: Keypair,
 }
 
@@ -165,6 +183,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         teammate_rotated: load_key("teammate-rotated")?,
         backend: load_key("backend")?,
         depositor: load_key("depositor")?,
+        depositor_a: load_m11_key("depositor-a")?,
+        depositor_b: load_m11_key("depositor-b")?,
         rogue_upgrader: load_key("rogue-upgrader")?,
     };
     assert_eq!(
@@ -182,6 +202,42 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .nth(2)
                 .ok_or("usage: m11_sync upgrade <buffer_pubkey>")?;
             upgrade(&ctx, Pubkey::from_str(&arg)?).await?;
+        }
+        "proposal-upgrade-migrate" => {
+            let buffer = required_arg(2, "usage: m11_sync proposal-upgrade-migrate <buffer>")?;
+            proposal_upgrade_migrate(&ctx, Pubkey::from_str(&buffer)?).await?;
+        }
+        "proposal-migrate" => proposal_migrate(&ctx).await?,
+        "verify_migration" => verify_migration(&ctx).await?,
+        "expire_root" => {
+            let window = required_arg(2, "usage: m11_sync expire_root <window_u64>")?;
+            let ix = expire_root_ix(&ctx, window.parse()?);
+            let sig = send(&ctx, &[ix], &ctx.deploy.pubkey(), &[&ctx.deploy]).await?;
+            print_confirmed_signature(&ctx, "expire_root", &sig).await?;
+            settle_verify(&ctx, window.parse()?).await?;
+        }
+        "fund_bond" => {
+            let amount = required_arg(2, "usage: m11_sync fund_bond <micro_usdc>")?;
+            fund_bond(&ctx, amount.parse()?).await?;
+        }
+        "fund_depositor_a" => {
+            fund_depositor_a(&ctx).await?;
+        }
+        "post_root_multi" => {
+            let window = required_arg(2, "usage: m11_sync post_root_multi <window_u64>")?;
+            post_root_multi(&ctx, window.parse()?).await?;
+        }
+        "direct_claim_multi" => {
+            let window = required_arg(2, "usage: m11_sync direct_claim_multi <window_u64>")?;
+            claim_multi(&ctx, window.parse()?, 0, true).await?;
+        }
+        "assisted_claim_multi" => {
+            let window = required_arg(2, "usage: m11_sync assisted_claim_multi <window_u64>")?;
+            claim_multi(&ctx, window.parse()?, 1, false).await?;
+        }
+        "refuse_phantom" => {
+            let window = required_arg(2, "usage: m11_sync refuse_phantom <window_u64>")?;
+            refuse_phantom(&ctx, window.parse()?).await?;
         }
         "resume" => resume(&ctx).await?,
         "settle_verify" => {
@@ -376,6 +432,16 @@ async fn print_pool(ctx: &Ctx, pool_pda: &Pubkey) -> Result<(), Box<dyn std::err
         paused,
         acct.data.len()
     );
+    if acct.data.len() == 274 {
+        println!(
+            "[m11-sync]   reserved_by_roots={} pending_slash={} live_declared={} total_paused_slots={} paused_at={}",
+            u64::from_le_bytes(acct.data[234..242].try_into().expect("reserved")),
+            u64::from_le_bytes(acct.data[242..250].try_into().expect("pending")),
+            u64::from_le_bytes(acct.data[250..258].try_into().expect("live")),
+            i64::from_le_bytes(acct.data[258..266].try_into().expect("total paused")),
+            i64::from_le_bytes(acct.data[266..274].try_into().expect("paused at")),
+        );
+    }
     Ok(())
 }
 
@@ -421,11 +487,336 @@ async fn upgrade(ctx: &Ctx, buffer: Pubkey) -> Result<(), Box<dyn std::error::Er
         &ctx.deploy.pubkey(), // spill: leftover buffer lamports return to the deploy key
     );
     let ms_state = squads::get_multisig(&ctx.rpc, &ctx.ms).await?;
-    let idx = propose_approve_execute(ctx, &ms_state, upgrade_ix, "M11 program upgrade via 2-of-2")
-        .await?;
+    if ms_state.transaction_index != 13 {
+        return Err(format!(
+            "live transaction index {} no longer yields proposal 14 — STOP",
+            ms_state.transaction_index
+        )
+        .into());
+    }
+    let idx = propose_approve_execute(
+        ctx,
+        &ms_state,
+        upgrade_ix,
+        "M11-E R15 upgrade alone via 2-of-2",
+    )
+    .await?;
+    if idx != 14 {
+        return Err(format!("executed unexpected proposal index {idx}").into());
+    }
     let slot_after = ctx.rpc.get_slot().await?;
     println!("[m11-sync] UPGRADE executed at proposal index {idx}; slot_before={slot_before} slot_after={slot_after}");
     preflight(ctx).await?;
+    Ok(())
+}
+
+/// One decoded legacy SettlementRoot. Only fields needed for the migration
+/// cross-check are retained; every account is still validated in full shape.
+struct LegacyRoot {
+    address: Pubkey,
+    window: u64,
+    status: u8,
+    total: u64,
+    paid_out: u64,
+    ruled_slash: u64,
+    posted_at: i64,
+}
+
+/// Enumerate the authority for A-087: every program-owned 219-byte root. The
+/// record files are only a cross-check, so an unknown or missing root stops.
+async fn enumerate_migration_roots(
+    ctx: &Ctx,
+) -> Result<Vec<(u64, u32)>, Box<dyn std::error::Error>> {
+    let accounts = ctx
+        .rpc
+        .get_program_accounts_with_config(
+            &ctx.pool,
+            RpcProgramAccountsConfig {
+                filters: Some(vec![RpcFilterType::DataSize(219)]),
+                account_config: RpcAccountInfoConfig {
+                    encoding: Some(UiAccountEncoding::Base64),
+                    commitment: Some(CommitmentConfig::confirmed()),
+                    ..RpcAccountInfoConfig::default()
+                },
+                ..RpcProgramAccountsConfig::default()
+            },
+        )
+        .await?;
+    let expected_disc = [65, 90, 132, 149, 175, 144, 176, 202];
+    let mut decoded = Vec::new();
+    for (address, account) in accounts {
+        if account.owner != ctx.pool
+            || account.data.len() != 219
+            || account.data[..8] != expected_disc
+        {
+            return Err(format!("legacy enumeration returned an invalid account {address}").into());
+        }
+        let root = LegacyRoot {
+            address,
+            window: u64::from_le_bytes(account.data[40..48].try_into()?),
+            status: account.data[88],
+            total: u64::from_le_bytes(account.data[80..88].try_into()?),
+            paid_out: u64::from_le_bytes(account.data[210..218].try_into()?),
+            ruled_slash: u64::from_le_bytes(account.data[169..177].try_into()?),
+            posted_at: i64::from_le_bytes(account.data[89..97].try_into()?),
+        };
+        if root_address(ctx, root.window) != root.address {
+            return Err(format!("root {} has the wrong PDA for its window", root.address).into());
+        }
+        decoded.push(root);
+    }
+    decoded.sort_by_key(|root| root.window);
+    if decoded.len() != RECORDED_MIGRATION_ROOTS.len() {
+        return Err(format!(
+            "legacy root count {} differs from the records' {} — STOP for identification",
+            decoded.len(),
+            RECORDED_MIGRATION_ROOTS.len()
+        )
+        .into());
+    }
+    for root in &decoded {
+        let Some((_, leaf_count)) = RECORDED_MIGRATION_ROOTS
+            .iter()
+            .find(|(window, _)| *window == root.window)
+        else {
+            return Err(format!(
+                "UNRECORDED ROOT {} window={} status={} total={} paid_out={} ruled_slash={} posted_at={} — identify before migration",
+                root.address,
+                root.window,
+                root.status,
+                root.total,
+                root.paid_out,
+                root.ruled_slash,
+                root.posted_at
+            )
+            .into());
+        };
+        println!(
+            "[m11-sync] legacy root {} window={} status={} total={} paid_out={} ruled_slash={} posted_at={} leaf_count={leaf_count}",
+            root.address, root.window, root.status, root.total, root.paid_out, root.ruled_slash, root.posted_at
+        );
+    }
+    for (window, _) in RECORDED_MIGRATION_ROOTS {
+        if !decoded.iter().any(|root| root.window == window) {
+            return Err(
+                format!("recorded root window {window} is missing from enumeration").into(),
+            );
+        }
+    }
+    Ok(decoded
+        .into_iter()
+        .map(|root| {
+            let count = RECORDED_MIGRATION_ROOTS
+                .iter()
+                .find(|(window, _)| *window == root.window)
+                .expect("checked above")
+                .1;
+            (root.window, count)
+        })
+        .collect())
+}
+
+/// Simulate the exact vault-paid instruction sequence with signature
+/// verification disabled: the vault PDA cannot sign locally, while Squads
+/// supplies its signer privilege during the real execute. This proves the
+/// atomic inner transaction before any proposal account is created.
+async fn simulate_vault_transaction(
+    ctx: &Ctx,
+    instructions: &[Instruction],
+    label: &str,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let tx = Transaction::new_unsigned(Message::new(instructions, Some(&ctx.vault)));
+    let sim = ctx
+        .rpc
+        .simulate_transaction_with_config(
+            &tx,
+            RpcSimulateTransactionConfig {
+                sig_verify: false,
+                replace_recent_blockhash: true,
+                commitment: Some(CommitmentConfig::confirmed()),
+                ..RpcSimulateTransactionConfig::default()
+            },
+        )
+        .await?;
+    println!(
+        "[m11-sync] {label} inner simulation: err={:?} units_consumed={:?}",
+        sim.value.err, sim.value.units_consumed
+    );
+    let logs = sim.value.logs.clone().unwrap_or_default();
+    for line in &logs {
+        println!("[m11-sync]   inner sim log: {line}");
+    }
+    if let Some(err) = sim.value.err {
+        return Err(format!("{label} inner simulation failed: {err:?}").into());
+    }
+    Ok(logs)
+}
+
+/// Proposal 14: one atomic vault transaction containing the loader upgrade,
+/// then migrate_v1 over every enumerated legacy root, with the vault as both
+/// admin and realloc-rent payer. Nothing is proposed before simulation wins.
+async fn proposal_upgrade_migrate(
+    ctx: &Ctx,
+    buffer: Pubkey,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let buf = ctx.rpc.get_account(&buffer).await?;
+    if buf.owner != bpf_loader_upgradeable::id() || buf.data.len() < 37 {
+        return Err("buffer is not a valid upgradeable-loader buffer".into());
+    }
+    let authority = Pubkey::new_from_array(buf.data[5..37].try_into()?);
+    if authority != ctx.vault {
+        return Err(format!("buffer authority {authority} is not the vault").into());
+    }
+    let (pd, _) = Pubkey::find_program_address(&[ctx.pool.as_ref()], &bpf_loader_upgradeable::id());
+    let pd_len = ctx.rpc.get_account(&pd).await?.data.len();
+    let elf_len = buf.data.len() - 37;
+    if elf_len > pd_len - PD_HEADER_LEN {
+        return Err(format!(
+            "ELF {elf_len} exceeds ProgramData area {} — extend first",
+            pd_len - PD_HEADER_LEN
+        )
+        .into());
+    }
+    let roots = enumerate_migration_roots(ctx).await?;
+    let upgrade_ix =
+        bpf_loader_upgradeable::upgrade(&ctx.pool, &buffer, &ctx.vault, &ctx.deploy.pubkey());
+    let migrate_ix = migrate_v1_ix(ctx, &ctx.vault, &ctx.vault, &roots)?;
+    println!(
+        "[m11-sync] proposal 14 summary: devnet program={} buffer={} ELF={} B roots={:?} admin=payer=vault={} atomic instructions=[Upgrade, migrate_v1]",
+        ctx.pool, buffer, elf_len, roots, ctx.vault
+    );
+    let instructions = vec![upgrade_ix, migrate_ix];
+    simulate_vault_transaction(ctx, &instructions, "proposal 14 upgrade+migrate").await?;
+    if std::env::var("M11_SIMULATE_ONLY").as_deref() == Ok("1") {
+        println!("[m11-sync] SIMULATE ONLY: proposal 14 was NOT created");
+        return Ok(());
+    }
+    let ms_state = squads::get_multisig(&ctx.rpc, &ctx.ms).await?;
+    if ms_state.transaction_index != 13 {
+        return Err(format!(
+            "live transaction index {} no longer yields proposal 14 — STOP",
+            ms_state.transaction_index
+        )
+        .into());
+    }
+    let index = propose_approve_execute_batch(
+        ctx,
+        &ms_state,
+        &instructions,
+        "M11-E atomic upgrade and legacy migration",
+    )
+    .await?;
+    if index != 14 {
+        return Err(format!("executed unexpected proposal index {index}").into());
+    }
+    verify_migration(ctx).await?;
+    Ok(())
+}
+
+/// R15 proposal 15: migrate on the live new program, in its own transaction.
+/// The simulated AccountsMigrated event must carry exactly three roots and the
+/// precomputed 0/0/0 counters before any proposal account is created.
+async fn proposal_migrate(ctx: &Ctx) -> Result<(), Box<dyn std::error::Error>> {
+    let roots = enumerate_migration_roots(ctx).await?;
+    let migrate_ix = migrate_v1_ix(ctx, &ctx.vault, &ctx.vault, &roots)?;
+    let instructions = vec![migrate_ix];
+    let logs = simulate_vault_transaction(ctx, &instructions, "proposal 15 migrate_v1").await?;
+    let expected =
+        "AccountsMigrated root_count=3 reserved_by_roots=0 pending_slash=0 live_declared=0";
+    let counters_seen = logs.iter().any(|line| {
+        line.trim_start()
+            .strip_prefix("Program data: ")
+            .and_then(base64_decode)
+            .and_then(|bytes| decode_settlement_event(&bytes))
+            .as_deref()
+            == Some(expected)
+    });
+    if !counters_seen {
+        return Err(format!(
+            "migration simulation did not emit `{expected}` — STOP before proposal 15"
+        )
+        .into());
+    }
+    println!("[m11-sync] migration simulation counters verified: {expected}");
+    if std::env::var("M11_SIMULATE_ONLY").as_deref() == Ok("1") {
+        println!("[m11-sync] SIMULATE ONLY: proposal 15 was NOT created");
+        return Ok(());
+    }
+    let ms_state = squads::get_multisig(&ctx.rpc, &ctx.ms).await?;
+    if ms_state.transaction_index != 14 {
+        return Err(format!(
+            "live transaction index {} no longer yields proposal 15 — STOP",
+            ms_state.transaction_index
+        )
+        .into());
+    }
+    let index = propose_approve_execute_batch(
+        ctx,
+        &ms_state,
+        &instructions,
+        "M11-E R15 legacy migration after upgrade",
+    )
+    .await?;
+    if index != 15 {
+        return Err(format!("executed unexpected proposal index {index}").into());
+    }
+    verify_migration(ctx).await?;
+    Ok(())
+}
+
+/// Read-only Step-5 acceptance checks after the atomic execute. Any changed
+/// size, counter, authority, flag or token balance is a hard stop.
+async fn verify_migration(ctx: &Ctx) -> Result<(), Box<dyn std::error::Error>> {
+    let pool = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
+    let p = ctx.rpc.get_account(&pool).await?;
+    if p.data.len() != 274 {
+        return Err(format!("Pool is {} bytes, expected 274", p.data.len()).into());
+    }
+    let counters = [
+        u64::from_le_bytes(p.data[234..242].try_into()?),
+        u64::from_le_bytes(p.data[242..250].try_into()?),
+        u64::from_le_bytes(p.data[250..258].try_into()?),
+    ];
+    if counters != [0, 0, 0] {
+        return Err(format!("migration counters are {counters:?}, expected [0,0,0]").into());
+    }
+    if p.data[POOL_PAUSED_OFFSET] != 0 {
+        return Err("pool became paused".into());
+    }
+    let admin = Pubkey::new_from_array(p.data[8..40].try_into()?);
+    let backend = Pubkey::new_from_array(p.data[40..72].try_into()?);
+    if admin != ctx.vault || backend != ctx.backend.pubkey() {
+        return Err(format!("pool authorities changed: admin={admin} backend={backend}").into());
+    }
+    for (window, _) in RECORDED_MIGRATION_ROOTS {
+        let root = ctx.rpc.get_account(&root_address(ctx, window)).await?;
+        if root.data.len() != 248 {
+            return Err(format!("root window {window} is {} bytes", root.data.len()).into());
+        }
+        let challenged_at = i64::from_le_bytes(root.data[232..240].try_into()?);
+        if challenged_at != 0 {
+            return Err(format!("root window {window} challenged_at={challenged_at}").into());
+        }
+    }
+    let escrow = token_amount(
+        ctx,
+        &Pubkey::find_program_address(&[SEED_POOL, SEED_VAULT], &ctx.pool).0,
+    )
+    .await?;
+    let bond = token_amount(
+        ctx,
+        &Pubkey::find_program_address(&[SEED_POOL, SEED_BOND_VAULT], &ctx.pool).0,
+    )
+    .await?;
+    if escrow != 150_960 || bond != 99_040 {
+        return Err(format!("token balances changed: escrow={escrow} bond={bond}").into());
+    }
+    let (pd, _) = Pubkey::find_program_address(&[ctx.pool.as_ref()], &bpf_loader_upgradeable::id());
+    let pd_acct = ctx.rpc.get_account(&pd).await?;
+    let deployed_slot = u64::from_le_bytes(pd_acct.data[4..12].try_into()?);
+    println!(
+        "[m11-sync] MIGRATION VERIFIED: deployed_slot={deployed_slot} Pool=274 roots=248 challenged_at=0 counters={counters:?} admin={admin} backend={backend} paused=false escrow={escrow} bond={bond}"
+    );
     Ok(())
 }
 
@@ -501,6 +892,7 @@ async fn prepay(ctx: &Ctx, amount: u64) -> Result<(), Box<dyn std::error::Error>
     println!("[m11-sync] prepay_renter {amount} micro-USDC sig={sig} slot={slot}");
     println!("[m11-sync]     https://explorer.solana.com/tx/{sig}?cluster=devnet");
     println!("[m11-sync]   vault {before} -> {after}; renter prepaid record={record}");
+    tx_readback(ctx, &sig).await?;
     if after != before + amount {
         return Err(format!("vault mirror broken: {before} + {amount} != {after}").into());
     }
@@ -536,13 +928,10 @@ async fn settle_verify(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error:
     let stands_ruled = r.data[209] != 0;
     let paid_out = u64::from_le_bytes(r.data[210..218].try_into().expect("paid_out"));
     let leaf_count = u32::from_le_bytes(r.data[219..223].try_into().expect("leaf_count"));
-    let paused_before =
-        i64::from_le_bytes(r.data[223..231].try_into().expect("paused_before"));
+    let paused_before = i64::from_le_bytes(r.data[223..231].try_into().expect("paused_before"));
     let ruled_rounds = r.data[231];
-    let challenged_at =
-        i64::from_le_bytes(r.data[232..240].try_into().expect("challenged_at"));
-    let lapse_extension =
-        i64::from_le_bytes(r.data[240..248].try_into().expect("lapse_extension"));
+    let challenged_at = i64::from_le_bytes(r.data[232..240].try_into().expect("challenged_at"));
+    let lapse_extension = i64::from_le_bytes(r.data[240..248].try_into().expect("lapse_extension"));
     let status_name = match status {
         0 => "Active",
         1 => "Challenged",
@@ -564,18 +953,20 @@ async fn settle_verify(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error:
         hex32(&evidence)
     );
     println!("[m11-sync]   ruled_slash={ruled_slash} victim={victim}");
-    let (marker, _) = Pubkey::find_program_address(
-        &[SEED_CLAIM_MARKER, root.as_ref(), &0u32.to_le_bytes()],
-        &ctx.pool,
-    );
-    println!("[m11-sync]   claim marker (leaf 0) {marker}");
-    match ctx.rpc.get_account(&marker).await {
-        Ok(m) => {
-            let m_depositor = Pubkey::new_from_array(m.data[44..76].try_into().expect("depositor"));
-            let m_amount = u64::from_le_bytes(m.data[76..84].try_into().expect("amount"));
-            println!("[m11-sync]   marker.depositor={m_depositor} amount={m_amount}");
+    for leaf_index in 0..=3u32 {
+        let (marker, _) = Pubkey::find_program_address(
+            &[SEED_CLAIM_MARKER, root.as_ref(), &leaf_index.to_le_bytes()],
+            &ctx.pool,
+        );
+        match ctx.rpc.get_account(&marker).await {
+            Ok(m) => {
+                let m_depositor =
+                    Pubkey::new_from_array(m.data[44..76].try_into().expect("depositor"));
+                let m_amount = u64::from_le_bytes(m.data[76..84].try_into().expect("amount"));
+                println!("[m11-sync]   marker[{leaf_index}] {marker} depositor={m_depositor} amount={m_amount}");
+            }
+            Err(_) => println!("[m11-sync]   marker[{leaf_index}] {marker} absent"),
         }
-        Err(_) => println!("[m11-sync]   marker does not exist yet (no leaf paid)"),
     }
     let (bond_rec, _) = Pubkey::find_program_address(&[SEED_POOL, SEED_BOND], &ctx.pool);
     let (bond_vault, _) = Pubkey::find_program_address(&[SEED_POOL, SEED_BOND_VAULT], &ctx.pool);
@@ -587,6 +978,15 @@ async fn settle_verify(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error:
     let dep_ata = ata(&ctx.depositor.pubkey(), &ctx.usdc, &ctx.token_v3)?;
     let dep_amt = token_amount(ctx, &dep_ata).await?;
     println!("[m11-sync]   depositor USDC ATA {dep_ata} balance={dep_amt}");
+    for (role, key) in [
+        ("depositor A", ctx.depositor_a.pubkey()),
+        ("depositor B", ctx.depositor_b.pubkey()),
+        ("operator", ctx.backend.pubkey()),
+    ] {
+        let account = ata(&key, &ctx.usdc, &ctx.token_v3)?;
+        let balance = token_amount(ctx, &account).await.unwrap_or(0);
+        println!("[m11-sync]   {role} USDC ATA {account} balance={balance}");
+    }
     Ok(())
 }
 
@@ -690,6 +1090,7 @@ async fn challenge_root(
     )
     .await?;
     print_confirmed_signature(ctx, "challenge", &sig).await?;
+    tx_readback(ctx, &sig).await?;
     settle_verify(ctx, window).await?;
     let (_, status) = root_posted_at_status(ctx, &root).await?;
     if status != 1 {
@@ -852,8 +1253,19 @@ async fn resolve_stands(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error
         ],
     );
     let ms_state = squads::get_multisig(&ctx.rpc, &ctx.ms).await?;
+    if ms_state.transaction_index != 15 {
+        return Err(format!(
+            "live transaction index {} no longer yields proposal 16 — STOP",
+            ms_state.transaction_index
+        )
+        .into());
+    }
     let idx =
         propose_approve_execute(ctx, &ms_state, ix, "M11 RootStands ruling via 2-of-2").await?;
+    if std::env::var("M11_SIMULATE_ONLY").as_deref() == Ok("1") {
+        println!("[m11-sync] SIMULATE ONLY: proposal 16 was NOT created");
+        return Ok(());
+    }
     println!("[m11-sync] RootStands ruling executed via proposal index {idx}");
     settle_verify(ctx, window).await?;
     let acct = ctx.rpc.get_account(&root).await?;
@@ -1127,7 +1539,8 @@ async fn direct_claim(
     if status != 0 {
         return Err(format!("root {root} is not Active (status={status})").into());
     }
-    let target = effective_window_end(ctx, &root).await?
+    let target = effective_window_end(ctx, &root)
+        .await?
         .checked_add(WINDOW_MARGIN_SLOTS)
         .ok_or("claim wait target overflow")?;
     loop {
@@ -1175,6 +1588,311 @@ async fn direct_claim(
     Ok(())
 }
 
+/// The three-leaf tree used by this run: A, B and the operator, 0.10 USDC
+/// each. Sharing the devnet-m11 Tree keeps the on-chain recipe byte-identical.
+fn multi_tree(ctx: &Ctx) -> Tree {
+    Tree::new(&[
+        Leaf {
+            depositor: ctx.depositor_a.pubkey().to_bytes(),
+            amount: MULTI_LEAF_AMOUNT,
+        },
+        Leaf {
+            depositor: ctx.depositor_b.pubkey().to_bytes(),
+            amount: MULTI_LEAF_AMOUNT,
+        },
+        Leaf {
+            depositor: ctx.backend.pubkey().to_bytes(),
+            amount: MULTI_LEAF_AMOUNT,
+        },
+    ])
+}
+
+/// Add operator bond from the backend's canonical USDC ATA. The generic send
+/// helper simulates this exact transaction before broadcasting it.
+async fn fund_bond(ctx: &Ctx, amount: u64) -> Result<(), Box<dyn std::error::Error>> {
+    let pool = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
+    let bond = Pubkey::find_program_address(&[SEED_POOL, SEED_BOND], &ctx.pool).0;
+    let bond_vault = Pubkey::find_program_address(&[SEED_POOL, SEED_BOND_VAULT], &ctx.pool).0;
+    let source = ata(&ctx.backend.pubkey(), &ctx.usdc, &ctx.token_v3)?;
+    let ix = pool_ix(
+        "fund_bond",
+        amount,
+        vec![
+            AccountMeta::new_readonly(pool, false),
+            AccountMeta::new(ctx.backend.pubkey(), true),
+            AccountMeta::new(source, false),
+            AccountMeta::new_readonly(ctx.usdc, false),
+            AccountMeta::new(bond_vault, false),
+            AccountMeta::new(bond, false),
+            AccountMeta::new_readonly(ctx.token_v3, false),
+            AccountMeta::new_readonly(solana_program::system_program::ID, false),
+        ],
+    );
+    let sig = send(ctx, &[ix], &ctx.backend.pubkey(), &[&ctx.backend]).await?;
+    print_confirmed_signature(ctx, "fund_bond", &sig).await?;
+    tx_readback(ctx, &sig).await?;
+    println!(
+        "[m11-sync] bond record={} bond_vault={}",
+        prepaid_amount(ctx, &bond).await?,
+        token_amount(ctx, &bond_vault).await?
+    );
+    Ok(())
+}
+
+/// Give depositor A enough SOL for its direct-door fee, marker rent and ATA
+/// rent. This is an ordinary devnet transfer, simulated by send before sending.
+async fn fund_depositor_a(ctx: &Ctx) -> Result<(), Box<dyn std::error::Error>> {
+    let ix =
+        system_instruction::transfer(&ctx.deploy.pubkey(), &ctx.depositor_a.pubkey(), 10_000_000);
+    let sig = send(ctx, &[ix], &ctx.deploy.pubkey(), &[&ctx.deploy]).await?;
+    print_confirmed_signature(ctx, "fund depositor A with 0.01 SOL", &sig).await?;
+    Ok(())
+}
+
+/// Post the first three-leaf root, declaring exactly the sum of its leaves.
+async fn post_root_multi(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error::Error>> {
+    let root = root_address(ctx, window);
+    if ctx.rpc.get_account(&root).await.is_ok() {
+        return Err(format!("root {root} already exists").into());
+    }
+    let tree = multi_tree(ctx);
+    if tree.total() != MULTI_LEAF_TOTAL || tree.leaf_count() != 3 {
+        return Err("multi-leaf tree total/count mismatch".into());
+    }
+    let pool = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
+    let vault = Pubkey::find_program_address(&[SEED_POOL, SEED_VAULT], &ctx.pool).0;
+    let bond = Pubkey::find_program_address(&[SEED_POOL, SEED_BOND], &ctx.pool).0;
+    let ix = pool_ix(
+        "post_root",
+        (window, tree.root(), MULTI_LEAF_TOTAL, 3u32),
+        vec![
+            AccountMeta::new(pool, false),
+            AccountMeta::new(ctx.backend.pubkey(), true),
+            AccountMeta::new(root, false),
+            AccountMeta::new_readonly(vault, false),
+            AccountMeta::new_readonly(bond, false),
+            AccountMeta::new_readonly(ctx.token_v3, false),
+            AccountMeta::new_readonly(solana_program::sysvar::clock::ID, false),
+            AccountMeta::new_readonly(solana_program::system_program::ID, false),
+        ],
+    );
+    let sig = send(ctx, &[ix], &ctx.backend.pubkey(), &[&ctx.backend]).await?;
+    print_confirmed_signature(ctx, "post three-leaf root", &sig).await?;
+    tx_readback(ctx, &sig).await?;
+    println!(
+        "[m11-sync] multi-leaf root={root} merkle=0x{} total={MULTI_LEAF_TOTAL} leaf_count=3",
+        hex32(&tree.root())
+    );
+    for index in 0..3 {
+        let leaf = tree.leaf(index);
+        println!(
+            "[m11-sync]   leaf {index}: depositor={} amount={} proof={}",
+            Pubkey::new_from_array(leaf.depositor),
+            leaf.amount,
+            tree.proof(index)
+                .iter()
+                .map(hex32)
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+    }
+    settle_verify(ctx, window).await?;
+    Ok(())
+}
+
+/// Build one multi-leaf claim. `leaf_index` chooses the content/proof while
+/// `claim_index` is the asserted tree position; index 3 with leaf 0 is the
+/// deliberate A-068 phantom shape. `direct` selects A rather than the backend.
+fn multi_claim_ixs(
+    ctx: &Ctx,
+    window: u64,
+    leaf_index: usize,
+    claim_index: u32,
+    direct: bool,
+) -> Result<Vec<Instruction>, Box<dyn std::error::Error>> {
+    let tree = multi_tree(ctx);
+    let leaf = tree.leaf(leaf_index);
+    let depositor = Pubkey::new_from_array(leaf.depositor);
+    let authority = if direct {
+        ctx.depositor_a.pubkey()
+    } else {
+        ctx.backend.pubkey()
+    };
+    let root = root_address(ctx, window);
+    let pool = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
+    let vault = Pubkey::find_program_address(&[SEED_POOL, SEED_VAULT], &ctx.pool).0;
+    let destination = ata(&depositor, &ctx.usdc, &ctx.token_v3)?;
+    let marker = Pubkey::find_program_address(
+        &[SEED_CLAIM_MARKER, root.as_ref(), &claim_index.to_le_bytes()],
+        &ctx.pool,
+    )
+    .0;
+    let claim = pool_ix(
+        "claim",
+        (
+            window,
+            claim_index,
+            depositor,
+            leaf.amount,
+            tree.proof(leaf_index),
+        ),
+        vec![
+            AccountMeta::new(pool, false),
+            AccountMeta::new_readonly(authority, true),
+            AccountMeta::new(root, false),
+            AccountMeta::new(destination, false),
+            AccountMeta::new(vault, false),
+            AccountMeta::new(marker, false),
+            AccountMeta::new(authority, true),
+            AccountMeta::new_readonly(solana_program::sysvar::clock::ID, false),
+            AccountMeta::new_readonly(ctx.token_v3, false),
+            AccountMeta::new_readonly(solana_program::system_program::ID, false),
+        ],
+    );
+    Ok(vec![
+        create_ata_idempotent_ix(
+            &authority,
+            &destination,
+            &depositor,
+            &ctx.usdc,
+            &ctx.token_v3,
+        ),
+        claim,
+    ])
+}
+
+/// Pay leaf 0 directly (A signs and pays) or leaf 1 assisted (backend signs
+/// and pays), then verify exact token and paid_out deltas from devnet.
+async fn claim_multi(
+    ctx: &Ctx,
+    window: u64,
+    leaf_index: usize,
+    direct: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if (direct && leaf_index != 0) || (!direct && leaf_index != 1) {
+        return Err("this run's doors are direct leaf 0 and assisted leaf 1".into());
+    }
+    let root = root_address(ctx, window);
+    let target = effective_window_end(ctx, &root).await? + WINDOW_MARGIN_SLOTS;
+    while ctx.rpc.get_slot().await? < target {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    }
+    let tree = multi_tree(ctx);
+    let depositor = Pubkey::new_from_array(tree.leaf(leaf_index).depositor);
+    let destination = ata(&depositor, &ctx.usdc, &ctx.token_v3)?;
+    let vault = Pubkey::find_program_address(&[SEED_POOL, SEED_VAULT], &ctx.pool).0;
+    let before_vault = token_amount(ctx, &vault).await.unwrap_or(0);
+    let before_destination = token_amount(ctx, &destination).await.unwrap_or(0);
+    let ixs = multi_claim_ixs(ctx, window, leaf_index, leaf_index as u32, direct)?;
+    let sig = if direct {
+        send(ctx, &ixs, &ctx.depositor_a.pubkey(), &[&ctx.depositor_a]).await?
+    } else {
+        send(ctx, &ixs, &ctx.backend.pubkey(), &[&ctx.backend]).await?
+    };
+    print_confirmed_signature(
+        ctx,
+        if direct {
+            "direct multi-leaf claim"
+        } else {
+            "assisted multi-leaf claim"
+        },
+        &sig,
+    )
+    .await?;
+    tx_readback(ctx, &sig).await?;
+    let after_vault = token_amount(ctx, &vault).await?;
+    let after_destination = token_amount(ctx, &destination).await?;
+    if before_vault - after_vault != MULTI_LEAF_AMOUNT
+        || after_destination - before_destination != MULTI_LEAF_AMOUNT
+    {
+        return Err(format!(
+            "claim delta mismatch: vault {before_vault}->{after_vault}, depositor {before_destination}->{after_destination}"
+        )
+        .into());
+    }
+    let account = ctx.rpc.get_account(&root).await?;
+    let paid_out = u64::from_le_bytes(account.data[210..218].try_into()?);
+    let expected = (leaf_index as u64 + 1) * MULTI_LEAF_AMOUNT;
+    if paid_out != expected {
+        return Err(format!("paid_out={paid_out}, expected {expected}").into());
+    }
+    settle_verify(ctx, window).await?;
+    Ok(())
+}
+
+/// Land A-068's phantom-index refusal: leaf 0's content/proof at index 3.
+/// Simulation must name InvalidProof before the failed transaction is sent.
+async fn refuse_phantom(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error::Error>> {
+    let root = root_address(ctx, window);
+    let vault = Pubkey::find_program_address(&[SEED_POOL, SEED_VAULT], &ctx.pool).0;
+    let before_vault = token_amount(ctx, &vault).await?;
+    let before_root = ctx.rpc.get_account(&root).await?;
+    let before_paid = u64::from_le_bytes(before_root.data[210..218].try_into()?);
+    let ixs = multi_claim_ixs(ctx, window, 0, 3, false)?;
+    let blockhash = ctx.rpc.get_latest_blockhash().await?;
+    let mut tx = Transaction::new_unsigned(Message::new(&ixs, Some(&ctx.backend.pubkey())));
+    tx.sign(&[&ctx.backend], blockhash);
+    let sig = tx.signatures[0].to_string();
+    let sim = ctx.rpc.simulate_transaction(&tx).await?;
+    let logs = sim.value.logs.clone().unwrap_or_default();
+    let err = sim
+        .value
+        .err
+        .ok_or("phantom claim unexpectedly simulated successfully")?;
+    if !invalid_proof_error(&format!("{err:?}"), &logs) {
+        return Err(
+            format!("phantom simulation returned the wrong error {err:?}: {logs:?}").into(),
+        );
+    }
+    println!("[m11-sync] phantom simulation refused with InvalidProof: {err:?}");
+    let result = ctx
+        .rpc
+        .send_and_confirm_transaction_with_spinner_and_config(
+            &tx,
+            CommitmentConfig::confirmed(),
+            RpcSendTransactionConfig {
+                skip_preflight: true,
+                ..RpcSendTransactionConfig::default()
+            },
+        )
+        .await;
+    if result.is_ok() {
+        return Err("phantom claim unexpectedly paid".into());
+    }
+    let slot =
+        failed_signature_slot_expect(ctx, &sig, "phantom", &["6013", "0x177d", "InvalidProof"])
+            .await?;
+    println!("[m11-sync] phantom InvalidProof refusal sig={sig} slot={slot}");
+    tx_readback(ctx, &sig).await?;
+    let marker = Pubkey::find_program_address(
+        &[SEED_CLAIM_MARKER, root.as_ref(), &3u32.to_le_bytes()],
+        &ctx.pool,
+    )
+    .0;
+    if ctx.rpc.get_account(&marker).await.is_ok() {
+        return Err("phantom marker exists".into());
+    }
+    let after_root = ctx.rpc.get_account(&root).await?;
+    let after_paid = u64::from_le_bytes(after_root.data[210..218].try_into()?);
+    if after_paid != before_paid || token_amount(ctx, &vault).await? != before_vault {
+        return Err("phantom refusal moved paid_out or escrow".into());
+    }
+    println!(
+        "[m11-sync] phantom marker absent; paid_out={after_paid}; escrow={before_vault} unchanged"
+    );
+    Ok(())
+}
+
+/// Match Anchor's InvalidProof (6013 == 0x177d) in either RPC form or logs.
+fn invalid_proof_error(error_text: &str, logs: &[String]) -> bool {
+    error_text.contains("InvalidProof")
+        || error_text.contains("6013")
+        || error_text.contains("0x177d")
+        || logs.iter().any(|line| {
+            line.contains("InvalidProof") || line.contains("6013") || line.contains("0x177d")
+        })
+}
+
 /// The exact CLI shape keeps each step explicit in shell history and logs.
 fn required_arg(index: usize, usage: &str) -> Result<String, Box<dyn std::error::Error>> {
     std::env::args()
@@ -1189,10 +1907,7 @@ fn root_address(ctx: &Ctx, window: u64) -> Pubkey {
 
 /// Mirror R11's single on-chain clock, including the pause still in progress.
 /// Scripts wait or refuse using this value rather than the obsolete raw window.
-async fn effective_window_end(
-    ctx: &Ctx,
-    root: &Pubkey,
-) -> Result<u64, Box<dyn std::error::Error>> {
+async fn effective_window_end(ctx: &Ctx, root: &Pubkey) -> Result<u64, Box<dyn std::error::Error>> {
     let root_acct = ctx.rpc.get_account(root).await?;
     let pool_pda = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
     let pool_acct = ctx.rpc.get_account(&pool_pda).await?;
@@ -1265,7 +1980,10 @@ fn migrate_v1_ix(
     ];
     let mut leaf_counts = Vec::with_capacity(roots.len());
     for (index, (window, count)) in roots.iter().enumerate() {
-        if roots[..index].iter().any(|(previous, _)| previous == window) {
+        if roots[..index]
+            .iter()
+            .any(|(previous, _)| previous == window)
+        {
             return Err("duplicate migration root window".into());
         }
         accounts.push(AccountMeta::new(root_address(ctx, *window), false));
@@ -1431,6 +2149,17 @@ async fn failed_signature_slot(
     sig: &str,
     label: &str,
 ) -> Result<u64, Box<dyn std::error::Error>> {
+    failed_signature_slot_expect(ctx, sig, label, &["6015", "0x177f", "RootFrozen"]).await
+}
+
+/// Wait for a deliberately failed transaction and require its exact refusal,
+/// rather than treating any send error as the intended on-chain receipt.
+async fn failed_signature_slot_expect(
+    ctx: &Ctx,
+    sig: &str,
+    label: &str,
+    expected: &[&str],
+) -> Result<u64, Box<dyn std::error::Error>> {
     let signature = Signature::from_str(sig)?;
     for _ in 0..40 {
         if let Ok(tx) = ctx
@@ -1446,7 +2175,7 @@ async fn failed_signature_slot(
                 .err
                 .ok_or("expected failed transaction succeeded — STOP")?;
             let text = format!("{err:?}");
-            if !text.contains("6015") && !text.contains("0x177f") {
+            if !expected.iter().any(|needle| text.contains(needle)) {
                 return Err(format!("failed transaction carried unexpected error {text}").into());
             }
             println!("[m11-sync] {label} read-back meta.err: {text}");
@@ -1687,11 +2416,7 @@ fn decode_settlement_event(data: &[u8]) -> Option<String> {
             u64_at(32)?,
             u64_at(40)?
         ),
-        ("RootExpired", 16) => format!(
-            "RootExpired window={} released={}",
-            u64_at(0)?,
-            u64_at(8)?
-        ),
+        ("RootExpired", 16) => format!("RootExpired window={} released={}", u64_at(0)?, u64_at(8)?),
         ("AccountsMigrated", 32) => format!(
             "AccountsMigrated root_count={} reserved_by_roots={} pending_slash={} live_declared={}",
             u64_at(0)?,
@@ -1813,7 +2538,7 @@ fn base58_decode(text: &str) -> Option<Vec<u8>> {
 fn transaction_config() -> RpcTransactionConfig {
     RpcTransactionConfig {
         commitment: Some(CommitmentConfig::confirmed()),
-        max_supported_transaction_version: Some(0),
+        max_supported_transaction_version: Some(1),
         ..RpcTransactionConfig::default()
     }
 }
@@ -1898,18 +2623,32 @@ async fn propose_approve_execute(
     inner: Instruction,
     label: &str,
 ) -> Result<u32, Box<dyn std::error::Error>> {
+    propose_approve_execute_batch(ctx, ms_state, std::slice::from_ref(&inner), label).await
+}
+
+/// Shared one- or two-instruction Squads lifecycle. The inner vault sequence
+/// is always simulated before create; each outer write is simulated by send.
+async fn propose_approve_execute_batch(
+    ctx: &Ctx,
+    ms_state: &squads_state::Multisig,
+    inner: &[Instruction],
+    label: &str,
+) -> Result<u32, Box<dyn std::error::Error>> {
+    if inner.is_empty() {
+        return Err("a vault transaction needs at least one instruction".into());
+    }
+    simulate_vault_transaction(ctx, inner, label).await?;
     let tx_index = ms_state.transaction_index + 1;
     println!(
         "[m11-sync] proposing at index {tx_index} (live transaction_index was {})",
         ms_state.transaction_index
     );
+    if std::env::var("M11_SIMULATE_ONLY").as_deref() == Ok("1") {
+        return Ok(u32::try_from(tx_index).expect("tx index fits u32"));
+    }
     let (tx_pda, _) = pda::get_transaction_pda(&ctx.ms, tx_index, None);
     let (proposal, _) = pda::get_proposal_pda(&ctx.ms, tx_index, None);
-    let message = squads_multisig_program::TransactionMessage::try_compile(
-        &ctx.vault,
-        std::slice::from_ref(&inner),
-        &[],
-    )?;
+    let message = squads_multisig_program::TransactionMessage::try_compile(&ctx.vault, inner, &[])?;
     let create = squads::vault_transaction_create(
         squads::VaultTransactionCreateAccounts {
             multisig: ctx.ms,
@@ -2014,6 +2753,20 @@ async fn propose_approve_execute(
 /// Loads a 64-byte JSON keypair from M11_KEYS_DIR (never logged).
 fn load_key(name: &str) -> Result<Keypair, Box<dyn std::error::Error>> {
     let dir = std::env::var("M11_KEYS_DIR").unwrap_or_else(|_| "../../target/m8-keys".into());
+    let raw = std::fs::read_to_string(std::path::Path::new(&dir).join(format!("{name}.json")))?;
+    let bytes: Vec<u8> = serde_json::from_str(&raw)?;
+    if bytes.len() != 64 {
+        return Err("keypair file must hold 64 bytes".into());
+    }
+    let mut arr = [0u8; 64];
+    arr.copy_from_slice(&bytes);
+    Ok(Keypair::from_bytes(&arr)?)
+}
+
+/// Loads a new M11-E key from the separate gitignored directory. The bytes
+/// are used only to construct the signer in memory and are never displayed.
+fn load_m11_key(name: &str) -> Result<Keypair, Box<dyn std::error::Error>> {
+    let dir = std::env::var("M11_NEW_KEYS_DIR").unwrap_or_else(|_| "../../target/m11-keys".into());
     let raw = std::fs::read_to_string(std::path::Path::new(&dir).join(format!("{name}.json")))?;
     let bytes: Vec<u8> = serde_json::from_str(&raw)?;
     if bytes.len() != 64 {

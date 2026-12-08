@@ -108,7 +108,7 @@ people who do not trust each other.
 
 ### The program, precisely
 
-Fifteen instructions, in `programs/pool/src/lib.rs` (the interface is
+Seventeen instructions, in `programs/pool/src/lib.rs` (the interface is
 tracked as [`programs/pool/idl/pool.json`](programs/pool/idl/pool.json)),
 each with its own tests in `programs/pool/tests`:
 
@@ -130,12 +130,12 @@ each with its own tests in `programs/pool/tests`:
 | `expire_root` | no signer | after the effective window plus the claim grace, releases a root's unpaid remainder back to the refundable pool; the root is then expired and pays nothing more |
 | `migrate_v1` | the admin authority, a rent payer | moves the devnet-v1 Pool and its legacy roots to the final layout, recomputing the counters from the roots; idempotent |
 
-This table describes the program on `main`: 17 instructions, with both SAT-3 rounds included. The program deployed on devnet is the pre-fix build; the fixed build reaches devnet only after `migrate_v1` runs and the multisig upgrades, which have not happened yet.
+This table describes the 17-instruction program on `main` and, since slot 530815097, on devnet. Proposal 14 deployed the fixed build at slot 530814831; proposal 15 then migrated the Pool and every legacy root under R15's fail-closed two-transaction runbook.
 
 Three facts a reader should not have to dig for. The escrow holds **devnet
-USDC only**; after the first paid claim it holds 0.050960, a renter's
-unspent prepayment, and nothing in the product funds it for payouts yet
-(the open earlier milestone, M10). A deposit on-chain is a claim record the
+USDC only**; after M11-E's two multi-leaf claims it holds **0.250960**, with
+0.100000 still reserved for the unclaimed operator leaf, and nothing in the
+product funds it for payouts yet (the open earlier milestone, M10). A deposit on-chain is a claim record the
 operator attests to: the chain verifies who signed, not what the deposit is
 worth. And what a depositor has is a check on it: a payout root that can be
 checked against the published payouts, and a challenge window before anything
@@ -468,17 +468,15 @@ Stated limits, as of this writing:
   posted; any key may challenge, so one key can freeze a root's payouts
   until the multisig rules. The window is a fixed 100-slot constant,
   sized for a demo, and must become a parameter before any mainnet use.
-- **What the devnet runs were, and were not.** The main path of every
-  settlement instruction has run on devnet: both claim doors, a challenge,
-  a frozen claim refused, a ruling that a root stands, a ruling that a root
-  is false, and the slash that follows. Not yet run there: the two authority
-  rotations (both keys unchanged since 1 November) and the other refusals
-  (a root over the escrow, a bad proof, a replayed claim, a late challenge).
-  And these were demonstrations: one key of ours played renter and
-  depositor, as in the November soak; each payouts file was a single leaf
-  written by hand, so every Merkle proof so far was the trivial one; and the
-  challenger was a fresh key with no role. A real dispute between strangers
-  has not happened yet.
+- **What the devnet runs were, and were not.** Both claim doors, a challenge,
+  a frozen claim refused, both ruling directions and a slash have run; the fixed
+  program is now migrated, a three-leaf root paid two depositors, and a phantom
+  index was refused with `InvalidProof`. Not yet run there: `expire_root`, the two
+  authority rotations and some other refusal paths. These remain demonstrations:
+  one key of ours played renter and depositor in November, and the challenger was
+  a fresh key with no role. On 8 December the three leaves named two new
+  depositors and the operator, with non-trivial proofs and both claim doors; all
+  keys are still ours. A real dispute between strangers has not happened yet.
 - **Four gaps the builder names, still open.** There is no instruction to
   unbond, so an operator's bond stays locked until a slash moves it; a
   root for a used window number is refused, but a later root may carry a
@@ -524,11 +522,13 @@ upgrade time was fixed by one line. The suite now carries 38 sentences, each a
 test; the last re-attack found nothing else, so the design is frozen until
 Demo Day.
 
-**What is on devnet is still the pre-fix build.** The fixes changed two account
-layouts (Pool and SettlementRoot grew), so an in-place upgrade would brick every
-legacy account until `migrate_v1` runs; until the migration and the multisig
-upgrade happen, the devnet program keeps A-068, and the rule stands: no root with
-more than one leaf on any network.
+**On devnet since 530815097: the fixed program, migrated; the first multi-leaf
+root paid at [`3gUGaMLn…`](https://explorer.solana.com/tx/3gUGaMLnwZwxw51x1nomnCPSgQ2RLL35AZKtxab7odvrndNvW6wuPwbvUThAMCjRBGGQRPe3nCCvniGjB1dUviWx?cluster=devnet);
+the A-068 refusal at [`3bbxZUW1…`](https://explorer.solana.com/tx/3bbxZUW1iDKdaYStmswL377a2hu11wJGM6P66Ny9mhHqacNVVbbhhvbqKMUBGKtn34Avunc4jiyLdrwZw2JzQM6K?cluster=devnet).**
+The rule "no root with more than one leaf on any network" was retired on
+8 December 2026. Upgrade and migration are separate, back-to-back proposals
+under R15: between them the old layouts fail closed with
+`AccountDidNotDeserialize`, so no funds can move.
 
 ## Questions we were asked
 
