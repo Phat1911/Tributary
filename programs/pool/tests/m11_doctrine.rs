@@ -4402,6 +4402,36 @@ async fn plant_a3(f: &mut Fixture, address: &Pubkey, data: Vec<u8>) {
     );
 }
 
+/// The rig's CURRENT slot, read from the Clock sysvar account (borsh: the
+/// slot is its first u64). Program-test does not advance the clock between
+/// transactions, so the value read right after an instruction is the slot that
+/// instruction ran in.
+async fn clock_slot(f: &Fixture) -> i64 {
+    let ai = f
+        .banks()
+        .get_account(common::CLOCK_SYSVAR)
+        .await
+        .expect("bank answers")
+        .expect("the clock sysvar account exists");
+    i64::try_from(u64::from_le_bytes(
+        ai.data[..8].try_into().expect("eight slot bytes"),
+    ))
+    .expect("a positive slot")
+}
+
+/// Re-plant a legacy (219-byte) root as CHALLENGED by `challenger` — the bytes
+/// the devnet-v1 program wrote for an unanswered challenge. A real `challenge`
+/// cannot run against a legacy-size root, so the legacy shape is what carries
+/// the dispute into the migration.
+async fn challenge_legacy_root(f: &mut Fixture, root: &Pubkey, challenger: &Pubkey) {
+    let mut bytes = f.account_data(root).await;
+    assert_eq!(bytes.len(), LEGACY_ROOT_LEN, "a legacy root is 219 bytes");
+    bytes[88] = ROOT_CHALLENGED_WIRE; // status, right after the declared total
+    bytes[105..137].copy_from_slice(challenger.as_ref());
+    bytes[137..169].copy_from_slice(&EVIDENCE);
+    plant_a3(f, root, bytes).await;
+}
+
 /// Lamports, bytes and owner together make the migration's no-op rerun visible.
 async fn account_snapshot_a3(f: &Fixture, address: &Pubkey) -> (u64, Vec<u8>, Pubkey) {
     let ai = f
@@ -4715,9 +4745,19 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
     );
     assert_eq!(events::i64_at(&pool_after, 258), 0);
     assert_eq!(events::i64_at(&pool_after, 266), 0);
+    // R14: a legacy root that was Challenged at the upgrade gets the migration
+    // slot as its challenged_at.
+    let migration_slot = clock_slot(&f).await;
     for (root, spec) in roots.iter().zip(&specs) {
         let bytes = f.account_data(root).await;
         assert_eq!(bytes.len(), FINAL_ROOT_LEN);
+        if spec.status == ROOT_CHALLENGED_WIRE {
+            assert_eq!(
+                events::i64_at(&bytes, 232),
+                migration_slot,
+                "{LABEL} — a migrated Challenged root's challenged_at is the migration slot"
+            );
+        }
         assert_eq!(
             events::u32_at(&bytes, LEGACY_ROOT_LEN),
             spec.leaf_count,
@@ -5742,4 +5782,133 @@ async fn a_roots_paused_before_challenged_at_and_ruled_slash_keep_one_meaning_ac
         ruling_slot - challenged_at,
         "{LABEL} — the extension lives in lapse_extension, and nowhere else"
     );
+}
+
+// ===========================================================================
+// INVARIANT 38 — R14 (a legacy Challenged root survives the migration)
+// ===========================================================================
+
+/// Ruling R14 (2026-12-08). **`migrate_v1` stamps `challenged_at` = the slot it
+/// ran in for a legacy root whose status is `Challenged`, so the multisig's
+/// stands ruling on that root lands afterwards and `lapse_extension` equals
+/// `ruling_slot - the migration slot`.** The depositor is paid after the
+/// effective end, and expiry waits for the whole grace PLUS that extension.
+///
+/// The dispute arrives in the LEGACY shape: a real `challenge` cannot run
+/// against a 219-byte root, so the challenged bytes the devnet-v1 program wrote
+/// are re-planted (status, challenger, evidence) before the migration — the C4
+/// PoC's `c4_challenge_legacy` shape.
+// RED on m11/fix3 at 0cd55eb: the migration resizes the Challenged root with
+// challenged_at = 0, and the stands branch opens with
+// `require!(root.challenged_at > 0, PoolError::Overflow)`, so the ruling is
+// refused with Overflow (6010) at `must land` — an honest root stays frozen
+// and only a FALSE ruling can still land (A-090).
+#[tokio::test]
+async fn a_legacy_challenged_root_can_still_be_ruled_stands_after_the_migration() {
+    const LABEL: &str = "invariant 38 (R14)";
+    let mut f = fixture().await;
+    f.prepay(LABEL, 10 * USDC).await;
+    f.fund_bond(LABEL, 10 * USDC).await;
+    let (pool_key, pool_bump) =
+        Pubkey::find_program_address(&[pool::SEED_POOL], &common::program_id());
+    let legacy_pool = legacy_pool_bytes(&f, pool_bump);
+    plant_a3(&mut f, &pool_key, legacy_pool).await;
+
+    let tree = merkle::Tree::new(&[f.leaf(0, 3 * USDC), f.leaf(1, 3 * USDC)]);
+    let spec = LegacyRootSpec {
+        window: 71,
+        merkle_root: tree.root(),
+        status: ROOT_ACTIVE_WIRE,
+        total_payout: 6 * USDC,
+        paid_out: 0,
+        ruled_slash: 0,
+        leaf_count: 2,
+    };
+    let (root_key, root_bump) = Pubkey::find_program_address(
+        &[pool::SEED_ROOT, &71u64.to_le_bytes()],
+        &common::program_id(),
+    );
+    plant_a3(&mut f, &root_key, legacy_root_bytes(&spec, root_bump)).await;
+
+    // The unanswered challenge, in the legacy bytes.
+    let challenger = f.rogue.pubkey();
+    challenge_legacy_root(&mut f, &root_key, &challenger).await;
+
+    // The upgrade path: migrate_v1 over the live roots, as the runbook runs it.
+    let migration_slot = 1 + pool::CHALLENGE_WINDOW_SLOTS + 500;
+    warp_a3(&mut f, migration_slot);
+    lands(
+        LABEL,
+        "migrate_v1 over the challenged legacy root",
+        f.send(
+            migrate_ix(&f, &f.admin.pubkey(), &[root_key], vec![2]),
+            &[&f.admin],
+        ),
+    )
+    .await;
+    assert_eq!(
+        f.root(71).await.status,
+        pool::RootStatus::Challenged,
+        "{LABEL} — the dispute is imported"
+    );
+    assert_eq!(f.root(71).await.challenger, f.rogue.pubkey());
+
+    // The multisig rules the migrated root stands, long after its window.
+    let ruling_slot = migration_slot + 20;
+    warp_a3(&mut f, ruling_slot);
+    lands(
+        LABEL,
+        "the multisig rules the migrated root STANDS",
+        f.send(f.final_resolve_ix(71, ixs::Ruling::Stands), &[&f.admin]),
+    )
+    .await;
+    assert_eq!(f.root(71).await.status, pool::RootStatus::Active);
+    let root_bytes = f.account_data(&root_key).await;
+    assert_eq!(root_bytes.len(), FINAL_ROOT_LEN);
+    assert_eq!(
+        events::i64_at(&root_bytes, 232),
+        migration_slot,
+        "{LABEL} — challenged_at reads the migration slot"
+    );
+    assert_eq!(
+        events::i64_at(&root_bytes, 240),
+        ruling_slot - migration_slot,
+        "{LABEL} — lapse_extension = the ruling slot minus the migration slot"
+    );
+    assert_eq!(
+        f.account_data(&root_key).await[231],
+        1,
+        "{LABEL} — one stands ruling"
+    );
+
+    // The depositor is paid after the effective end (posted_at 1, no pauses).
+    let effective_end = 1 + pool::CHALLENGE_WINDOW_SLOTS;
+    assert!(ruling_slot >= effective_end);
+    lands(
+        LABEL,
+        "the depositor's leaf pays after the effective end",
+        f.claim(&f.depositors[0], 71, &tree, 0, &f.dep_wallets[0]),
+    )
+    .await;
+    assert_eq!(f.wallet(&f.dep_wallets[0]).await, 3 * USDC);
+
+    // Expiry waits for the whole grace PLUS the extension.
+    let lapse_at = effective_end + CLAIM_GRACE_SLOTS + (ruling_slot - migration_slot);
+    let step = "expire_root right after the ruling";
+    let err = refused(LABEL, step, f.expire(71)).await;
+    assert_code(LABEL, step, &err, CHALLENGE_WINDOW_OPEN);
+    warp_a3(&mut f, lapse_at - 1);
+    let step = "expire_root ONE slot before effective end + grace + extension";
+    let err = refused(LABEL, step, f.expire(71)).await;
+    assert_code(LABEL, step, &err, CHALLENGE_WINDOW_OPEN);
+    warp_a3(&mut f, lapse_at);
+    lands(LABEL, "expire_root at the extended lapse", f.expire(71)).await;
+    let step = "the unpaid leaf on the expired root";
+    let err = refused(
+        LABEL,
+        step,
+        f.claim(&f.depositors[1], 71, &tree, 1, &f.dep_wallets[1]),
+    )
+    .await;
+    assert_code(LABEL, step, &err, ROOT_EXPIRED);
 }

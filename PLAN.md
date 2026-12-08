@@ -121,6 +121,30 @@
 **Site restoration (workflow step 13).** Deleted the IDL scratch workspace, the session-installed Anchor 1.2.2 files and platform-tools v1.57, the intermediate audit source/duplicate IDL, and the disposable `/tmp` dashboard home. **5,255,233,744 bytes reclaimed** on the D-drive workspace; retained evidence under `target/d4/` is **7.9 MB**. The pre-existing v1.54 SBF toolchain, ops caches, protected stacks and demo assets remain. No container, volume, network, bound service or chain call was created; no C-drive or real-home target/cache was written. An unrelated tracked demo HTML deletion observed during close was restored and the final worktree is clean after this documentation commit. Evidence logs remain small under gitignored `target/d4/`; nothing was installed into the real home directory.
 
 **Fast jump.** `programs/pool/src/{lib,settlement,state,errors}.rs` · `programs/pool/tests/{common/mod.rs,m11_doctrine.rs,m11_audit_c.rs}` · `programs/pool/idl/pool.json` · `scripts/devnet-m11/src/main.rs` · `scripts/devnet-soak/src/bin/m11_sync.rs` · `SPEC.md` D48 · `AUDIT.md` A-085..A-088 · `.github/workflows/ci.yml` · `PLAN.md`.
+### 2026-12-08 — M11-A4d: one sentence for A-090 (doctrine-suite Session A, step 14; model MiniMax-M4)
+
+**Scope and boundary.** Branch `m11/fix3-suite-b` (head `218c8b3` → `4ede169`). One new sentence plus one assertion in `programs/pool/tests/m11_doctrine.rs`; no product code, no `DIRECTOR.md`, no `m11_audit_c.rs`, no dependency.
+
+**The ruling (R14, 2026-12-08).** `migrate_v1` stamps `challenged_at` = the slot it ran in for a legacy root whose status is `Challenged`; a stands ruling on that root then lands, and `lapse_extension` equals `ruling_slot - the migration slot`.
+
+**The edits.** (1) New sentence 38, `a_legacy_challenged_root_can_still_be_ruled_stands_after_the_migration`: plant a legacy Active root and the legacy pool, re-plant it as `Challenged` in the legacy bytes (status/challenger/evidence — a real `challenge` cannot run against a 219-byte root; the C4 PoC's `c4_challenge_legacy` shape), run `migrate_v1`, then rule stands: the ruling lands, `challenged_at` reads the migration slot, `lapse_extension` = ruling slot minus migration slot, the depositor's leaf pays after the effective end, and `expire_root` refuses `ChallengeWindowOpen` until effective end + grace + the extension. (2) Sentence 30 gains one assertion: its migrated `Challenged` root's `challenged_at` equals the migration slot (read from the Clock sysvar through a new `clock_slot` helper). Two private helpers were added with them: `clock_slot` and `challenge_legacy_root`.
+
+**Run against the `m11/fix3` program at `0cd55eb` (ELF `d971329e…`, built in a scratch worktree):** doctrine **36 passed / 2 failed**.
+
+| # | Verdict on `m11/fix3` `0cd55eb` | Reason |
+|---|---|---|
+| 38 | **RED (stated)** | `the multisig rules the migrated root STANDS` must land — custom program error `0x177a` = 6010 `Overflow`: the migration leaves `challenged_at = 0` and the stands branch opens with `require!(root.challenged_at > 0, Overflow)` (A-090) |
+| 30 | **RED (new assertion)** | `a migrated Challenged root's challenged_at is the migration slot` — left 0, right 1 |
+| 36, 37, 26–35, 1–25, 29 | GREEN | D4b stores R12 in `lapse_extension`, so the A4c sentences now pass |
+
+`cargo fmt -p pool -- --check` and `cargo clippy -p pool --all-targets -- -D warnings` are clean.
+
+**Branch head and CI verdict (workflow step 8).** Head **`4ede169`** is **pushed** on `m11/fix3-suite-b`. **This suite branch has no CI trigger** (it is in neither `ci.yml`'s push list nor an open PR), so it carries no CI verdict of its own; the verdict for this round is carried by Session D4c's branch. The local run above is against the `m11/fix3` ELF and does not substitute for it.
+
+**Site restoration (workflow step 13).** One scratch worktree (`target/a4d/fix3`) and its SBF build tree were created for the `m11/fix3` ELF and removed afterwards; `target/a4d/doctrine-d4b.log` stays as evidence. Bytes reclaimed are stated in the session report.
+
+**Fast jump.** `programs/pool/tests/m11_doctrine.rs` (sentences 30, 38; `clock_slot`, `challenge_legacy_root`) · `PLAN.md` (this entry). No other tracked file changed.
+
 ### 2026-12-07 — M11-A4c: one field for R12 (doctrine-suite Session A, step 14; model MiniMax-M4)
 
 **Scope and boundary.** Branch `m11/fix3-suite-b`, cut from `origin/m11/fix3-suite` `29977f7` (the A4b head). Three edits to `programs/pool/tests/m11_doctrine.rs`, nothing else: no product code, no `DIRECTOR.md`, no `m11_audit_c.rs`, no dependency.
