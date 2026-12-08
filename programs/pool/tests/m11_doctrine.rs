@@ -4745,8 +4745,8 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
     );
     assert_eq!(events::i64_at(&pool_after, 258), 0);
     assert_eq!(events::i64_at(&pool_after, 266), 0);
-    // R14: a legacy root that was Challenged at the upgrade gets the migration
-    // slot as its challenged_at.
+    // R14: Challenged roots get the migration slot; every other status keeps
+    // challenged_at zero. Both branches are pinned, with no unconditional zero.
     let migration_slot = clock_slot(&f).await;
     for (root, spec) in roots.iter().zip(&specs) {
         let bytes = f.account_data(root).await;
@@ -4755,7 +4755,13 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
             assert_eq!(
                 events::i64_at(&bytes, 232),
                 migration_slot,
-                "{LABEL} — a migrated Challenged root's challenged_at is the migration slot"
+                "{LABEL} — R14: a migrated Challenged root's challenged_at is the migration slot"
+            );
+        } else {
+            assert_eq!(
+                events::i64_at(&bytes, 232),
+                0,
+                "{LABEL} — R14: a migrated non-Challenged root keeps challenged_at 0"
             );
         }
         assert_eq!(
@@ -4767,11 +4773,6 @@ async fn migrate_v1_reallocs_devnet_legacy_accounts_and_recomputes_counters_from
         assert_eq!(
             bytes[231], 0,
             "{LABEL} — a migrated root starts with ruled_rounds 0"
-        );
-        assert_eq!(
-            events::i64_at(&bytes, 232),
-            0,
-            "{LABEL} — a migrated root starts with challenged_at 0"
         );
         assert_eq!(
             events::i64_at(&bytes, 240),
