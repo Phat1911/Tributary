@@ -207,6 +207,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let buffer = required_arg(2, "usage: m11_sync proposal-upgrade-migrate <buffer>")?;
             proposal_upgrade_migrate(&ctx, Pubkey::from_str(&buffer)?).await?;
         }
+        "proposal-migrate" => proposal_migrate(&ctx).await?,
+        "verify_migration" => verify_migration(&ctx).await?,
         "expire_root" => {
             let window = required_arg(2, "usage: m11_sync expire_root <window_u64>")?;
             let ix = expire_root_ix(&ctx, window.parse()?);
@@ -485,8 +487,23 @@ async fn upgrade(ctx: &Ctx, buffer: Pubkey) -> Result<(), Box<dyn std::error::Er
         &ctx.deploy.pubkey(), // spill: leftover buffer lamports return to the deploy key
     );
     let ms_state = squads::get_multisig(&ctx.rpc, &ctx.ms).await?;
-    let idx = propose_approve_execute(ctx, &ms_state, upgrade_ix, "M11 program upgrade via 2-of-2")
-        .await?;
+    if ms_state.transaction_index != 13 {
+        return Err(format!(
+            "live transaction index {} no longer yields proposal 14 — STOP",
+            ms_state.transaction_index
+        )
+        .into());
+    }
+    let idx = propose_approve_execute(
+        ctx,
+        &ms_state,
+        upgrade_ix,
+        "M11-E R15 upgrade alone via 2-of-2",
+    )
+    .await?;
+    if idx != 14 {
+        return Err(format!("executed unexpected proposal index {idx}").into());
+    }
     let slot_after = ctx.rpc.get_slot().await?;
     println!("[m11-sync] UPGRADE executed at proposal index {idx}; slot_before={slot_before} slot_after={slot_after}");
     preflight(ctx).await?;
@@ -607,7 +624,7 @@ async fn simulate_vault_transaction(
     ctx: &Ctx,
     instructions: &[Instruction],
     label: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let tx = Transaction::new_unsigned(Message::new(instructions, Some(&ctx.vault)));
     let sim = ctx
         .rpc
@@ -625,13 +642,14 @@ async fn simulate_vault_transaction(
         "[m11-sync] {label} inner simulation: err={:?} units_consumed={:?}",
         sim.value.err, sim.value.units_consumed
     );
-    for line in sim.value.logs.clone().unwrap_or_default() {
+    let logs = sim.value.logs.clone().unwrap_or_default();
+    for line in &logs {
         println!("[m11-sync]   inner sim log: {line}");
     }
     if let Some(err) = sim.value.err {
         return Err(format!("{label} inner simulation failed: {err:?}").into());
     }
-    Ok(())
+    Ok(logs)
 }
 
 /// Proposal 14: one atomic vault transaction containing the loader upgrade,
@@ -689,6 +707,57 @@ async fn proposal_upgrade_migrate(
     )
     .await?;
     if index != 14 {
+        return Err(format!("executed unexpected proposal index {index}").into());
+    }
+    verify_migration(ctx).await?;
+    Ok(())
+}
+
+/// R15 proposal 15: migrate on the live new program, in its own transaction.
+/// The simulated AccountsMigrated event must carry exactly three roots and the
+/// precomputed 0/0/0 counters before any proposal account is created.
+async fn proposal_migrate(ctx: &Ctx) -> Result<(), Box<dyn std::error::Error>> {
+    let roots = enumerate_migration_roots(ctx).await?;
+    let migrate_ix = migrate_v1_ix(ctx, &ctx.vault, &ctx.vault, &roots)?;
+    let instructions = vec![migrate_ix];
+    let logs = simulate_vault_transaction(ctx, &instructions, "proposal 15 migrate_v1").await?;
+    let expected =
+        "AccountsMigrated root_count=3 reserved_by_roots=0 pending_slash=0 live_declared=0";
+    let counters_seen = logs.iter().any(|line| {
+        line.trim_start()
+            .strip_prefix("Program data: ")
+            .and_then(base64_decode)
+            .and_then(|bytes| decode_settlement_event(&bytes))
+            .as_deref()
+            == Some(expected)
+    });
+    if !counters_seen {
+        return Err(format!(
+            "migration simulation did not emit `{expected}` — STOP before proposal 15"
+        )
+        .into());
+    }
+    println!("[m11-sync] migration simulation counters verified: {expected}");
+    if std::env::var("M11_SIMULATE_ONLY").as_deref() == Ok("1") {
+        println!("[m11-sync] SIMULATE ONLY: proposal 15 was NOT created");
+        return Ok(());
+    }
+    let ms_state = squads::get_multisig(&ctx.rpc, &ctx.ms).await?;
+    if ms_state.transaction_index != 14 {
+        return Err(format!(
+            "live transaction index {} no longer yields proposal 15 — STOP",
+            ms_state.transaction_index
+        )
+        .into());
+    }
+    let index = propose_approve_execute_batch(
+        ctx,
+        &ms_state,
+        &instructions,
+        "M11-E R15 legacy migration after upgrade",
+    )
+    .await?;
+    if index != 15 {
         return Err(format!("executed unexpected proposal index {index}").into());
     }
     verify_migration(ctx).await?;
@@ -823,6 +892,7 @@ async fn prepay(ctx: &Ctx, amount: u64) -> Result<(), Box<dyn std::error::Error>
     println!("[m11-sync] prepay_renter {amount} micro-USDC sig={sig} slot={slot}");
     println!("[m11-sync]     https://explorer.solana.com/tx/{sig}?cluster=devnet");
     println!("[m11-sync]   vault {before} -> {after}; renter prepaid record={record}");
+    tx_readback(ctx, &sig).await?;
     if after != before + amount {
         return Err(format!("vault mirror broken: {before} + {amount} != {after}").into());
     }
@@ -1020,6 +1090,7 @@ async fn challenge_root(
     )
     .await?;
     print_confirmed_signature(ctx, "challenge", &sig).await?;
+    tx_readback(ctx, &sig).await?;
     settle_verify(ctx, window).await?;
     let (_, status) = root_posted_at_status(ctx, &root).await?;
     if status != 1 {
@@ -1182,9 +1253,9 @@ async fn resolve_stands(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error
         ],
     );
     let ms_state = squads::get_multisig(&ctx.rpc, &ctx.ms).await?;
-    if ms_state.transaction_index != 14 {
+    if ms_state.transaction_index != 15 {
         return Err(format!(
-            "live transaction index {} no longer yields proposal 15 — STOP",
+            "live transaction index {} no longer yields proposal 16 — STOP",
             ms_state.transaction_index
         )
         .into());
@@ -1192,7 +1263,7 @@ async fn resolve_stands(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error
     let idx =
         propose_approve_execute(ctx, &ms_state, ix, "M11 RootStands ruling via 2-of-2").await?;
     if std::env::var("M11_SIMULATE_ONLY").as_deref() == Ok("1") {
-        println!("[m11-sync] SIMULATE ONLY: proposal 15 was NOT created");
+        println!("[m11-sync] SIMULATE ONLY: proposal 16 was NOT created");
         return Ok(());
     }
     println!("[m11-sync] RootStands ruling executed via proposal index {idx}");
@@ -1559,6 +1630,7 @@ async fn fund_bond(ctx: &Ctx, amount: u64) -> Result<(), Box<dyn std::error::Err
     );
     let sig = send(ctx, &[ix], &ctx.backend.pubkey(), &[&ctx.backend]).await?;
     print_confirmed_signature(ctx, "fund_bond", &sig).await?;
+    tx_readback(ctx, &sig).await?;
     println!(
         "[m11-sync] bond record={} bond_vault={}",
         prepaid_amount(ctx, &bond).await?,
@@ -1606,6 +1678,7 @@ async fn post_root_multi(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::erro
     );
     let sig = send(ctx, &[ix], &ctx.backend.pubkey(), &[&ctx.backend]).await?;
     print_confirmed_signature(ctx, "post three-leaf root", &sig).await?;
+    tx_readback(ctx, &sig).await?;
     println!(
         "[m11-sync] multi-leaf root={root} merkle=0x{} total={MULTI_LEAF_TOTAL} leaf_count=3",
         hex32(&tree.root())
@@ -1726,6 +1799,7 @@ async fn claim_multi(
         &sig,
     )
     .await?;
+    tx_readback(ctx, &sig).await?;
     let after_vault = token_amount(ctx, &vault).await?;
     let after_destination = token_amount(ctx, &destination).await?;
     if before_vault - after_vault != MULTI_LEAF_AMOUNT

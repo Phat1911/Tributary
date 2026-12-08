@@ -511,7 +511,7 @@ no ops-tool code — and agreed on every number.
 
 ## Part 4 — the frozen design reaches simulation, not upgrade (M11-E, 2026-12-08)
 
-Status: **STOPPED BEFORE PROPOSAL 14 — DEVNET STATE UNMIGRATED.** The
+Status: **INITIAL ATOMIC SHAPE STOPPED BEFORE PROPOSAL 14; R15 COMPLETION IN PART 5.** The
 required atomic shape is not executable on Solana: after instruction 0's
 `Upgrade` succeeds, instruction 1's call to the program fails with
 `UnsupportedProgramId` / `Program is not deployed`. An upgraded program is not
@@ -581,5 +581,156 @@ single-transaction atomicity requirement was NOT weakened or bypassed here.
 1. **Buffer authority** `54KykjoX…`: `setAuthority` on the BPF upgradeable
    loader, with the vault as authority; the buffer body hash above is the ELF.
 2. **Extension** `3drETPiX…`: `extendProgram` by 65,536 B, not an upgrade.
-3. **Pool and roots on devnet:** Pool remains 234 B and all three roots 219 B;
-   no `AccountsMigrated` event exists and no proposal-14 signature exists.
+3. **Pool and roots at that stop:** Pool remained 234 B and all three roots
+   219 B; no `AccountsMigrated` event or proposal-14 signature existed. Part 5
+   records R15's subsequent, separate proposals and completed migration.
+
+### 33. R15's fail-closed window — the deployment runbook
+
+R15 (2026-12-08) superseded the impossible same-transaction shape: proposal 14
+upgrades alone; proposal 15 migrates on the new program; the two execute back
+to back, never in one transaction. On this devnet run their execute slots were
+**530,814,831** and **530,815,097**, a **266-slot** window.
+
+Between those executions the legacy Pool was still 234 B and the roots 219 B
+under the new program. Every ordinary instruction that deserializes those
+accounts refuses with Anchor **`AccountDidNotDeserialize` (3003)**, as doctrine
+sentence 30 walks for the entire instruction surface. The escrow and bond stayed
+**150,960 / 99,040** micro-USDC throughout: **no funds can move in that window**.
+`migrate_v1` is the deliberately manual parser and the only way forward.
+
+**Mainnet runbook:** create AND approve both proposals in advance; verify the
+buffer, ELF hash, complete root enumeration and migration simulation; then
+execute the upgrade and migration back to back at a quiet time. Never post,
+prepay, refund, claim, pause or rotate between them. If the migration execute
+fails, stop—no blind retry—and treat the deployment as fail-closed until the
+migration lands. This narrows the old atomicity requirement to a fail-closed
+operational window; it does not claim the two transactions are atomic.
+
+## Part 5 — R15 on devnet: upgrade, migration, and the first multi-leaf root
+
+Status: **RUN COMPLETE (2026-12-08), DEVNET ONLY.** Proposal 14 upgraded the
+program, proposal 15 migrated every legacy account, proposal 16 ruled the new
+three-leaf root stands, two different depositors were paid through the two
+claim doors, and the phantom-index A-068 attack landed as `InvalidProof`.
+
+### 34. Proposal 14 — the upgrade alone
+
+The upgrade-only inner simulation succeeded at 2,370 CU before creation.
+
+| Step | Signature | Slot |
+|---|---|---:|
+| create + proposal 14 | [`3PT6MSFk…`](https://explorer.solana.com/tx/3PT6MSFkJNK5tyE58c1BeqKzpCxG1wh8ksJdTvNGDQKoBzkyvYnbwXS7LdwodEG38oqkd4QizeqVBW8Vyv3uHQeb?cluster=devnet) | 530,814,792 |
+| approve — founder | [`4r4K6y2x…`](https://explorer.solana.com/tx/4r4K6y2x1c7t5QAfiLFaD5QYFqTF5G5cB4VcwAp84nvD7EYwzvgxVwoiu8bWKksdpbZ9eZvSo3gHo12poHEY8czJ?cluster=devnet) | 530,814,805 |
+| approve — teammate-rotated | [`vrLFkwqH…`](https://explorer.solana.com/tx/vrLFkwqHdwFDYJUWiPFZe8wyM5Q5mz5fpQPXhwyVuKUVoJeJWorC2souAN8zAn8jptg4xUx2Nvi8Ztx8pUodwDH?cluster=devnet) | 530,814,818 |
+| **execute** | [`2yHPwSuA…`](https://explorer.solana.com/tx/2yHPwSuAMpDobKmz5gTn8FMfv8PvSaxDVuXRMYCUpBu7aMH3nSYbHRWArmsC65q7LDVFaLvtiGP1oiZLeiTDnYq7?cluster=devnet) | **530,814,831** |
+
+Post-upgrade read-back: ProgramData last deployed slot **530,814,831**;
+ProgramData **457,805 B** = 45-byte header + **457,760-byte** program; upgrade
+authority still the vault. The buffer was consumed and its spill returned to
+the deploy key. Pool/roots were still legacy-size, as §33 describes.
+
+### 35. Proposal 15 — migration on the live new program
+
+Before creation, `simulateTransaction` succeeded at **20,782 CU** and emitted
+`AccountsMigrated root_count=3 reserved_by_roots=0 pending_slash=0
+live_declared=0`. The exact transaction then went through the 2-of-2.
+
+| Step | Signature | Slot |
+|---|---|---:|
+| create + proposal 15 | [`ij8hBeyM…`](https://explorer.solana.com/tx/ij8hBeyMRkamgGD5x6Egs3MFQGfF1st7JX8wf5p6iNwYLyC3n7f2MzY6mjnyc6Wjzp6LFuQgsVejg1TYPyt5Jg1?cluster=devnet) | 530,815,060 |
+| approve — founder | [`2oWhUrMK…`](https://explorer.solana.com/tx/2oWhUrMKp1BT67mPSXyEdcm7G5ysEQYoRjx9daHxjTLw5bJTJVCCJ1cAUUnf1S8LQ896R4U8oALrWBsvT5DqVTC8?cluster=devnet) | 530,815,072 |
+| approve — teammate-rotated | [`4cg66S4f…`](https://explorer.solana.com/tx/4cg66S4f6YPrJkWE6uZPrzLpkcPSetYkMGiWnAvRG9kkBvB3XZPNo1GfdvDWYxdfHAXmQoLRRAcGRXS6kYbHSmww?cluster=devnet) | 530,815,084 |
+| **execute** | [`3Q8pBNDx…`](https://explorer.solana.com/tx/3Q8pBNDx1x3Wk2GDbFsLbuVZSCjULLk6gpSCmGxQDqbEyL3ThCNZCN27iGtEGc1fEd9nF34DX6y5DtdWwKtL39za?cluster=devnet) | **530,815,097** |
+
+Read back immediately: Pool **274 B**; all three roots **248 B** with
+`challenged_at=0`; counters **0, 0, 0**; pause false; admin and backend
+unchanged; escrow **150,960** and bond **99,040** unchanged. Independent raw
+RPC at slot **530,816,244** later confirmed the same three migrated layouts.
+
+### 36. Three leaves, one 0.30-USDC root
+
+Window **1796731218**. Root PDA
+`B9X4EPwz5Sxy1L7uAqs4pag3fkw93MdHwx29NPPqET2Z`;
+Merkle root `0xdddead9a5dab104a644bb14696ffc311921cbec5a689629531e863ec719a2f85`.
+
+| Leaf | Depositor | Amount | Door/result |
+|---:|---|---:|---|
+| 0 | `4BeYxngV6tpSBR8QZbeYrFdxdreUWqd3CLoGnCmtH2Fb` | 100,000 | direct, paid |
+| 1 | `RR9BpvccvHausfgstAjdHM6DJQZhvAo2VEU8ERXHdeq` | 100,000 | assisted, paid |
+| 2 | `AJmEJPsCBT7VpZ3CkxDWpcoeuBdqp3JzrcPr43ZntJpb` (operator) | 100,000 | deliberately unclaimed |
+
+| Step | Signature | Slot | Read-back |
+|---|---|---:|---|
+| custodial prepay 300,000 | [`HBvCfdbh…`](https://explorer.solana.com/tx/HBvCfdbhgWEUG1y7m27r6UxiTm8yBfQnZVQq7gn469srQCzH9FJKNjZAQEcPEJh5iHZ7PgbvCHAjKaUGsaMzWmu?cluster=devnet) | 530,815,245 | escrow 150,960 → **450,960**; renter record 700,000 |
+| fund bond 300,000 | [`5m9EFULQ…`](https://explorer.solana.com/tx/5m9EFULQmRGMoJeM4oQTmJL99HsyELbbKsGVvF4Eo82NTkndwVHTiXucFMdBNLMBiQtnzPZPEopWDUUqV4pH3wmF?cluster=devnet) | 530,815,384 | bond record/vault **399,040** |
+| fund A 0.01 SOL | [`3QrTesBT…`](https://explorer.solana.com/tx/3QrTesBTc7XdAJ7HEybPechqhm6USnY4tzQmbn7b7Y8zpVhEGXqEhVJcPRjr4FXkAdUQgdmbQsJMdX71TtKgxdby?cluster=devnet) | 530,815,451 | A pays its own direct-door costs |
+| post root, 3 leaves | [`5nvQtsU2…`](https://explorer.solana.com/tx/5nvQtsU2e5erDPNvVVQJMtw69BxdyHvpVFXqBoC5gn1hmGcwARGZ3YysoK4qN87yP2pdEJ4mFu4DcsjnNYRFoBL2?cluster=devnet) | **530,815,580** | total 300,000; bond snapshot 399,040; `leaf_count=3` |
+
+`RootPosted` carries the same window, Merkle root, total, bond, slot and count.
+No token moved at posting.
+
+### 37. Challenge and proposal 16 — stands
+
+The rogue key challenged **45 slots** after posting, inside the 100-slot
+window. The evidence preimage (89 bytes) is:
+
+> M11-E three-leaf root 1796731218: reviewer challenge before the stands ruling, 2026-12-08
+
+SHA-256: `0x29b4bbfc47d1443ec953ed2cfad9a33870a3e02f4fb874e86c586387ced393d6`.
+
+| Step | Signature | Slot |
+|---|---|---:|
+| challenge | [`5qGtDxTc…`](https://explorer.solana.com/tx/5qGtDxTcxnr3stSTrNcc5dKLWLvk6qLAVATatbPZ8hebiYwPhQJEHtA11eZscRdZPap96Gazdo6Zju7oZMmwgHWw?cluster=devnet) | 530,815,625 |
+| proposal-16 simulation, 11,250 CU | — | before creation |
+| create + proposal 16 | [`ULoRJSXk…`](https://explorer.solana.com/tx/ULoRJSXkpWMQKRQXiTC2AZ8kCcVHS9C9LYzwrwMGUKfs6atMpKpBD2sy1B31xGuaPjWT7YwK37MTba3yMFUaPBJ?cluster=devnet) | 530,815,750 |
+| approve — founder | [`5byzvXma…`](https://explorer.solana.com/tx/5byzvXma8oH3AJq4jMmSaRffg3nNLG5c4U4eTEuoxzYo7c2Ti4o86RFWJ5jLycBwNbp7mpca9sRRfcFq7rUYLdNu?cluster=devnet) | 530,815,763 |
+| approve — teammate-rotated | [`2j5fEepc…`](https://explorer.solana.com/tx/2j5fEepctX4HDqsAfKNyFYfgwuCeNz73k2rhP9rzGbL8BBWgqcfwKnBk32gyonj1kJNQDUPjzYX6nYzRi3GxhMmn?cluster=devnet) | 530,815,774 |
+| **execute stands** | [`jm7avP5V…`](https://explorer.solana.com/tx/jm7avP5VqH1KDt3ur33Mj45Q4hL7UKf1prirfqsXgd8jHzLRn6VQTYUD6bsajhBEhS44fWFhTEshM14chG2BQrr?cluster=devnet) | **530,815,786** |
+
+The ruling restored Active without waiving the original window. Read-back:
+`ruled_rounds=1`, `challenged_at=530815625`, **lapse_extension=161** =
+530,815,786 − 530,815,625; `ChallengeResolved root_stands=true` emitted.
+
+### 38. Two real multi-leaf payouts
+
+| Claim | Signature | Slot | Exact deltas/event |
+|---|---|---:|---|
+| leaf 0, direct: A alone signs and pays | [`3gUGaMLn…`](https://explorer.solana.com/tx/3gUGaMLnwZwxw51x1nomnCPSgQ2RLL35AZKtxab7odvrndNvW6wuPwbvUThAMCjRBGGQRPe3nCCvniGjB1dUviWx?cluster=devnet) | **530,815,893** | escrow 450,960 → **350,960**; A 0 → **100,000**; marker `Hi4Umf73uGHT9CnKt4pjfzfQWozyxn4ekHm45kXVQHmJ`; `ClaimPaid vault_balance_after=350960` |
+| leaf 1, assisted: backend alone signs and pays | [`2byK12Kz…`](https://explorer.solana.com/tx/2byK12KzAYgHdhtPgANc9fbzpAwfDy9n5szYDapcgSEGLK5kfDirGUvyEADEU6PEVMfVP8wfKCYAyst2v7jiZwjP?cluster=devnet) | **530,815,940** | escrow 350,960 → **250,960**; B 0 → **100,000**; marker `C44Q7yqdJR8n8iryTUfot62mmjrt8jYk3q384LWRvGp6`; `ClaimPaid vault_balance_after=250960` |
+
+After both: `paid_out=200000`, total 300,000, A/B each 100,000, operator leaf
+unpaid, bond unchanged 399,040.
+
+### 39. A-068's phantom index — refused on devnet
+
+The claim used leaf 0's depositor, amount and two-node proof but asserted
+**index 3** (outside `leaf_count=3`). Simulation first refused exactly
+`InstructionError(1, Custom(6013))`; the intentional failed transaction was
+then broadcast with skip-preflight.
+
+| Refusal | Signature | Slot | Receipt |
+|---|---|---:|---|
+| phantom index 3 | [`3bbxZUW1…`](https://explorer.solana.com/tx/3bbxZUW1iDKdaYStmswL377a2hu11wJGM6P66Ny9mhHqacNVVbbhhvbqKMUBGKtn34Avunc4jiyLdrwZw2JzQM6K?cluster=devnet) | **530,816,056** | **InvalidProof 6013 / 0x177d**; marker `CGAFytHXzywmCA4Xj1wFaWY6i6rr8t4eYpjrvzUVqtRG` absent; paid_out 200,000 and escrow 250,960 unchanged; A 100,000 unchanged |
+
+### 40. Final read-back and verifier clicks
+
+At slot **530,816,149**, with independent account decoding at **530,816,244**:
+
+```text
+Pool: 274 B; reserved_by_roots=100000 pending_slash=0 live_declared=300000
+Root: Active; total=300000 paid_out=200000 leaf_count=3
+Dispute: ruled_rounds=1 challenged_at=530815625 lapse_extension=161
+Money: escrow=250960 bond=399040 A=100000 B=100000
+Program: 457760 B; ProgramData=457805 B; deployed slot=530814831; authority=vault
+Multisig transaction_index=16
+```
+
+1. Click **proposal 14 execute** `2yHPwSuA…`: inner loader `Upgrade`.
+2. Click **proposal 15 execute** `3Q8pBNDx…`: inner `MigrateV1` and
+   `AccountsMigrated 3/0/0/0`.
+3. Click **post** `5nvQtsU2…`: `RootPosted leaf_count=3` and the real root.
+4. Click **direct** `3gUGaMLn…` and **assisted** `2byK12Kz…`: different fee
+   payers, two different depositors, two exact 100,000 payouts.
+5. Click **phantom** `3bbxZUW1…`: the transaction failed on purpose with
+   `InvalidProof 6013`; no balance moved.

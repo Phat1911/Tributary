@@ -3,7 +3,7 @@
   "cluster": {
     "name": "devnet",
     "rpc_url": "https://api.devnet.solana.com",
-    "slot_at_completion": 527100548
+    "slot_at_completion": 530816244
   },
   "program": {
     "name": "pool",
@@ -24,7 +24,8 @@
     "members_today": [
       "HGHF2iuEphK4zFuqFAC5dXDfk4US6AAvMVqWwfwB7gzz",
       "2ys6xNTANVqoNar7RQHyQvtdDhCwYbsE3XEP4LAjpzbq"
-    ]
+    ],
+    "transaction_index_at_completion": 16
   },
   "preflight": {
     "slot": 527064076,
@@ -431,7 +432,7 @@
     }
   },
   "upgrade_and_migration": {
-    "status": "BLOCKED_BEFORE_PROPOSAL_14_UNSUPPORTED_PROGRAM_ID_IN_SAME_TRANSACTION",
+    "status": "COMPLETE_R15_TWO_PROPOSALS_AND_FIRST_MULTI_LEAF_ROOT",
     "date": "2026-12-08",
     "branch": "m11/devnet-upgrade",
     "preflight_rerun": {
@@ -525,7 +526,18 @@
       "program_data_program_area_bytes_after": 479808,
       "paid_by": "4N2nTJ8WWwDKVoULt9bymaB6XsrB7HP973y8Ebw6tQhV"
     },
-    "proposal_14_simulation": {
+    "state_after_stop": {
+      "multisig_slot": 530728919,
+      "multisig_transaction_index": 13,
+      "pool_slot": 530728912,
+      "pool_data_bytes": 234,
+      "legacy_root_count_at_219_bytes": 3,
+      "program_data_slot": 530728913,
+      "last_deployed_slot": 530721935,
+      "migration_executed": false
+    },
+    "ruling": "R15 (2026-12-08): upgrade and migration are separate proposals executed back to back, never one transaction (A-091).",
+    "initial_atomic_proposal_14_simulation": {
       "created": false,
       "instructions": [
         "Upgrade",
@@ -537,21 +549,250 @@
       "units_consumed": 2370,
       "reason": "An upgraded program is not callable later in the same transaction and slot; proposal 14 was not created"
     },
-    "state_after_stop": {
-      "multisig_slot": 530728919,
-      "multisig_transaction_index": 13,
-      "pool_slot": 530728912,
-      "pool_data_bytes": 234,
-      "legacy_root_count_at_219_bytes": 3,
-      "program_data_slot": 530728913,
-      "last_deployed_slot": 530721935,
-      "migration_executed": false
+    "fail_closed_window": {
+      "upgrade_execute_slot": 530814831,
+      "migration_execute_slot": 530815097,
+      "window_slots": 266,
+      "legacy_pool_bytes": 234,
+      "legacy_root_bytes": 219,
+      "ordinary_instruction_error": "AccountDidNotDeserialize (3003)",
+      "escrow_micro_usdc_throughout": 150960,
+      "bond_micro_usdc_throughout": 99040,
+      "funds_could_move": false,
+      "mainnet_runbook": "Create and approve both proposals in advance; verify buffer, ELF, complete enumeration and migration simulation; execute back to back at a quiet time; stop on any migration failure."
+    },
+    "upgrade_proposal_14": {
+      "proposal_index": 14,
+      "inner_simulation_success": true,
+      "inner_simulation_units": 2370,
+      "create_proposal": {
+        "sig": "3PT6MSFkJNK5tyE58c1BeqKzpCxG1wh8ksJdTvNGDQKoBzkyvYnbwXS7LdwodEG38oqkd4QizeqVBW8Vyv3uHQeb",
+        "slot": 530814792
+      },
+      "approval_founder": {
+        "sig": "4r4K6y2x1c7t5QAfiLFaD5QYFqTF5G5cB4VcwAp84nvD7EYwzvgxVwoiu8bWKksdpbZ9eZvSo3gHo12poHEY8czJ",
+        "slot": 530814805
+      },
+      "approval_teammate_rotated": {
+        "sig": "vrLFkwqHdwFDYJUWiPFZe8wyM5Q5mz5fpQPXhwyVuKUVoJeJWorC2souAN8zAn8jptg4xUx2Nvi8Ztx8pUodwDH",
+        "slot": 530814818
+      },
+      "execute": {
+        "sig": "2yHPwSuAMpDobKmz5gTn8FMfv8PvSaxDVuXRMYCUpBu7aMH3nSYbHRWArmsC65q7LDVFaLvtiGP1oiZLeiTDnYq7",
+        "slot": 530814831
+      }
+    },
+    "post_upgrade": {
+      "last_deployed_slot": 530814831,
+      "program_bytes": 457760,
+      "program_data_space_bytes": 457805,
+      "program_data_header_bytes": 45,
+      "program_data_program_area_bytes": 457760,
+      "upgrade_authority": "BhLQqw5rkr3otQoXvJSRjiaNHTgdcgXVkqXv8mwEhhJq"
+    },
+    "migration_proposal_15": {
+      "proposal_index": 15,
+      "simulated_before_create": true,
+      "simulation_units": 20782,
+      "simulated_event": "AccountsMigrated root_count=3 reserved_by_roots=0 pending_slash=0 live_declared=0",
+      "create_proposal": {
+        "sig": "ij8hBeyMRkamgGD5x6Egs3MFQGfF1st7JX8wf5p6iNwYLyC3n7f2MzY6mjnyc6Wjzp6LFuQgsVejg1TYPyt5Jg1",
+        "slot": 530815060
+      },
+      "approval_founder": {
+        "sig": "2oWhUrMKp1BT67mPSXyEdcm7G5ysEQYoRjx9daHxjTLw5bJTJVCCJ1cAUUnf1S8LQ896R4U8oALrWBsvT5DqVTC8",
+        "slot": 530815072
+      },
+      "approval_teammate_rotated": {
+        "sig": "4cg66S4f6YPrJkWE6uZPrzLpkcPSetYkMGiWnAvRG9kkBvB3XZPNo1GfdvDWYxdfHAXmQoLRRAcGRXS6kYbHSmww",
+        "slot": 530815084
+      },
+      "execute": {
+        "sig": "3Q8pBNDx1x3Wk2GDbFsLbuVZSCjULLk6gpSCmGxQDqbEyL3ThCNZCN27iGtEGc1fEd9nF34DX6y5DtdWwKtL39za",
+        "slot": 530815097
+      }
+    },
+    "post_migration": {
+      "pool_bytes": 274,
+      "legacy_root_bytes": 248,
+      "legacy_root_count": 3,
+      "challenged_at": [
+        0,
+        0,
+        0
+      ],
+      "reserved_by_roots": 0,
+      "pending_slash": 0,
+      "live_declared": 0,
+      "pool_paused": false,
+      "admin_unchanged": true,
+      "backend_unchanged": true,
+      "escrow_micro_usdc": 150960,
+      "bond_micro_usdc": 99040,
+      "independent_readback_slot": 530816244
     }
   },
   "multi_leaf": {
-    "status": "NOT_RUN",
-    "reason": "Proposal 14 simulation failed; no three-leaf root, claims or A-068 refusal was attempted",
-    "depositor_a": "4BeYxngV6tpSBR8QZbeYrFdxdreUWqd3CLoGnCmtH2Fb",
-    "depositor_b": "RR9BpvccvHausfgstAjdHM6DJQZhvAo2VEU8ERXHdeq"
+    "status": "COMPLETE",
+    "window": 1796731218,
+    "root_account": "B9X4EPwz5Sxy1L7uAqs4pag3fkw93MdHwx29NPPqET2Z",
+    "merkle_root": "0xdddead9a5dab104a644bb14696ffc311921cbec5a689629531e863ec719a2f85",
+    "total_payout": 300000,
+    "leaves": [
+      {
+        "leaf_index": 0,
+        "depositor": "4BeYxngV6tpSBR8QZbeYrFdxdreUWqd3CLoGnCmtH2Fb",
+        "usdc_ata": "71KX6SnxhPD8b7qsth9HVrCngJ8DuL2tjLr1x2HYFN41",
+        "amount_micro_usdc": 100000,
+        "proof": [
+          "2c4bfb88f0119e8c1b01dd5542f40ced9bc7363d68a85220ea95b897ae889eba",
+          "e42e50dc013ecb06e7128348755e9187e978ae505576c523053b52d73d0d77a4"
+        ]
+      },
+      {
+        "leaf_index": 1,
+        "depositor": "RR9BpvccvHausfgstAjdHM6DJQZhvAo2VEU8ERXHdeq",
+        "usdc_ata": "HuJ1ztfJYTR4BeFfs47F3Xmqo23PFqm3CcEz2fQcnxRi",
+        "amount_micro_usdc": 100000,
+        "proof": [
+          "50f0bbeca5d71aa93efb5b812bfa9c5eb7fb4d84ef73271d2a1d489e6d109c25",
+          "e42e50dc013ecb06e7128348755e9187e978ae505576c523053b52d73d0d77a4"
+        ]
+      },
+      {
+        "leaf_index": 2,
+        "depositor": "AJmEJPsCBT7VpZ3CkxDWpcoeuBdqp3JzrcPr43ZntJpb",
+        "amount_micro_usdc": 100000,
+        "claimed": false,
+        "proof": [
+          "ce5b9744d1ac34764d2e6a0d621fb34ddfa596d08a0021a588c1d3c4225b0dcb",
+          "0d9cdd58704c27a074c658836b903eca5ec4aee33489f9abf16586632e7e2771"
+        ]
+      }
+    ],
+    "prepay": {
+      "amount_micro_usdc": 300000,
+      "sig": "HBvCfdbhgWEUG1y7m27r6UxiTm8yBfQnZVQq7gn469srQCzH9FJKNjZAQEcPEJh5iHZ7PgbvCHAjKaUGsaMzWmu",
+      "slot": 530815245,
+      "escrow_before": 150960,
+      "escrow_after": 450960,
+      "renter_prepaid_record_after": 700000
+    },
+    "fund_bond": {
+      "amount_micro_usdc": 300000,
+      "sig": "5m9EFULQmRGMoJeM4oQTmJL99HsyELbbKsGVvF4Eo82NTkndwVHTiXucFMdBNLMBiQtnzPZPEopWDUUqV4pH3wmF",
+      "slot": 530815384,
+      "bond_record_after": 399040,
+      "bond_vault_after": 399040
+    },
+    "fund_depositor_a_sol": {
+      "lamports": 10000000,
+      "sig": "3QrTesBTc7XdAJ7HEybPechqhm6USnY4tzQmbn7b7Y8zpVhEGXqEhVJcPRjr4FXkAdUQgdmbQsJMdX71TtKgxdby",
+      "slot": 530815451
+    },
+    "post_root": {
+      "sig": "5nvQtsU2e5erDPNvVVQJMtw69BxdyHvpVFXqBoC5gn1hmGcwARGZ3YysoK4qN87yP2pdEJ4mFu4DcsjnNYRFoBL2",
+      "slot": 530815580,
+      "posted_at": 530815580,
+      "leaf_count": 3,
+      "bond_snapshot": 399040,
+      "event": "RootPosted window=1796731218 total_payout=300000 bond=399040 posted_at=530815580 leaf_count=3"
+    },
+    "challenge": {
+      "sig": "5qGtDxTcxnr3stSTrNcc5dKLWLvk6qLAVATatbPZ8hebiYwPhQJEHtA11eZscRdZPap96Gazdo6Zju7oZMmwgHWw",
+      "slot": 530815625,
+      "slots_after_posting": 45,
+      "challenger": "DtNTR9Nn9A7Ld1j3KRGoxVC18oeazSRKrD7MZydTxjgk",
+      "evidence_preimage": "M11-E three-leaf root 1796731218: reviewer challenge before the stands ruling, 2026-12-08",
+      "evidence_preimage_bytes": 89,
+      "evidence_sha256": "0x29b4bbfc47d1443ec953ed2cfad9a33870a3e02f4fb874e86c586387ced393d6"
+    },
+    "ruling": {
+      "proposal_index": 16,
+      "ruling": "RootStands",
+      "simulated_before_create": true,
+      "simulation_units": 11250,
+      "create_proposal": {
+        "sig": "ULoRJSXkpWMQKRQXiTC2AZ8kCcVHS9C9LYzwrwMGUKfs6atMpKpBD2sy1B31xGuaPjWT7YwK37MTba3yMFUaPBJ",
+        "slot": 530815750
+      },
+      "approval_founder": {
+        "sig": "5byzvXma8oH3AJq4jMmSaRffg3nNLG5c4U4eTEuoxzYo7c2Ti4o86RFWJ5jLycBwNbp7mpca9sRRfcFq7rUYLdNu",
+        "slot": 530815763
+      },
+      "approval_teammate_rotated": {
+        "sig": "2j5fEepctX4HDqsAfKNyFYfgwuCeNz73k2rhP9rzGbL8BBWgqcfwKnBk32gyonj1kJNQDUPjzYX6nYzRi3GxhMmn",
+        "slot": 530815774
+      },
+      "execute": {
+        "sig": "jm7avP5VqH1KDt3ur33Mj45Q4hL7UKf1prirfqsXgd8jHzLRn6VQTYUD6bsajhBEhS44fWFhTEshM14chG2BQrr",
+        "slot": 530815786
+      },
+      "event": "ChallengeResolved window=1796731218 root_stands=true slash_amount=0",
+      "ruled_rounds": 1,
+      "challenged_at": 530815625,
+      "lapse_extension": 161
+    },
+    "direct_claim": {
+      "leaf_index": 0,
+      "sig": "3gUGaMLnwZwxw51x1nomnCPSgQ2RLL35AZKtxab7odvrndNvW6wuPwbvUThAMCjRBGGQRPe3nCCvniGjB1dUviWx",
+      "slot": 530815893,
+      "authority_fee_and_rent_payer": "4BeYxngV6tpSBR8QZbeYrFdxdreUWqd3CLoGnCmtH2Fb",
+      "claim_marker": "Hi4Umf73uGHT9CnKt4pjfzfQWozyxn4ekHm45kXVQHmJ",
+      "amount_micro_usdc": 100000,
+      "escrow_before": 450960,
+      "escrow_after": 350960,
+      "depositor_balance_before": 0,
+      "depositor_balance_after": 100000,
+      "event": "ClaimPaid window=1796731218 leaf_index=0 amount=100000 vault_balance_after=350960"
+    },
+    "assisted_claim": {
+      "leaf_index": 1,
+      "sig": "2byK12KzAYgHdhtPgANc9fbzpAwfDy9n5szYDapcgSEGLK5kfDirGUvyEADEU6PEVMfVP8wfKCYAyst2v7jiZwjP",
+      "slot": 530815940,
+      "authority_fee_and_rent_payer": "AJmEJPsCBT7VpZ3CkxDWpcoeuBdqp3JzrcPr43ZntJpb",
+      "claim_marker": "C44Q7yqdJR8n8iryTUfot62mmjrt8jYk3q384LWRvGp6",
+      "amount_micro_usdc": 100000,
+      "escrow_before": 350960,
+      "escrow_after": 250960,
+      "depositor_balance_before": 0,
+      "depositor_balance_after": 100000,
+      "event": "ClaimPaid window=1796731218 leaf_index=1 amount=100000 vault_balance_after=250960"
+    },
+    "phantom_refusal": {
+      "claimed_index": 3,
+      "leaf_content_and_proof_from_index": 0,
+      "simulation_error": "InstructionError(1, Custom(6013))",
+      "sig": "3bbxZUW1iDKdaYStmswL377a2hu11wJGM6P66Ny9mhHqacNVVbbhhvbqKMUBGKtn34Avunc4jiyLdrwZw2JzQM6K",
+      "slot": 530816056,
+      "error": "InvalidProof 6013 / 0x177d",
+      "marker": "CGAFytHXzywmCA4Xj1wFaWY6i6rr8t4eYpjrvzUVqtRG",
+      "marker_created": false,
+      "paid_out_unchanged": 200000,
+      "escrow_unchanged": 250960,
+      "depositor_a_unchanged": 100000
+    },
+    "final_readback": {
+      "slot": 530816149,
+      "independent_accounts_slot": 530816244,
+      "root_status": "Active",
+      "total_payout": 300000,
+      "paid_out": 200000,
+      "leaf_count": 3,
+      "ruled_rounds": 1,
+      "challenged_at": 530815625,
+      "lapse_extension": 161,
+      "reserved_by_roots": 100000,
+      "pending_slash": 0,
+      "live_declared": 300000,
+      "escrow_micro_usdc": 250960,
+      "bond_micro_usdc": 399040,
+      "depositor_a_micro_usdc": 100000,
+      "depositor_b_micro_usdc": 100000,
+      "operator_leaf_paid": false,
+      "multisig_transaction_index": 16,
+      "pool_paused": false,
+      "last_deployed_slot": 530814831
+    }
   }
 }
