@@ -550,8 +550,8 @@ async fn token_balance(
     Ok(u64::from_le_bytes(b))
 }
 
-/// Reads the final Pool/root pause snapshots and mirrors the on-chain formula:
-/// `posted_at + WINDOW + (total_paused_slots - paused_before)`.
+/// Mirror the program's single R11 clock, including a pause still in progress:
+/// `posted_at + WINDOW + (total_paused - paused_before) + current_pause`.
 async fn read_effective_window_end(
     rpc: &RpcClient,
     program: &Pubkey,
@@ -560,6 +560,7 @@ async fn read_effective_window_end(
     let root_acct = rpc.get_account(root).await?;
     let pool = Pubkey::find_program_address(&[SEED_POOL], program).0;
     let pool_acct = rpc.get_account(&pool).await?;
+    let now = i64::try_from(rpc.get_slot().await?)?;
     let posted_at = i64::from_le_bytes(root_acct.data[89..97].try_into().expect("posted_at"));
     let paused_before = i64::from_le_bytes(
         root_acct.data[223..231]
@@ -571,11 +572,69 @@ async fn read_effective_window_end(
             .try_into()
             .expect("final Pool total_paused_slots"),
     );
+    let paused_at = i64::from_le_bytes(
+        pool_acct.data[266..274]
+            .try_into()
+            .expect("final Pool paused_at"),
+    );
+    let pause_in_progress = if pool_acct.data[168] != 0 {
+        now.checked_sub(paused_at)
+            .filter(|elapsed| paused_at > 0 && *elapsed >= 0)
+            .ok_or("invalid in-progress pause clock")?
+    } else {
+        0
+    };
     let end = posted_at
         .checked_add(CHALLENGE_WINDOW_SLOTS as i64)
         .and_then(|value| total_paused.checked_sub(paused_before)?.checked_add(value))
+        .and_then(|value| value.checked_add(pause_in_progress))
         .ok_or("effective challenge-window arithmetic overflow")?;
     Ok(u64::try_from(end)?)
+}
+
+/// Build the permissionless R11 `expire_root` crank: writable Pool and root,
+/// no instruction signer and no arguments. The later devnet session sends it.
+#[allow(dead_code)]
+fn expire_root_ix(program: &Pubkey, pool: &Pubkey, root: &Pubkey) -> Instruction {
+    pool_ix(
+        program,
+        "expire_root",
+        Vec::new(),
+        vec![AccountMeta::new(*pool, false), AccountMeta::new(*root, false)],
+    )
+}
+
+/// Build `migrate_v1(leaf_counts)` with one writable legacy/final root per
+/// supplied count. The admin authorizes and the separate payer funds reallocation.
+#[allow(dead_code)]
+fn migrate_v1_ix(
+    program: &Pubkey,
+    pool: &Pubkey,
+    admin: &Pubkey,
+    payer: &Pubkey,
+    roots: &[Pubkey],
+    leaf_counts: &[u32],
+) -> Result<Instruction, Box<dyn std::error::Error>> {
+    if roots.len() != leaf_counts.len() {
+        return Err("one leaf count per migrated root is required".into());
+    }
+    let mut args = Vec::with_capacity(4 + leaf_counts.len() * 4);
+    args.extend_from_slice(
+        &u32::try_from(leaf_counts.len())
+            .map_err(|_| "leaf-count vector exceeds the borsh u32 length")?
+            .to_le_bytes(),
+    );
+    for count in leaf_counts {
+        args.extend_from_slice(&count.to_le_bytes());
+    }
+    let mut accounts = vec![
+        AccountMeta::new(*pool, false),
+        AccountMeta::new_readonly(*admin, true),
+        AccountMeta::new(*payer, true),
+        AccountMeta::new_readonly(Pubkey::new_from_array(SYSTEM_PROGRAM_BYTES), false),
+    ];
+    accounts.extend(roots.iter().map(|root| AccountMeta::new(*root, false)));
+    Ok(pool_ix(program, "migrate_v1", args, accounts))
 }
 
 /// Lowercase hex of a 32-byte value, for printing the root.

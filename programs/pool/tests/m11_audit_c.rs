@@ -129,6 +129,18 @@ const _: () = {
 /// A challenger's commitment to an off-chain fraud proof (recorded, never
 /// verified — the chain cannot read the books).
 const EVIDENCE: [u8; 32] = [0xC3; 32];
+/// Historical R9 PoCs still derive their old marker addresses locally after
+/// R10 removes the program and shared-harness seed. No active instruction uses it.
+const LEGACY_SEED_RULED: &[u8] = b"ruled";
+
+/// Derive the retired `[ruled, root, challenger]` address for historical PoCs.
+fn legacy_ruled(root: &Pubkey, challenger: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(
+        &[LEGACY_SEED_RULED, root.as_ref(), challenger.as_ref()],
+        &common::program_id(),
+    )
+    .0
+}
 
 // ---------------------------------------------------------------------------
 // Outcome helpers — the three shapes every leg of every test takes.
@@ -433,7 +445,7 @@ impl F {
     /// the fixture fee payer as explicit marker-rent payer.
     fn resolve_ix_for(
         &self,
-        challenger: &Pubkey,
+        _challenger: &Pubkey,
         window: u64,
         ruling: ixs::Ruling<'_>,
     ) -> Instruction {
@@ -443,8 +455,6 @@ impl F {
             &addrs::root(window),
             &addrs::bond(),
             &self.victim_w,
-            challenger,
-            &self.ctx.payer.pubkey(),
             window,
             ruling,
         )
@@ -2249,8 +2259,6 @@ async fn clean_clock_boundary_a_spoofed_clock_and_the_slashed_root_gates() {
             &addrs::root(4),
             &addrs::bond(),
             &f.victim_w,
-            &f.rogue.pubkey(),
-            &f.ctx.payer.pubkey(),
             4,
             ixs::Ruling::Stands,
         );
@@ -3496,8 +3504,6 @@ async fn poc_c2_a082_low_r6_checks_ownership_not_spendability_a_pda_victim_passe
         &addrs::root(1),
         &addrs::bond(),
         &sink,
-        &f.rogue.pubkey(),
-        &f.ctx.payer.pubkey(),
         1,
         ixs::Ruling::False {
             slash_amount: 4 * USDC,
@@ -3770,6 +3776,9 @@ fn new_root_bytes(
         bump,
         leaf_count,
         paused_before: 0,
+        ruled_rounds: 0,
+        challenged_at: 0,
+        lapse_extension: 0,
     };
     let mut out = <pool::SettlementRoot as Discriminator>::DISCRIMINATOR.to_vec();
     out.extend(borsh::to_vec(&value).expect("a root serializes"));
@@ -4398,8 +4407,6 @@ async fn clean_c2_a_victim_account_closed_before_the_slash_is_recreatable_and_a_
             &addrs::root(2),
             &addrs::bond(),
             proof,
-            &f.rogue.pubkey(),
-            &f.ctx.payer.pubkey(),
             2,
             ixs::Ruling::False {
                 slash_amount: USDC,
@@ -4523,8 +4530,6 @@ async fn clean_c2_counters_equal_the_balances_they_summarise_and_a_paused_disput
                 &addrs::root(5),
                 &addrs::bond(),
                 &f.dep_w[3],
-                &f.rogue.pubkey(),
-                &f.ctx.payer.pubkey(),
                 5,
                 ixs::Ruling::False {
                     slash_amount: 10 * USDC,
@@ -4733,7 +4738,7 @@ const ANCHOR_CONSTRAINT_HAS_ONE: u32 = 2001;
 /// Final account sizes after D2: Pool and SettlementRoot, discriminators
 /// included (mirrors of the doctrine file's constants).
 const C3_FINAL_POOL_LEN: usize = 274;
-const C3_FINAL_ROOT_LEN: usize = 231;
+const C3_FINAL_ROOT_LEN: usize = 248;
 /// Legacy (devnet-v1) sizes the migration starts from.
 const C3_LEGACY_POOL_LEN: usize = 234;
 const C3_LEGACY_ROOT_LEN: usize = 219;
@@ -4820,15 +4825,12 @@ async fn c3_refund(f: &F, amount: u64) -> Result<(), BanksClientError> {
 /// A stands ruling on `window` with an EXPLICIT marker-rent payer (the
 /// challenger is read from the root, as `F::resolve` does).
 async fn c3_stands_by(f: &F, payer: &Keypair, window: u64) -> Result<(), BanksClientError> {
-    let challenger = f.root(window).await.challenger;
     let ix = ixs::resolve_challenge(
         &addrs::pool(),
         &f.admin.pubkey(),
         &addrs::root(window),
         &addrs::bond(),
         &f.victim_w,
-        &challenger,
-        &payer.pubkey(),
         window,
         ixs::Ruling::Stands,
     );
@@ -4898,6 +4900,9 @@ async fn c3_legacy_state(f: &mut F, roots: &[C3LegacyRoot]) -> Vec<Pubkey> {
             bump,
             leaf_count: 0,
             paused_before: 0,
+            ruled_rounds: 0,
+            challenged_at: 0,
+            lapse_extension: 0,
         };
         let mut bytes = <pool::SettlementRoot as Discriminator>::DISCRIMINATOR.to_vec();
         bytes.extend(borsh::to_vec(&final_layout).expect("a root serializes"));
@@ -4957,6 +4962,7 @@ fn c3_migrate_ix(f: &F, admin: &Pubkey, roots: &[Pubkey], leaf_counts: Vec<u32>)
 ///   sentence "a marker address that holds lamports but is not
 ///   program-owned blocks nothing".
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 26"]
 async fn poc_c3_a085_med_a_prefunded_marker_pda_makes_a_stands_ruling_impossible_so_one_key_freezes_a_root_for_good()
  {
     const LABEL: &str = "A-085 (C3 item Z)";
@@ -4975,7 +4981,7 @@ async fn poc_c3_a085_med_a_prefunded_marker_pda_makes_a_stands_ruling_impossible
     // ---- A THIRD PARTY funds the address before the challenger ever uses it.
     let griefer = f.deps[2].insecure_clone();
     let rogue = f.rogue.insecure_clone();
-    let marker2 = addrs::ruled(&addrs::root(2), &rogue.pubkey());
+    let marker2 = legacy_ruled(&addrs::root(2), &rogue.pubkey());
     let rent = f.banks().get_rent().await.expect("bank answers");
     let parked = rent.minimum_balance(8 + 1);
     let before = f.lamports(&griefer.pubkey()).await;
@@ -5001,7 +5007,7 @@ async fn poc_c3_a085_med_a_prefunded_marker_pda_makes_a_stands_ruling_impossible
     // ---- The CHALLENGER funds his own marker address. The price has a
     // floor: the runtime refuses to bring an account into existence below
     // rent exemption, so a single lamport is not enough.
-    let marker1 = addrs::ruled(&addrs::root(1), &rogue.pubkey());
+    let marker1 = legacy_ruled(&addrs::root(1), &rogue.pubkey());
     let step = "one lamport short of rent exemption: the runtime refuses the funding itself";
     let err = refused(
         step,
@@ -5024,7 +5030,7 @@ async fn poc_c3_a085_med_a_prefunded_marker_pda_makes_a_stands_ruling_impossible
     let self_cost = before - f.lamports(&rogue.pubkey()).await;
     assert_eq!(f.lamports(&marker1).await, parked);
     assert_eq!(f.lamports(&marker2).await, parked);
-    let marker3 = addrs::ruled(&addrs::root(3), &rogue.pubkey());
+    let marker3 = legacy_ruled(&addrs::root(3), &rogue.pubkey());
     assert_eq!(
         f.lamports(&marker3).await,
         0,
@@ -5189,6 +5195,7 @@ async fn poc_c3_a085_med_a_prefunded_marker_pda_makes_a_stands_ruling_impossible
 ///   and add the sentences "a root does not lapse during a pause" and "a
 ///   challenge inside a frozen window still lands while paused".
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 28"]
 async fn poc_c3_a086_med_r8_freezes_the_window_end_but_not_the_clock_so_a_root_expires_during_a_pause()
  {
     const LABEL: &str = "A-086 (C3 items W and X)";
@@ -5330,6 +5337,7 @@ async fn poc_c3_a086_med_r8_freezes_the_window_end_but_not_the_clock_so_a_root_e
 ///   skip) so an incomplete first call is resumable; and add the two
 ///   sentences above.
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 30"]
 async fn poc_c3_a087_low_migrate_v1_trusts_its_root_list_a_duplicate_double_reserves_and_an_omitted_root_is_bricked()
  {
     const LABEL: &str = "A-087 (C3 item AA)";
@@ -6064,6 +6072,7 @@ async fn c3_pin_migrate_v1_emits_exactly_one_accounts_migrated_per_call_and_the_
 ///   `live_declared` release a root's total when `paid_out == total_payout`
 ///   (in `claim`), or add an explicit `finalize_root`.
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 32"]
 async fn obs_c3_y_a_fully_paid_root_holds_its_declared_total_against_the_bond_until_it_expires() {
     const LABEL: &str = "C3 item Y";
     let mut f = fixture().await;
@@ -6258,6 +6267,7 @@ async fn clean_c3_x_expiry_releases_exactly_the_unpaid_remainder_and_the_capacit
 /// end shifts that end by the pause, re-opens no challenge window, and the
 /// claim pays at the new end.
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 33"]
 async fn obs_c3_w_a_no_op_toggle_emits_an_event_but_changes_no_byte_and_a_pause_at_the_effective_end_reopens_no_window()
  {
     const LABEL: &str = "C3 item W";
@@ -6362,6 +6372,7 @@ async fn obs_c3_w_a_no_op_toggle_emits_an_event_but_changes_no_byte_and_a_pause_
 ///   "a ruling of stands extends the root's lapse by the slots its
 ///   challenge was pending" — or the runbook line above.
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 31"]
 async fn obs_c3_x_a_challenge_one_slot_before_the_effective_end_outlives_the_lapse_and_a_late_stands_ruling_is_at_once_expirable()
  {
     const LABEL: &str = "C3 item X (late challenge)";
@@ -6470,6 +6481,7 @@ async fn obs_c3_x_a_challenge_one_slot_before_the_effective_end_outlives_the_lap
 ///   payer chooses neither the amount nor the content: both are the
 ///   program's.
 #[tokio::test]
+#[ignore = "superseded by D4; doctrine sentence 26"]
 async fn clean_c3_z_the_marker_rent_payer_can_only_fund_the_marker_or_fail_its_own_transaction() {
     const LABEL: &str = "C3 item Z (payer)";
     let f = fixture().await;
@@ -6482,8 +6494,8 @@ async fn clean_c3_z_the_marker_rent_payer_can_only_fund_the_marker_or_fail_its_o
     lands("challenge W1", f.challenge(&f.rogue, 1)).await;
     lands("challenge W2", f.challenge(&f.rogue, 2)).await;
     common::fund(f.banks(), &f.ctx.payer, &f.admin.pubkey(), 100_000_000).await;
-    let marker1 = addrs::ruled(&addrs::root(1), &f.rogue.pubkey());
-    let marker2 = addrs::ruled(&addrs::root(2), &f.rogue.pubkey());
+    let marker1 = legacy_ruled(&addrs::root(1), &f.rogue.pubkey());
+    let marker2 = legacy_ruled(&addrs::root(2), &f.rogue.pubkey());
 
     // ---- (1) An unfunded payer fails its own transaction.
     let broke = Keypair::new();
@@ -6522,7 +6534,7 @@ async fn clean_c3_z_the_marker_rent_payer_can_only_fund_the_marker_or_fail_its_o
     );
     let (_, bump) = Pubkey::find_program_address(
         &[
-            pool::SEED_RULED,
+            LEGACY_SEED_RULED,
             addrs::root(1).as_ref(),
             f.rogue.pubkey().as_ref(),
         ],

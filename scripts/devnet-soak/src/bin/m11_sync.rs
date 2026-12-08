@@ -106,7 +106,6 @@ const SEED_ROOT: &[u8] = b"settlement_root";
 const SEED_CLAIM_MARKER: &[u8] = b"claim_marker";
 const SEED_BOND: &[u8] = b"bond";
 const SEED_BOND_VAULT: &[u8] = b"bond_vault";
-const SEED_RULED: &[u8] = b"ruled";
 
 /// ProgramData layout: `[u32 tag=3][u64 deployed_slot][u8 option][32 B
 /// authority]` — option at 12, authority at 13..45 (verified live 2026-11-01).
@@ -539,6 +538,11 @@ async fn settle_verify(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error:
     let leaf_count = u32::from_le_bytes(r.data[219..223].try_into().expect("leaf_count"));
     let paused_before =
         i64::from_le_bytes(r.data[223..231].try_into().expect("paused_before"));
+    let ruled_rounds = r.data[231];
+    let challenged_at =
+        i64::from_le_bytes(r.data[232..240].try_into().expect("challenged_at"));
+    let lapse_extension =
+        i64::from_le_bytes(r.data[240..248].try_into().expect("lapse_extension"));
     let status_name = match status {
         0 => "Active",
         1 => "Challenged",
@@ -552,7 +556,9 @@ async fn settle_verify(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error:
     );
     println!("[m11-sync]   merkle_root=0x{}", hex32(&merkle));
     println!("[m11-sync]   total_payout={total} paid_out={paid_out} bond_snapshot={bond}");
-    println!("[m11-sync]   leaf_count={leaf_count} paused_before={paused_before}");
+    println!(
+        "[m11-sync]   leaf_count={leaf_count} paused_before={paused_before} ruled_rounds={ruled_rounds} challenged_at={challenged_at} lapse_extension={lapse_extension}"
+    );
     println!(
         "[m11-sync]   stands_ruled={stands_ruled} challenger={challenger} evidence=0x{}",
         hex32(&evidence)
@@ -651,15 +657,7 @@ async fn challenge_root(
     }
     let evidence = sha256(evidence_preimage);
     let pool_pda = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
-    let ruled = Pubkey::find_program_address(
-        &[
-            SEED_RULED,
-            root.as_ref(),
-            ctx.rogue_upgrader.pubkey().as_ref(),
-        ],
-        &ctx.pool,
-    )
-    .0;
+    // R10: pool, challenger, root and clock only — no marker account exists.
     let ix = pool_ix(
         "challenge",
         (window, evidence),
@@ -668,7 +666,6 @@ async fn challenge_root(
             AccountMeta::new_readonly(ctx.rogue_upgrader.pubkey(), true),
             AccountMeta::new(root, false),
             AccountMeta::new_readonly(solana_program::sysvar::clock::ID, false),
-            AccountMeta::new_readonly(ruled, false),
         ],
     );
     println!(
@@ -841,18 +838,8 @@ async fn resolve_stands(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error
     // Stands names no victim, but the shared account list still requires a
     // readonly Token-v3 account; use the known depositor's canonical USDC ATA.
     let victim_proof = ata(&ctx.depositor.pubkey(), &ctx.usdc, &ctx.token_v3)?;
-    let root_acct = ctx.rpc.get_account(&root).await?;
-    let challenger = Pubkey::new_from_array(
-        root_acct.data[105..137]
-            .try_into()
-            .expect("recorded challenger"),
-    );
-    let ruled = Pubkey::find_program_address(
-        &[SEED_RULED, root.as_ref(), challenger.as_ref()],
-        &ctx.pool,
-    )
-    .0;
-    // Borsh enum Ruling::RootStands is the single variant byte 0.
+    // Borsh enum Ruling::RootStands is the single variant byte 0. R10 rulings
+    // create no account, so no challenger marker, rent payer or system program.
     let ix = pool_ix(
         "resolve_challenge",
         (window, 0u8),
@@ -862,11 +849,6 @@ async fn resolve_stands(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error
             AccountMeta::new(root, false),
             AccountMeta::new_readonly(bond, false),
             AccountMeta::new_readonly(victim_proof, false),
-            AccountMeta::new(ruled, false),
-            // Squads can produce the vault PDA signature inside execution; an
-            // outer fee payer's signature would not carry into the inner ix.
-            AccountMeta::new(ctx.vault, true),
-            AccountMeta::new_readonly(solana_program::system_program::ID, false),
         ],
     );
     let ms_state = squads::get_multisig(&ctx.rpc, &ctx.ms).await?;
@@ -903,7 +885,6 @@ async fn resolve_false(
     if slash_amount == 0 {
         return Err("SAT-2c proves a real slash: a RootFalse ruling of 0 is refused here".into());
     }
-    let acct = ctx.rpc.get_account(&root).await?;
     let pool_pda = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
     let bond = Pubkey::find_program_address(&[SEED_POOL, SEED_BOND], &ctx.pool).0;
     let pool_acct = ctx.rpc.get_account(&pool_pda).await?;
@@ -940,16 +921,6 @@ async fn resolve_false(
         ).into());
     }
     let bond_vault = Pubkey::find_program_address(&[SEED_POOL, SEED_BOND_VAULT], &ctx.pool).0;
-    let challenger = Pubkey::new_from_array(
-        acct.data[105..137]
-            .try_into()
-            .expect("recorded challenger"),
-    );
-    let ruled = Pubkey::find_program_address(
-        &[SEED_RULED, root.as_ref(), challenger.as_ref()],
-        &ctx.pool,
-    )
-    .0;
     // The ruling's wire form: `window` (u64 LE), then the `Ruling` enum —
     // variant byte 1 is `RootFalse`, followed by `slash_amount`, `victim`.
     let ix = pool_ix(
@@ -961,10 +932,8 @@ async fn resolve_false(
             AccountMeta::new(root, false),
             AccountMeta::new_readonly(bond, false),
             // R6: ruling-time proof that the victim key owns this pool-USDC ATA.
+            // R10's fifth and final account; nothing is created by the ruling.
             AccountMeta::new_readonly(victim_ata, false),
-            AccountMeta::new(ruled, false),
-            AccountMeta::new(ctx.vault, true),
-            AccountMeta::new_readonly(solana_program::system_program::ID, false),
         ],
     );
     // Cross-check the serialization against a hand-built byte string — the
@@ -1218,7 +1187,7 @@ fn root_address(ctx: &Ctx, window: u64) -> Pubkey {
     Pubkey::find_program_address(&[SEED_ROOT, window.to_le_bytes().as_ref()], &ctx.pool).0
 }
 
-/// Mirror R8's on-chain active-time formula from the final account layouts.
+/// Mirror R11's single on-chain clock, including the pause still in progress.
 /// Scripts wait or refuse using this value rather than the obsolete raw window.
 async fn effective_window_end(
     ctx: &Ctx,
@@ -1227,6 +1196,7 @@ async fn effective_window_end(
     let root_acct = ctx.rpc.get_account(root).await?;
     let pool_pda = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
     let pool_acct = ctx.rpc.get_account(&pool_pda).await?;
+    let now = i64::try_from(ctx.rpc.get_slot().await?)?;
     let posted_at = i64::from_le_bytes(root_acct.data[89..97].try_into().expect("posted_at"));
     let paused_before = i64::from_le_bytes(
         root_acct.data[223..231]
@@ -1238,11 +1208,70 @@ async fn effective_window_end(
             .try_into()
             .expect("final Pool total_paused_slots"),
     );
+    let paused_at = i64::from_le_bytes(
+        pool_acct.data[266..274]
+            .try_into()
+            .expect("final Pool paused_at"),
+    );
+    let pause_in_progress = if pool_acct.data[POOL_PAUSED_OFFSET] != 0 {
+        now.checked_sub(paused_at)
+            .filter(|elapsed| paused_at > 0 && *elapsed >= 0)
+            .ok_or("invalid in-progress pause clock")?
+    } else {
+        0
+    };
     let end = posted_at
         .checked_add(CHALLENGE_WINDOW_SLOTS as i64)
         .and_then(|value| total_paused.checked_sub(paused_before)?.checked_add(value))
+        .and_then(|value| value.checked_add(pause_in_progress))
         .ok_or("effective challenge-window arithmetic overflow")?;
     Ok(u64::try_from(end)?)
+}
+
+/// Build the permissionless expiry crank for the later devnet session. The
+/// instruction has no signer or arguments; the transaction's fee payer is enough.
+#[allow(dead_code)]
+fn expire_root_ix(ctx: &Ctx, window: u64) -> Instruction {
+    pool_ix(
+        "expire_root",
+        (),
+        vec![
+            AccountMeta::new(
+                Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0,
+                false,
+            ),
+            AccountMeta::new(root_address(ctx, window), false),
+        ],
+    )
+}
+
+/// Build the resumable migration with one root and operator-attested leaf count
+/// per `(window, count)` pair. Duplicate windows are rejected before any chain call.
+#[allow(dead_code)]
+fn migrate_v1_ix(
+    ctx: &Ctx,
+    admin: &Pubkey,
+    payer: &Pubkey,
+    roots: &[(u64, u32)],
+) -> Result<Instruction, Box<dyn std::error::Error>> {
+    let mut accounts = vec![
+        AccountMeta::new(
+            Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0,
+            false,
+        ),
+        AccountMeta::new_readonly(*admin, true),
+        AccountMeta::new(*payer, true),
+        AccountMeta::new_readonly(solana_program::system_program::ID, false),
+    ];
+    let mut leaf_counts = Vec::with_capacity(roots.len());
+    for (index, (window, count)) in roots.iter().enumerate() {
+        if roots[..index].iter().any(|(previous, _)| previous == window) {
+            return Err("duplicate migration root window".into());
+        }
+        accounts.push(AccountMeta::new(root_address(ctx, *window), false));
+        leaf_counts.push(*count);
+    }
+    Ok(pool_ix("migrate_v1", leaf_counts, accounts))
 }
 
 /// Read just the two fields every SAT-2b gate needs: `posted_at` and status.

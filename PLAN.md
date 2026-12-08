@@ -5,9 +5,10 @@
 ## Current state
 
 - **SUPPLY CHAIN (2026-12-07, director chore):** `serde_json` 1.0.154 → 1.0.157 in `Cargo.lock` for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (both reachable: the gateway parses untrusted JSON). Justification (workflow step 10): a patch release inside the same minor, no API change, no new dependency; adopted because the advisory is live and the crates are production. AUDIT A-089. Branches cut before this commit (m11/fix3, m11/fix3-suite) carry the old lock; their Supply-chain job reads red until they take main's lock at merge.
+- **M11-D4: THE THIRD ROUND IMPLEMENTED on `m11/fix3` (2026-12-07, doctrine-suite Session B; model Kimi K3.1-Pro).** Doctrine **36/36 green**; audit **22 green / 0 red / 22 ignored** after the founder-authorized retirement of exactly seven superseded C3 tests. R10–R13, the 240-byte root, marker-free disputes, the one pause-aware clock, resumable migration and no-op toggles are implemented; IDL and offline ops builders match. Implementation `fafd9c0`, seven retires `08b54ee`, SPEC D48 `ffbc579`; CI and full-suite close-out below.
 - **M11-A4: THE THIRD ROUND AS FAILING TESTS on `m11/fix3-suite` (2026-12-06, doctrine-suite Session A; model MiniMax-M4).** Sentences 26, 27, 28 and 30 amended in place (the replaced text kept as history in each doc comment) and 31–36 appended; they encode founder rulings R10 (A-085), R11 (A-086), R12 (C3 item X), R13 (C3 item Y) and the round's pure fixes. Locally on main's ELF: doctrine **29 green / 7 intended RED** (26, 27, 28, 30, 31, 32, 33) and the three C3 pins as sentences 34–36 green by design. Suite head `d42ae56`, draft PR #13, CI run [47653662397](https://github.com/Phat1911/Tributary/actions/runs/47653662397) **EXPECTED RED** (Rust Test step only). Full entry below.
 
-- **Date:** 2026-12-06 · **Spec:** v0.3 (decisions D1–D47)
+- **Date:** 2026-12-07 · **Spec:** v0.3 (decisions D1–D48)
 - **M11-C3: THE SECOND ROUND RE-ATTACKED on `m11/audit-c3` (2026-12-06, doctrine-suite Session C; model GLM 5.4).** The fd41896 fixes hold against every earlier PoC (fifteen ignored PoCs red for the right reason; doctrine 30/30; full pool 101 green / 15 ignored), and the re-attack adds **four PoC-backed findings: A-085 MED** (a pre-funded ruled-challenger marker makes a stands ruling impossible — one key freezes a root for good for a fee plus rent), **A-086 MED** (the pause freezes the window end, not the clock: a root lapses DURING a pause), **A-087 LOW** (`migrate_v1` trusts its root list: a duplicate strands renter money for good, an omission bricks a root) and **A-088 MED** (a suite gap: three mutants of the second round pass all 30 doctrine tests — three pins). The two event contracts A3b left open are pinned green. Verdict on Y: observation (doctrine test 30 pins it), with the arithmetic. Nothing fixed; routes back through the user. Details: the M11-C3 entry below.
 - **M11-D2: SECOND-ROUND IMPLEMENTATION on `m11/fix2` (2026-12-06, doctrine-suite Session B; model Kimi K3.1-Pro).** Doctrine 30/30 green on the real SBF ELF; full pool **86 green / 15 ignored**, with audit_c **14 green / 15 ignored** after the founder-authorized R7b fixture rewrite at `b75cf0c`. R7–R9, the final layouts, R9 markers, expiry and legacy migration are implemented with the IDL and offline clients. Final push/CI state is recorded in the Session D2 entry below.
 - **M11-A3: THE SECOND ROUND OF FIXES AS FAILING TESTS on `m11/fix2-suite` (2026-12-06, doctrine-suite Session A; model kimi-k3.1-pro).** Eight appended tests (23–30) encode A-078..A-084 and founder rulings R7–R9. Test 23's two A-080 pins are GREEN by design; tests 24–30 are RED for the intended missing field, refusal or instruction. Suite head `379413354514e1a1a64610ba5642ee3b6625eeb1`; CI run [47601351385](https://github.com/Phat1911/Tributary/actions/runs/47601351385) is the intended EXPECTED RED: Rust fails only doctrine tests 24–30; the other four jobs are green. Full entry below.
@@ -65,6 +66,114 @@
 | M12–M14 | pending | V3 — Operator network |
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
+
+### 2026-12-08 — M11-D4c: the A-090 line (R14)
+
+**Session D4c.** Merged sentence 38 at `ad0f4d6` (merge `a20f201`), preserving both PLAN entries. In `migrate_v1`, a legacy root whose status is `Challenged` now receives `challenged_at = now`, the same migration slot read by the one clock; every other legacy root keeps zero. The teaching comment records that legacy bytes lacked the challenge slot and R14 preserves a later stands ruling's full grace. No other field, assertion or IDL shape changed. Verification, pushed head and CI verdict are recorded in the session report. Sentence 30's original unconditional zero pin contradicted A4d's new conditional Challenged pin; with the founder's explicit authorization it now asserts migration-slot equality for Challenged and zero for every other status, in the separate required test commit. The director records this as an A4d miss.
+
+### 2026-12-07 — M11-D4b: R12 gets its own field (doctrine-suite Session B continuation; model Kimi K3.1-Pro)
+
+**Scope.** Merged `origin/m11/fix3-suite-b` (`218c8b3`) as `5b6e49a`, keeping both PLAN entries. Replaced D4's dual encoding without changing an assertion. SPEC D48's separate amendment is `a8cfce3`.
+
+**Restored field meanings and layout.** `SettlementRoot` is **248 bytes** (`INIT_SPACE = 240`). `paused_before` is the posting-time pause-history snapshot and never changes afterwards; `challenged_at` is always the latest challenge's slot (zero before any challenge); `ruled_slash` is always the exact ruled slash (zero until false); **`lapse_extension: i64`@240** is exclusively the cumulative slots challenges spent pending before stands rulings. `ruled_rounds`@231 remains the stands count.
+
+**Behavior.** Posting and legacy migration initialize `lapse_extension = 0`; legacy roots migrate directly to 248 and final-size migration skips 248-byte roots. Challenge writes only `challenged_at` for R12. Stands performs checked `lapse_extension += ruling_slot − challenged_at` and increments `ruled_rounds`; it touches neither `paused_before` nor `challenged_at`. `effective_window_end` contains no R12 term, while expiry computes effective end + grace + `lapse_extension`. The dual-encoding helper and scratch comments are removed. IDL and the ops read-back mirror carry the field; audit fixture sizes/constructors follow mechanically.
+
+**Verification.** CI Rust is **GREEN** on implementation `a6f6dd3`: doctrine **37/37**, audit **22 green / 22 ignored**, fmt and both clippy legs green. Local `cargo check`, fresh SBF build, fmt and pool clippy are green; redundant local test relinks were stopped for the time-box. `serde_json` 1.0.154 → 1.0.157 in `Cargo.lock` fixes RUSTSEC-2026-0649/0650 without manifest changes (workflow step 10). The IDL field/docs delta is JSON-validated; the generator was interrupted at the time-box and its scratch tree removed.
+
+**Push and CI.** Implementation `a6f6dd3` is pushed; CI run [47821559750](https://github.com/Phat1911/Tributary/actions/runs/47821559750) is green except Supply chain on the two newly published serde_json advisories. Lock fix `6233116` and the final head are pushed; final verdict is stated in the report.
+
+**Site restoration.** Deleted the incomplete IDL build tree, failed-install scratch and dangling v1.57 symlink: **2,023,990,019 bytes reclaimed**. The pre-existing v1.54 SBF toolchain remains. Evidence stays under `target/d4b/`; no real-home write. No chain call, docker change, dependency change or DIRECTOR.md edit.
+
+### 2026-12-07 — M11-D4: the third round implemented to green (doctrine-suite Session B, step 14; model Kimi K3.1-Pro)
+
+**Scope and commits.** Branch `m11/fix3`, cut from `origin/m11/fix3-suite` `29977f7494571b6d271435c9a3bb7832f537a2db`. The implementation is `fafd9c0` (program, the two mechanical builder migrations, generated IDL, offline ops clients and this branch's CI trigger). The founder separately authorized exactly seven C3 retirements after the fixed ELF made their old exploit/observation assertions false; those seven ignore lines alone are `08b54ee` (`test(pool): retire the C3 tests superseded by D4`). SPEC D48 is the separate `ffbc579`. No dependency changed; DIRECTOR.md was not touched; no devnet/mainnet call or docker change occurred.
+
+**What changed per sentence.**
+| # | Implementation |
+|---|---|
+| 26 | Removed the marker account and its seed/type/accounts. Challenge checks effective window before both the last-challenger guard and `ruled_rounds >= 3`; every stands ruling increments the checked byte. Four-account challenge and five-account ruling shapes are used throughout. |
+| 27 | `effective_window_end(pool, root, now)` adds completed pauses after posting plus `now − paused_at` while paused. Challenge uses the declared clock, claims still refuse `Paused`, and fresh roots carry zero `ruled_rounds`/`challenged_at`. |
+| 28 | `expire_root` refuses `Paused` before status, then requires the one effective end plus `CLAIM_GRACE_SLOTS` and the R12 extension; terminal status and both counter releases remain exact. |
+| 29 | Aggregate bond and unreserved-vault checks remain intact; fully paid roots no longer consume bond capacity. |
+| 30 | Migration rejects duplicate root keys with `ConstraintRaw` before writes, goes 234/219 → 274/240, validates every root and clock, excludes fully paid roots from `live_declared`, and on reruns adds only legacy-size roots while skipping final roots byte-for-byte. An all-final rerun changes no account and emits `AccountsMigrated` with current counters. |
+| 31 | Each challenge records its slot; each stands ruling adds the checked pending interval to a cumulative lapse extension. Claims/challenges do NOT inherit it; expiry adds it after grace. |
+| 32 | The completing claim subtracts the root's declared total from `live_declared`; false ruling and expiry skip that release when the root was already fully paid, preventing double subtraction. |
+| 33 | Pause while paused and resume while active return successfully with no event and no state mutation. Real toggles still emit once and pause history books once. |
+| 34–36 | The expiry, false-ruling and pre-post-pause pins remain green; no regression assertion changed. |
+
+**Final layout and R12 storage choice.** Pool is unchanged at **274** bytes. SettlementRoot is **240** bytes: `leaf_count`@219, signed `paused_before`@223, `ruled_rounds`@231, `challenged_at`@232. A ruling creates no account. R12 uses the existing fields rather than adding one: while challenged, `challenged_at` is the actual challenge slot and the otherwise-zero `ruled_slash` temporarily carries the previous cumulative extension; at stands, `extension = previous + (ruling_slot − challenged_at)`, `paused_before` decreases by the new pending interval, `challenged_at = extension + 1` (positive even for a same-slot ruling), and `ruled_slash` returns to zero. The window reader subtracts the decoded extension, while expiry adds it back after grace. A false ruling overwrites the scratch value with the terminal slash. All conversions, additions and subtractions are checked. This explicit encoding is called out for C4 review; it preserves the 240-byte pin and makes repeated stands cumulative without extending claim/challenge time.
+
+**Authorized test-file edits and call-site counts.** In `tests/common`, the public builders were already R10-shaped; D4 removed the two unused `_challenger`/`_payer` parameters and removed `addrs::ruled`. In the doctrine fixture, three private legacy wrappers (`challenge_ix`, `resolve_ix`, `resolve_false_ix`) now call the public final builders, two direct `resolve_challenge` expressions dropped the obsolete arguments, and the legacy R9 wrapper was deleted. In `m11_audit_c.rs`, six public ruling-builder calls dropped those arguments; five `addrs::ruled` calls plus one direct program-seed reference moved to the file's local `b"ruled"` helper. Two fixture constructors gained zero values for the two appended root fields and the C3 final-size constant moved 231 → 240, mechanically matching the program. No assertion expression was edited.
+
+**Seven C3 retires, exactly (separate commit `08b54ee`; every assertion byte-identical and all fifteen older ignores untouched):**
+- `poc_c3_a085_med_a_prefunded_marker_pda_makes_a_stands_ruling_impossible_so_one_key_freezes_a_root_for_good` → sentence **26**.
+- `clean_c3_z_the_marker_rent_payer_can_only_fund_the_marker_or_fail_its_own_transaction` → sentence **26**.
+- `poc_c3_a086_med_r8_freezes_the_window_end_but_not_the_clock_so_a_root_expires_during_a_pause` → sentence **28** (sentence 27 also covers its challenge leg).
+- `poc_c3_a087_low_migrate_v1_trusts_its_root_list_a_duplicate_double_reserves_and_an_omitted_root_is_bricked` → sentence **30**.
+- `obs_c3_x_a_challenge_one_slot_before_the_effective_end_outlives_the_lapse_and_a_late_stands_ruling_is_at_once_expirable` → sentence **31**.
+- `obs_c3_y_a_fully_paid_root_holds_its_declared_total_against_the_bond_until_it_expires` → sentence **32**.
+- `obs_c3_w_a_no_op_toggle_emits_an_event_but_changes_no_byte_and_a_pause_at_the_effective_end_reopens_no_window` → sentence **33**.
+
+**IDL and offline ops clients.** `programs/pool/idl/pool.json` was generated, never hand-written, with Anchor CLI 1.2.2 from a minimal scratch workspace using the documented `idl-build` feature. Validation: 17 instructions, 16 events, 27 errors, four/five dispute accounts, both appended root fields and no `RuledChallenger`. `devnet-m11` and `m11_sync` mirror the one clock including an in-progress pause and now build `expire_root` and `migrate_v1`; the latter rejects duplicate windows before any chain call. Both standalone crates compile `--locked`. The Merkle recipe in `scripts/devnet-m11/src/merkle.rs` is unchanged.
+
+**Local verification.** Fresh SBF before every pool run. Doctrine **36/36**; audit **22 green / 0 red / 22 ignored**; full pool **100 green / 0 red / 22 ignored** = unit 9, adversarial 20, audit_session_c 9, journey 4, doctrine 36, audit_c 22. Both standalone ops clients compile `--locked`. The CI-equivalent workspace/gateway/standing-pin run is recorded in the final report. Both CI clippy legs are green (`--workspace --all-targets -D warnings` and gateway `geoip`). Dashboard lint, typecheck, production build and static export are green locally; CI's frozen-lockfile install and browser E2E are green on the pushed implementation head. Local green never substitutes for the pushed-head CI verdict.
+
+**Branch head and CI verdict (workflow step 8).** Implementation/retirement head **`08b54ee0c714828cfddb81daaaa4fc19b36d75d2`** is **pushed** on `m11/fix3`, never merged; `main` was not pushed. CI run [47772583960](https://github.com/Phat1911/Tributary/actions/runs/47772583960) on that exact head: **GREEN — 5/5 jobs** (Rust including SBF/fmt/both clippy/workspace/gateway/standing pins, Dashboard, Dashboard E2E, OpenAI SDK contract, Supply chain). The later documentation head and its verdict are stated in the session report.
+
+**Known limitations.** No migration or upgrade was executed on chain; devnet remains for a later session. Window/grace remain demo constants and must be governed before mainnet. A paused legacy Pool still refuses migration because no historical pause start can be invented. The ops scripts' existing one-leaf/canonical-ATA and nonzero-slash policies are unchanged. C4 must review the R12 field encoding and all seven ignore mappings.
+
+**Site restoration (workflow step 13).** Deleted the IDL scratch workspace, the session-installed Anchor 1.2.2 files and platform-tools v1.57, the intermediate audit source/duplicate IDL, and the disposable `/tmp` dashboard home. **5,255,233,744 bytes reclaimed** on the D-drive workspace; retained evidence under `target/d4/` is **7.9 MB**. The pre-existing v1.54 SBF toolchain, ops caches, protected stacks and demo assets remain. No container, volume, network, bound service or chain call was created; no C-drive or real-home target/cache was written. An unrelated tracked demo HTML deletion observed during close was restored and the final worktree is clean after this documentation commit. Evidence logs remain small under gitignored `target/d4/`; nothing was installed into the real home directory.
+
+**Fast jump.** `programs/pool/src/{lib,settlement,state,errors}.rs` · `programs/pool/tests/{common/mod.rs,m11_doctrine.rs,m11_audit_c.rs}` · `programs/pool/idl/pool.json` · `scripts/devnet-m11/src/main.rs` · `scripts/devnet-soak/src/bin/m11_sync.rs` · `SPEC.md` D48 · `AUDIT.md` A-085..A-088 · `.github/workflows/ci.yml` · `PLAN.md`.
+### 2026-12-08 — M11-A4d: one sentence for A-090 (doctrine-suite Session A, step 14; model MiniMax-M4)
+
+**Scope and boundary.** Branch `m11/fix3-suite-b` (head `218c8b3` → `4ede169`). One new sentence plus one assertion in `programs/pool/tests/m11_doctrine.rs`; no product code, no `DIRECTOR.md`, no `m11_audit_c.rs`, no dependency.
+
+**The ruling (R14, 2026-12-08).** `migrate_v1` stamps `challenged_at` = the slot it ran in for a legacy root whose status is `Challenged`; a stands ruling on that root then lands, and `lapse_extension` equals `ruling_slot - the migration slot`.
+
+**The edits.** (1) New sentence 38, `a_legacy_challenged_root_can_still_be_ruled_stands_after_the_migration`: plant a legacy Active root and the legacy pool, re-plant it as `Challenged` in the legacy bytes (status/challenger/evidence — a real `challenge` cannot run against a 219-byte root; the C4 PoC's `c4_challenge_legacy` shape), run `migrate_v1`, then rule stands: the ruling lands, `challenged_at` reads the migration slot, `lapse_extension` = ruling slot minus migration slot, the depositor's leaf pays after the effective end, and `expire_root` refuses `ChallengeWindowOpen` until effective end + grace + the extension. (2) Sentence 30 gains one assertion: its migrated `Challenged` root's `challenged_at` equals the migration slot (read from the Clock sysvar through a new `clock_slot` helper). Two private helpers were added with them: `clock_slot` and `challenge_legacy_root`.
+
+**Run against the `m11/fix3` program at `0cd55eb` (ELF `d971329e…`, built in a scratch worktree):** doctrine **36 passed / 2 failed**.
+
+| # | Verdict on `m11/fix3` `0cd55eb` | Reason |
+|---|---|---|
+| 38 | **RED (stated)** | `the multisig rules the migrated root STANDS` must land — custom program error `0x177a` = 6010 `Overflow`: the migration leaves `challenged_at = 0` and the stands branch opens with `require!(root.challenged_at > 0, Overflow)` (A-090) |
+| 30 | **RED (new assertion)** | `a migrated Challenged root's challenged_at is the migration slot` — left 0, right 1 |
+| 36, 37, 26–35, 1–25, 29 | GREEN | D4b stores R12 in `lapse_extension`, so the A4c sentences now pass |
+
+`cargo fmt -p pool -- --check` and `cargo clippy -p pool --all-targets -- -D warnings` are clean.
+
+**Branch head and CI verdict (workflow step 8).** Head **`4ede169`** is **pushed** on `m11/fix3-suite-b`. **This suite branch has no CI trigger** (it is in neither `ci.yml`'s push list nor an open PR), so it carries no CI verdict of its own; the verdict for this round is carried by Session D4c's branch. The local run above is against the `m11/fix3` ELF and does not substitute for it.
+
+**Site restoration (workflow step 13).** One scratch worktree (`target/a4d/fix3`) and its SBF build tree were created for the `m11/fix3` ELF and removed afterwards; `target/a4d/doctrine-d4b.log` stays as evidence. Bytes reclaimed are stated in the session report.
+
+**Fast jump.** `programs/pool/tests/m11_doctrine.rs` (sentences 30, 38; `clock_slot`, `challenge_legacy_root`) · `PLAN.md` (this entry). No other tracked file changed.
+
+### 2026-12-07 — M11-A4c: one field for R12 (doctrine-suite Session A, step 14; model MiniMax-M4)
+
+**Scope and boundary.** Branch `m11/fix3-suite-b`, cut from `origin/m11/fix3-suite` `29977f7` (the A4b head). Three edits to `programs/pool/tests/m11_doctrine.rs`, nothing else: no product code, no `DIRECTOR.md`, no `m11_audit_c.rs`, no dependency.
+
+**The ruling (director, under R12).** The extension gets its own field: final `SettlementRoot` = **248** bytes — `ruled_rounds: u8` at 231, `challenged_at: i64` at 232, `lapse_extension: i64` at 240. `paused_before` never changes after posting; `challenged_at` is always a slot; `ruled_slash` is always a slash.
+
+**The edits.** (1) Sentences 27 and 30: every root-size and offset assertion moves 240 → 248 (plus `lapse_extension = 0` after posting / after migration); sentence 31 now walks TWO rounds and asserts `lapse_extension` at offset 240 — 0 after posting, `ruling_slot - challenged_at` after the first stands ruling, the SUM of both pending intervals after the second. (2) New sentence 37 (pure): a root's three fields keep one meaning across a stands ruling. (3) Sentence 36 gains one assertion: after a stands ruling the pin's `paused_before` is unchanged (the ruling is five slots after the challenge, so the pending interval is not zero). **One change beyond the three named:** sentence 26's root-size assertion also moved 240 → 248, because the ruling abolishes the 240-byte root and leaving it would make sentence 26 red on a correct implementation.
+
+**Run against the `m11/fix3` program (`83e0597`, ELF `fe3fa6dd…`, built in a scratch worktree):** doctrine **31 passed / 6 failed**.
+
+| # | Verdict on `m11/fix3` | Reason |
+|---|---|---|
+| 36 | **RED (stated)** | `paused_before` reads 994 after the stands ruling, expected 1,000 (D4 subtracts the 6 pending slots from the snapshot) |
+| 37 | **RED (stated)** | `paused_before` reads 980, expected 1,000; `challenged_at` would read 21 instead of the challenge's slot; `ruled_slash` reads 0 as required |
+| 26, 27, 30, 31 | **RED (layout)** | the root is 240 bytes, expected 248 — `lapse_extension` does not exist in `m11/fix3`; this is the direct consequence of the ruling and needs a follow-up implementation |
+| 28, 32, 33, 34, 35, 1–25, 29 | GREEN | unchanged |
+
+`cargo fmt -p pool -- --check` and `cargo clippy -p pool --all-targets -- -D warnings` are clean.
+
+**Branch head and CI verdict (workflow step 8).** Head **`ada8716`** is **pushed** on `m11/fix3-suite-b`; draft PR [#14](https://github.com/Phat1911/Tributary/pull/14) is unmerged. CI verdict is stated in the session report; CI runs main's program (231-byte root), so its Rust job is red on the whole suite, as on every doctrine-suite branch.
+
+**Site restoration (workflow step 13).** One scratch worktree (`target/a4c/fix3`) and its SBF build tree were created to build the `m11/fix3` ELF and were removed afterwards; evidence log `target/a4c/doctrine-d4.log` stays. Bytes reclaimed are stated in the session report. No container, port, chain call or home-directory write.
+
+**Fast jump.** `programs/pool/tests/m11_doctrine.rs` (sentences 26, 27, 30, 31, 36, 37) · `PLAN.md` (this entry). No other tracked file changed.
 
 ### 2026-12-06 — M11-A4: the third round as failing tests (doctrine-suite Session A, step 14; model MiniMax-M4)
 

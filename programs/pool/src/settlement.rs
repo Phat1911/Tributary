@@ -140,11 +140,6 @@ pub const SEED_BOND: &[u8] = b"bond";
 /// (`[SEED_POOL, SEED_BOND_VAULT]`, authority = pool PDA).
 pub const SEED_BOND_VAULT: &[u8] = b"bond_vault";
 
-/// Seed prefix for ruled-challenger markers: `[SEED_RULED, root, challenger]`.
-/// A stands ruling creates this PDA, making "one challenge per key per root"
-/// durable instead of remembering only the latest challenger (R9).
-pub const SEED_RULED: &[u8] = b"ruled";
-
 /// How many slots a root stays challengeable, counted from the slot it was
 /// posted in: challenge is allowed while `clock.slot < posted_at + WINDOW`.
 ///
@@ -245,18 +240,18 @@ pub struct SettlementRoot {
     /// high-bit aliases and odd-tree self-pairing from creating phantom leaves.
     /// Appended after every legacy field so existing read-back offsets stay put.
     pub leaf_count: u32,
-    /// Pool-wide paused-slot total when this root was posted. Subtracting the
-    /// snapshot from the pool's current total excludes pauses before posting.
+    /// Pool-wide paused-slot total when this root was posted. It never changes:
+    /// subtracting the snapshot from the pool total excludes pauses before posting.
     pub paused_before: i64,
-}
-
-/// Durable record that one challenger's dispute was ruled to stand. Its
-/// existence is the replay guard; the bump is stored for account inspection.
-#[account]
-#[derive(InitSpace)]
-pub struct RuledChallenger {
-    /// Bump of `[SEED_RULED, root, challenger]`.
-    pub bump: u8,
+    /// Stands rulings accepted so far. Every ruling increments this checked
+    /// counter; at three the root is final and no new dispute may open (R10).
+    pub ruled_rounds: u8,
+    /// Slot in which the latest challenge landed, or zero before the first one.
+    /// A stands ruling leaves this timestamp unchanged.
+    pub challenged_at: i64,
+    /// Total slots challenges spent pending before stands rulings. Each ruling
+    /// adds `ruling_slot - challenged_at`; expiry adds this field after grace (R12).
+    pub lapse_extension: i64,
 }
 
 /// Proof that leaf `leaf_index` of one root has been paid. Created by `claim`
@@ -328,19 +323,29 @@ pub(crate) struct LegacySettlementRootV1 {
 }
 
 /// Compute the one settlement clock used by challenge, claim, expiry and
-/// migration: active posting time plus only pauses that began after posting.
+/// migration: posting time plus completed and in-progress pauses after posting.
+/// R12's independent `lapse_extension` is deliberately absent from this window.
 /// Every step is checked because slot arithmetic must fail closed, never wrap.
-pub fn effective_window_end(pool: &Pool, root: &SettlementRoot) -> Result<i64> {
+pub fn effective_window_end(pool: &Pool, root: &SettlementRoot, now: i64) -> Result<i64> {
     let paused_after_posting = pool
         .total_paused_slots
         .checked_sub(root.paused_before)
         .ok_or(PoolError::Overflow)?;
-    let end = root
-        .posted_at
+    // R11: an open pause ages no root. Count its elapsed slots in the same
+    // function as completed pauses instead of letting each reader improvise.
+    let pause_in_progress = if pool.paused {
+        require!(pool.paused_at > 0, PoolError::Overflow);
+        let elapsed = now.checked_sub(pool.paused_at).ok_or(PoolError::Overflow)?;
+        require!(elapsed >= 0, PoolError::Overflow);
+        elapsed
+    } else {
+        0
+    };
+    root.posted_at
         .checked_add(CHALLENGE_WINDOW_SLOTS)
         .and_then(|end| end.checked_add(paused_after_posting))
-        .ok_or(PoolError::Overflow)?;
-    Ok(end)
+        .and_then(|end| end.checked_add(pause_in_progress))
+        .ok_or_else(|| PoolError::Overflow.into())
 }
 
 // ---------------------------------------------------------------------------
@@ -556,11 +561,6 @@ pub struct Challenge<'info> {
     pub settlement_root: Account<'info, SettlementRoot>,
 
     pub clock: Sysvar<'info, Clock>,
-
-    /// CHECK: Possibly-vacant R9 marker for THIS challenger. The handler checks its
-    /// derived address and owner only after the effective-window gate, so a
-    /// late challenge consistently reports `ChallengeWindowClosed`.
-    pub ruled_challenger: UncheckedAccount<'info>,
 }
 
 /// Accounts for `resolve_challenge` — the MULTISIG RULES. `has_one =
@@ -594,20 +594,8 @@ pub struct ResolveChallenge<'info> {
     /// this Token-v3 account is owned by `victim` on the pool's USDC mint; the
     /// later permissionless slash moves the funds. Handler checks return
     /// `VictimInvalid` for a backend victim, wrong owner, or wrong mint.
+    /// R10 creates no marker, so no rent payer or system program follows it.
     pub victim_token_account: Account<'info, TokenAccount>,
-
-    /// CHECK: R9 marker for the ROOT'S recorded challenger. It is unchecked here
-    /// because only the stands branch creates it; a false ruling accepts the
-    /// same account shape without initializing the marker.
-    #[account(mut)]
-    pub ruled_challenger: UncheckedAccount<'info>,
-
-    /// Separate rent payer for a stands ruling's marker. It need not be admin.
-    #[account(mut)]
-    pub payer: Signer<'info>,
-
-    /// Used only on the stands branch to create the ruled-challenger PDA.
-    pub system_program: Program<'info, System>,
 }
 
 /// Accounts for `slash_bond` — EXECUTES a ruling that already exists. No

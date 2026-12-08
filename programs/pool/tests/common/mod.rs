@@ -196,21 +196,6 @@ pub mod addrs {
     pub fn bond_vault() -> Pubkey {
         Pubkey::find_program_address(&[pool::SEED_POOL, pool::SEED_BOND_VAULT], &program_id()).0
     }
-
-    /// A ruled-challenger marker: `[SEED_RULED, root, challenger]` (R9).
-    ///
-    /// R10 (A-085) DROPS this account from the program: nothing derives or
-    /// creates it any more. The helper stays ONLY because the untouched
-    /// `m11_audit_c.rs` and the doctrine suite's legacy R9 wrapper still name
-    /// the address; Session D4 removes `SEED_RULED` from the program and this
-    /// helper with it.
-    pub fn ruled(root: &Pubkey, challenger: &Pubkey) -> Pubkey {
-        Pubkey::find_program_address(
-            &[pool::SEED_RULED, root.as_ref(), challenger.as_ref()],
-            &program_id(),
-        )
-        .0
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1444,19 +1429,14 @@ pub mod ixs {
     /// R6's readonly victim-owned pool-USDC proof. The R9 marker, the separate
     /// rent payer and the system program are GONE: a ruling creates no account.
     ///
-    /// `_challenger` and `_payer` remain in the SIGNATURE only so the untouched
-    /// `m11_audit_c.rs` still compiles (its call sites pass them positionally);
-    /// they contribute no account meta. Session D4 may drop the two parameters
-    /// when it is authorized to touch the audit file's call sites.
-    #[allow(clippy::too_many_arguments)]
+    /// D4 drops the legacy `_challenger`/`_payer` parameters together with
+    /// their unused R9 accounts; every caller now uses this exact R10 shape.
     pub fn resolve_challenge(
         pool: &Pubkey,
         admin: &Pubkey,
         settlement_root: &Pubkey,
         bond: &Pubkey,
         victim_token_account: &Pubkey,
-        _challenger: &Pubkey,
-        _payer: &Pubkey,
         window: u64,
         ruling: Ruling<'_>,
     ) -> Instruction {
