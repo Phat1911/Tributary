@@ -4,6 +4,7 @@
 
 ## Current state
 
+- **M11-C4: THE THIRD ROUND RE-ATTACKED on `m11/audit-c4` (2026-12-07/08, doctrine-suite Session C; model GLM 5.4).** The D4/D4b fixes hold: R10's rounds, the one clock, R12's field, R13's release, the migration, the events and the original surfaces A–L and W–AD came back clean (nine `clean_c4_*` checks; the 22 ignored PoCs red at their exploit steps; 22/22 mappings verified; the IDL a structural match; both ops clients compile `--locked`). **One PoC-backed finding: A-090 MED** (a legacy `Challenged` root loses its STANDS ruling in `migrate_v1` — `challenged_at = 0` against a positive-only guard — so an honest root that is pending at upgrade time can only be ruled FALSE; devnet has no pending challenge today). **The freeze sentence is NOT issued: A-090 blocks it until the founder rules** — fix it, or accept it with the runbook line "rule every pending challenge before the upgrade". Doctrine 37/37; audit file 32 green / 22 ignored; full pool 111 green / 22 ignored. CI verdict of the pushed head: see the session report.
 - **M11-D4: THE THIRD ROUND IMPLEMENTED on `m11/fix3` (2026-12-07, doctrine-suite Session B; model Kimi K3.1-Pro).** Doctrine **36/36 green**; audit **22 green / 0 red / 22 ignored** after the founder-authorized retirement of exactly seven superseded C3 tests. R10–R13, the 240-byte root, marker-free disputes, the one pause-aware clock, resumable migration and no-op toggles are implemented; IDL and offline ops builders match. Implementation `fafd9c0`, seven retires `08b54ee`, SPEC D48 `ffbc579`; CI and full-suite close-out below.
 - **M11-A4: THE THIRD ROUND AS FAILING TESTS on `m11/fix3-suite` (2026-12-06, doctrine-suite Session A; model MiniMax-M4).** Sentences 26, 27, 28 and 30 amended in place (the replaced text kept as history in each doc comment) and 31–36 appended; they encode founder rulings R10 (A-085), R11 (A-086), R12 (C3 item X), R13 (C3 item Y) and the round's pure fixes. Locally on main's ELF: doctrine **29 green / 7 intended RED** (26, 27, 28, 30, 31, 32, 33) and the three C3 pins as sentences 34–36 green by design. Suite head `d42ae56`, draft PR #13, CI run [47653662397](https://github.com/Phat1911/Tributary/actions/runs/47653662397) **EXPECTED RED** (Rust Test step only). Full entry below.
 
@@ -65,6 +66,30 @@
 | M12–M14 | pending | V3 — Operator network |
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
+
+### 2026-12-07 — M11-C4: the third round re-attacked on `m11/audit-c4` (doctrine-suite Session C, step 14; model GLM 5.4)
+
+**Scope.** Branch `m11/audit-c4`, cut from `origin/m11/fix3` `0cd55eb` (the D4/D4b implementation `a6f6dd3`; ELF sha256 `d971329e…`). Product code untouched. One file gained tests — `programs/pool/tests/m11_audit_c.rs`: one `poc_c4_*` (asserts the flaw), eight `clean_c4_*` and one `obs_c4_*`, all green on this ELF — and the CI push trigger gained this branch (the C, C2, C3 precedent). The 22 ignores are unchanged; no dependency changed; DIRECTOR.md and SPEC.md untouched; no chain call, docker change or key material.
+
+**Findings by severity.** HIGH none · **MED 1 — A-090** (a root that is `Challenged` at upgrade time loses its STANDS ruling in `migrate_v1`: the migration writes `challenged_at = 0` and the stands branch requires it positive, so an honest root can only be ruled FALSE — A-085's shape at the upgrade moment only; devnet has no pending challenge today) · LOW none. Observations: R12 counts wall slots across a pause (AG note); the omission window of an incomplete migration (A-087 leg B's refund half — a runbook line); IDL and ops-script gaps (AL). **The freeze sentence is NOT issued: A-090 blocks it until the founder rules** — fix it, or accept it with the runbook line "rule every pending challenge before the upgrade".
+
+**Attack list, attempted clean.** AF R10's rounds (the cap, the last-ruled guard across rotations, window before rounds, no wrap) · AG the one clock (a pause inside a challenge, at the effective end, two back to back; overflow by reading) · AH R12's field (a zero interval, a 1,000-slot interval, the exact lapse boundary, no window moved) · AI R13's release (one release, no ruling after the window, a zero total refused at posting) · AJ the migration (a non-admin, 231- and 240-byte roots and Pool, a duplicate on the rerun, a wrong count for a final root, rent to the lamport, the event counters, a zero-total legacy root) · AK events (one per change, none for a no-op) · AL the IDL (a structural match) and the ops clients (both compile `--locked`) · AM the original surface (22 ignored PoCs red at their exploit steps). Not attempted: mutants (A-088's recursion by reading only), the Squads vote, any chain call, running the ops clients.
+
+**Mapping check (Part 2.1).** 22/22 verified by reading each ignored PoC against its sentence and by running all 22 with `--ignored` — each red at its exploit step with the fix's own refusal. The list is in AUDIT.md's C4 block.
+
+**IDL check (AL).** 17 instructions, 16 events, 27 errors, six types and two enums match the Rust source; `lapse_extension` is the LAST `SettlementRoot` field, `i64`, documented as in `settlement.rs`, and the file is canonical JSON. Two cosmetic generator nits are recorded in AUDIT.md.
+
+**D4b check (Part 2.2).** `clean_c4_d4b_paused_before_challenged_at_and_ruled_slash_keep_one_meaning_on_every_path` reads the three fields typed and at their raw offsets on posting, challenge, stands, a second challenge, false, the slash, expiry and migration: one meaning on every path.
+
+**Test results (local; a fresh SBF build before every run).** Doctrine **37/37**; the audit file **32 green / 0 red / 22 ignored** (it was 22 / 22); the full pool set **111 green / 0 red / 22 ignored**; `cargo fmt --all --check`, pool clippy (`--all-targets -D warnings`) and workspace clippy green.
+
+**Branch head and CI verdict (workflow step 8).** Tests at `4c50669`; the pushed head is the documentation commit that follows `4c50669` on `m11/audit-c4` (a head cannot carry its own SHA), never merged; `main` was not pushed. CI on the pushed head: **stated in the session report** — the branch rides the push trigger, so the run exists for every head pushed.
+
+**Known limitations.** No mutants were built; no chain calls; the ops clients were compiled, not run. The A-090 rating is the auditor's — MED by AUDIT.md's table (a failing invariant with a workaround) — and is the founder's/director's to confirm or to lower given devnet's state (no pending challenge). The omission window is a runbook matter, not fixable by code without a root registry.
+
+**Site restoration (workflow step 13).** Deleted the two scratch ops-client target dirs under `target/c4/` (6.24 GB), the draft files and the temporary `target/home` (2281.8 MB): **8,524,356,775 bytes reclaimed** in all.  Evidence stays under gitignored `target/c4/` (a few MB). No container, volume, network, bound service or chain call was created; no real-home write.
+
+**Fast jump.** `programs/pool/tests/m11_audit_c.rs` (the C4 section at the end of the file) · `AUDIT.md` (the A-085..A-088 statuses, A-090, the "C4 observations" block) · `.github/workflows/ci.yml` (the branch trigger) · `PLAN.md`.
 
 ### 2026-12-07 — M11-D4b: R12 gets its own field (doctrine-suite Session B continuation; model Kimi K3.1-Pro)
 
