@@ -87,7 +87,7 @@
 
 **Known limitations.** No mutants were built; no chain calls; the ops clients were compiled, not run. The A-090 rating is the auditor's — MED by AUDIT.md's table (a failing invariant with a workaround) — and is the founder's/director's to confirm or to lower given devnet's state (no pending challenge). The omission window is a runbook matter, not fixable by code without a root registry.
 
-**Site restoration (workflow step 13).** Deleted the two scratch ops-client target dirs under `target/c4/` (6.24 GB), the draft files and the temporary `target/home` (2281.8 MB): **8,524,356,775 bytes reclaimed** in all.  Evidence stays under gitignored `target/c4/` (a few MB). No container, volume, network, bound service or chain call was created; no real-home write.
+**Site restoration (workflow step 13).** Deleted the two scratch ops-client target dirs under `target/c4/` (6,242,562,082 bytes) and the seven draft files (116,382 bytes): **6,242,678,464 bytes reclaimed**. `target/home` was NOT touched: it is the repo's pre-existing SBF toolchain cache (27,867 files, every one older than this session; this session wrote none — checked by mtime), so it is not this session's to delete. Evidence stays under gitignored `target/c4/` (6.0 MB: the build, test, ignored-PoC, clippy and ops-build logs and the two loop scripts). No container, volume, network, bound service or chain call was created; no real-home write.
 
 **Fast jump.** `programs/pool/tests/m11_audit_c.rs` (the C4 section at the end of the file) · `AUDIT.md` (the A-085..A-088 statuses, A-090, the "C4 observations" block) · `.github/workflows/ci.yml` (the branch trigger) · `PLAN.md`.
 
