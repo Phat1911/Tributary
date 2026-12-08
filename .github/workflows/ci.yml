@@ -16,7 +16,7 @@ on:
     # second round — same reason again; drop it with the two above.
     # m11/audit-c4: SAT-3 Session C4 (2026-12-07), the re-attack of the
     # third round — same reason once more; drop it with the three above.
-    branches: [main, m9/doctrine-suite, m11/doctrine-suite, m11/audit-c, m11/audit-c2, m11/audit-c3, m11/audit-c4, m11/fix2, m11/fix3]
+    branches: [main]
   pull_request:
 
 env:

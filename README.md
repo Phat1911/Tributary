@@ -496,34 +496,39 @@ provider keys are envelope-encrypted at rest, with the master key never in
 the database; the ledger is append-only, enforced at the database; quota and
 rate-limit checks always run at the gateway before any upstream call.
 
-### The adversarial audit (5 December 2026): one high finding, fixed in the repo, not yet on devnet
+### The adversarial audit (5 to 8 December 2026): one high finding, four rounds, the design frozen
 
 An independent audit session (a different model from the implementer) attacked
 the settlement program and its suite; every finding shipped with a
 proof-of-concept test in `programs/pool/tests/m11_audit_c.rs`, and the rows are
-A-068 to A-077 in [`AUDIT.md`](AUDIT.md). **A-068 was HIGH and reached the bytes
+A-068 upward in [`AUDIT.md`](AUDIT.md). **A-068 was HIGH and reached the bytes
 deployed on devnet:** a Merkle proof was bound to its leaf index only modulo the
 tree depth, so one leaf with its own valid proof could pay at every index that
 shares its low bits. It was never exploitable in the devnet runs above, because
 every root declared a total equal to its single leaf, which one honest claim
 exhausts.
 
-Two rounds followed, each in the doctrine-suite way: the founder ruled on every
-doctrine question (SPEC D46 and D47), a suite session wrote the rulings as
+The loop then ran four times, each in the doctrine-suite way: the founder ruled
+on every doctrine question (SPEC D46 to D48), a suite session wrote the rulings as
 failing tests, a fix session implemented them to green, and a fresh auditor
-re-attacked. Round one fixed A-068 to A-077 (`cc49476`) and the re-attack added
-seven findings, A-078 to A-084. Round two fixed those (`fd41896`): leaf counts in
-the event stream, an on-curve victim, a durable one-challenge-per-challenger
-marker, a pause that freezes the challenge window, a lapse that returns an
-unclaimed remainder to the renters after the grace, posting limits against the
-unreserved vault and the aggregate bond, and the migration instruction. Its
-re-attack (C3) is the next step; the suite now carries 30 sentences.
+re-attacked. Round one fixed A-068 to A-077; round two fixed the seven the
+re-attack added (leaf counts in the event stream, an on-curve victim, a
+pause-frozen challenge window, a lapse that returns an unclaimed remainder to the
+renters, posting limits against the unreserved vault and the aggregate bond, and
+the migration instruction); round three fixed the four the second re-attack added
+(three disputes at most per root with no account anyone can pre-fund, one clock
+for every reader during a pause, a lapse extended by the time a dispute was
+pending, bond capacity released when a root is fully paid, a migration that
+refuses duplicates and resumes); and a final finding about a root challenged at
+upgrade time was fixed by one line. The suite now carries 38 sentences, each a
+test; the last re-attack found nothing else, so the design is frozen until
+Demo Day.
 
 **What is on devnet is still the pre-fix build.** The fixes changed two account
 layouts (Pool and SettlementRoot grew), so an in-place upgrade would brick every
-legacy account until `migrate_v1` runs (AUDIT A-084); until then the devnet
-program keeps A-068, and the rule stands: no root with more than one leaf on any
-network.
+legacy account until `migrate_v1` runs; until the migration and the multisig
+upgrade happen, the devnet program keeps A-068, and the rule stands: no root with
+more than one leaf on any network.
 
 ## Questions we were asked
 
