@@ -6917,6 +6917,7 @@ async fn c4_challenge_legacy(f: &mut F, root: &Pubkey, challenger: &Pubkey) {
 ///   error (the paused-pool precedent, C3 AA), or give it a defined challenge
 ///   slot and say which; runbook line until ruled: rule every pending
 ///   challenge BEFORE the upgrade.
+#[ignore = "fixed in 61292ba/44fe24a (Session D4c, R14); encoded as doctrine test 38"]
 #[tokio::test]
 async fn poc_c4_a090_med_a_legacy_challenged_root_loses_its_stands_ruling_at_migration_so_an_honest_root_stays_frozen()
  {
