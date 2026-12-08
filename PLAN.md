@@ -66,6 +66,10 @@
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
 
+### 2026-12-08 — M11-D4c: the A-090 line (R14)
+
+**Session D4c.** Merged sentence 38 at `ad0f4d6` (merge `a20f201`), preserving both PLAN entries. In `migrate_v1`, a legacy root whose status is `Challenged` now receives `challenged_at = now`, the same migration slot read by the one clock; every other legacy root keeps zero. The teaching comment records that legacy bytes lacked the challenge slot and R14 preserves a later stands ruling's full grace. No other field, assertion or IDL shape changed. Verification, pushed head and CI verdict are recorded in the session report.
+
 ### 2026-12-07 — M11-D4b: R12 gets its own field (doctrine-suite Session B continuation; model Kimi K3.1-Pro)
 
 **Scope.** Merged `origin/m11/fix3-suite-b` (`218c8b3`) as `5b6e49a`, keeping both PLAN entries. Replaced D4's dual encoding without changing an assertion. SPEC D48's separate amendment is `a8cfce3`.

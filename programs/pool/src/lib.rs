@@ -1306,6 +1306,13 @@ pub mod pool_program {
                         expected_root,
                         anchor_lang::error::ErrorCode::ConstraintSeeds
                     );
+                    // The legacy layout never recorded the challenge slot; the
+                    // upgrade does, so a stands ruling keeps its full grace (R14).
+                    let challenged_at = if matches!(&legacy.status, RootStatus::Challenged) {
+                        now
+                    } else {
+                        0
+                    };
                     let final_root = SettlementRoot {
                         pool: legacy.pool,
                         window: legacy.window,
@@ -1324,7 +1331,7 @@ pub mod pool_program {
                         leaf_count: *leaf_count,
                         paused_before: 0,
                         ruled_rounds: 0,
-                        challenged_at: 0,
+                        challenged_at,
                         lapse_extension: 0,
                     };
                     // Migration and every later reader validate through the one
