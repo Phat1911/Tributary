@@ -16,7 +16,7 @@ on:
     # second round — same reason again; drop it with the two above.
     # m11/audit-c4: SAT-3 Session C4 (2026-12-07), the re-attack of the
     # third round — same reason once more; drop it with the three above.
-    branches: [main, m11/devnet-upgrade]
+    branches: [main]
   pull_request:
 
 env:

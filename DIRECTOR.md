@@ -65,7 +65,7 @@ it for anything that matters: put that here.
     come as pull requests under `AGENTS.md`, no access or secrets are shared with strangers,
     and the spec stays with the project (2026-11-29).
 
-## 3. Where the project stands (as of 2026-11-30, main `e6bda7a`, CI green)
+## 3. Where the project stands (as of 2026-12-08, main `8261230`, CI green)
 
 - **What Tributary is:** self-hosted AI-key governance (V1, in daily use by the founder's team)
   plus prepaid AI capacity settled on Solana. Framing since 2026-11-28: *prepaid capacity, held
@@ -73,21 +73,31 @@ it for anything that matters: put that here.
   request.* Provider-policy boundary, by policy and by design: no key or granted credit is
   shared or resold; capacity comes from a supplier's own provider accounts; serving unknown
   buyers waits for provider/reseller agreements.
-- **On-chain (Solana devnet, all chain-verified):** pool program
-  `9pEmyxftdRUZV2iw6ZzCNgZz9QygG53i7APNaWcEHvjX` (15 instructions; M11 settlement handlers
-  `fund_bond`, `post_root`, `claim`, `challenge`, `resolve_challenge`, `slash_bond`;
-  `CHALLENGE_WINDOW_SLOTS = 100`). Escrow vault `Dhp3t3vL6crixL1AzmXEFFa1bfMZ4KsaxEaSyZjFYksd`
-  holds 150,960 micro-USDC; bond vault `DoyipWb8ZqbaAgarN2Qdhp2tu9HbUNPVM1eHDtP548cG` holds
-  99,040. Upgrades go through the Squads 2-of-2 multisig
+- **On-chain (Solana devnet, all chain-verified by the director on 2026-12-08):** pool program
+  `9pEmyxftdRUZV2iw6ZzCNgZz9QygG53i7APNaWcEHvjX`, **the FIXED build since slot 530814831**
+  (proposal 14; ELF sha256 f30adef9…, 457,760 bytes; programdata 457,805 bytes; upgrade
+  authority = the multisig vault), **migrated since slot 530815097** (proposal 15: Pool 274
+  bytes, three legacy roots 248 bytes, counters 0/0/0). 17 instructions (the M11 settlement
+  handlers `fund_bond`, `post_root`, `claim`, `challenge`, `resolve_challenge`, `slash_bond`,
+  plus `expire_root` and `migrate_v1`; `CHALLENGE_WINDOW_SLOTS = 100`,
+  `CLAIM_GRACE_SLOTS = 432_000`). Escrow vault `Dhp3t3vL6crixL1AzmXEFFa1bfMZ4KsaxEaSyZjFYksd`
+  holds 250,960 micro-USDC (100,000 of it reserved for the operator's unclaimed leaf); bond
+  vault `DoyipWb8ZqbaAgarN2Qdhp2tu9HbUNPVM1eHDtP548cG` holds 399,040. Squads 2-of-2 multisig
   `GuSeFfFkdKtjkubeLUEeBHW5pfHSJctGnz8AFk7xrCk5` (vault
-  `BhLQqw5rkr3otQoXvJSRjiaNHTgdcgXVkqXv8mwEhhJq`; next proposal index 14). Every settlement
-  instruction has run on devnet: the upgrade (proposal 11), a root and a paid claim, a
-  challenge and a refused frozen claim, both rulings (proposals 12 and 13), a direct-door
-  claim, and a slash of 50,000 to the victim. Records: `deploy/devnet-m11.json`,
-  `docs/devnet-m11.md` Parts 1–3. Keys are gitignored under `target/m8-keys/` and
-  `target/m11-keys/` and are never printed.
-- **Tests:** 54/54 pool tests; the twelve M11 rules are `programs/pool/tests/m11_doctrine.rs`,
-  written before the code (doctrine-suite mode). CI has five jobs on push to `main` and PRs.
+  `BhLQqw5rkr3otQoXvJSRjiaNHTgdcgXVkqXv8mwEhhJq`; next proposal index **17**; both member
+  keys the founder's). **The first multi-leaf root** (window 1796731218, three leaves of
+  100,000, leaf_count 3) paid leaf 0 through the direct door and leaf 1 through the assisted
+  door after a rogue challenge ruled stands (proposal 16); **A-068's phantom-index attack
+  was refused on devnet with InvalidProof** (slot 530816056). Not yet run there: `expire_root`,
+  the two authority rotations. The rule "no multi-leaf root on any network" is retired.
+  Records: `deploy/devnet-m11.json`, `docs/devnet-m11.md` Parts 1–5. Keys are gitignored
+  under `target/m8-keys/` and `target/m11-keys/` and are never printed. Upgrade procedure
+  (R15, A-091): two proposals back to back with a simulation between; the window is fail-closed.
+- **Tests:** 38 doctrine sentences in `programs/pool/tests/m11_doctrine.rs` (written before the
+  code, doctrine-suite mode), the audit file `programs/pool/tests/m11_audit_c.rs` with 23
+  retired PoCs mapped to their sentences; the audit loop ran four adversarial rounds
+  (A-068 HIGH fixed; A-069 to A-091 fixed or recorded) and the design is frozen until Demo
+  Day. CI has five jobs on push to `main`.
 - **Hackathon:** Dev3pack × DSUC Build Station (Da Nang, 27–29 Nov 2026) submitted on Sunday
   29 Nov. A Solana-hackathon judge persona scored the README **8/10** on `523e329` after a
   4→5→6→7→8 climb; its one remaining ask was real multi-leaf Merkle proofs from a live settle
@@ -267,6 +277,7 @@ Rule behind it: never the same model writes and audits (AGENTS.md, workflow step
 | 2026-12-08 | Long Tail hackathon + the spend guard (first director) | The founder entered Tributary in CoinGecko/Superteam's Long Tail (1–15 Dec; AI Agents track; existing projects need a new feature built after 1 Dec that uses CoinGecko data and Solana; the form is editable until the deadline; an accidental early submit stands until updated). Agreed feature, registered as MILESTONE M15 (the spend guard; M12–M14 are operator registry, routing, track-record explorer), built by Session SG1: the gateway fetches CoinGecko's USDC/USD and SOL/USD as ppm integers, refuses the custodial prepay and the settle run while USDC is more than 0.5% off its peg (typed errors PegDrift, PriceUnavailable; SPEND_GUARD_MODE enforce/override with every row stamped), stamps every prepayment and settle run with the price, time and source, and shows one dashboard line and one warning. Limits stated in the README: off-chain, operator doors only, a threshold not a promise. Kickoff in the runbook §4p and target/kickoff-spend-guard.txt (it adds M15 to SPEC §14 with its done-when, D49, and ticks the box at implementation); paste after U1 reports. ORDER: M15 is built out of the roadmap's order by the founder's explicit decision (workflow step 7's exception, one deadline); after U1 the roadmap resumes with M10, then M12; the tracker line says so. Lesson: a new feature is a milestone in SPEC §14 first, a kickoff second. U1 (Kimi) stopped correctly at Step 1: the multisig vault held 0 lamports; the founder funds it (0.2 SOL) and the extension payer; preflight otherwise matched the records (three legacy roots, ELF 457,760 B > program area, extension required). |
 | 2026-12-08 | Video: real screens + synthesized voice (first director) | The founder chose a synthesized narration for the Winter Challenge video with the rule that every screen shown is real (live dashboard, real devnet transactions); voice chosen by ear: en-US-AndrewNeural via edge-tts (client under target/pylib, no home writes; four samples produced, each generated in 1–2 s). Plan and pipeline in the runbook §5n; production after U1's receipts exist. |
 | 2026-12-08 | U1 stopped safely at proposal 14 (first director) | Gate 0 passed (IDL regenerated, identical; Anchor.toml one-member workspace + idl-build feature). Buffer written with the vault as authority; programdata extended +65,536 B (now 479,853 B); preflight matched the records; vault funded (5 SOL). The atomic [upgrade, migrate_v1] transaction is impossible (A-091: 'Program is not deployed' on instruction 1), so no proposal was created. The director's atomicity requirement was wrong. R15 proposed (two proposals back to back with a simulation between); continuation prompt given to the founder. U1's branch m11/devnet-upgrade (76654e9), CI green; target/ cleaned to ~16 GB. |
+| 2026-12-08 | THE FIXED PROGRAM IS ON DEVNET; the first multi-leaf root paid (first director verifies) | U1 (Kimi) under R15: proposal 14 upgrade (slot 530814831), proposal 15 migration (530815097; counters 0/0/0), the first three-leaf root 1796731218 (direct and assisted claims, rogue challenge, proposal 16 stands; lapse_extension 161 read back), the A-068 phantom-index refusal with InvalidProof (slot 530816056). Director verified all 22 signatures by public RPC at their recorded slots, the Pool at 274 bytes, the root at 248, programdata's last deploy slot and the vault as authority. Merged by merge commit 8261230 (branch m11/devnet-upgrade, CI green at 5ff4458); CI trigger back to main only. README: the pre-fix paragraph replaced by the devnet receipts; the one-leaf rule retired. Honest limits kept: every key is the founder's; a dispute between strangers has not happened; expire_root not yet run. NEXT: SG1 (M15, the spend guard), then the Long Tail demo video (real screens, Andrew's voice), the Winter Challenge video v6. |
 | 2026-12-03 | Published (first director) | With the founder's agreement: README 'Questions we were asked' (section 14) and the landing FAQ reframed from the old granted-credits resale story to prepaid capacity, plus the four answers. Lesson: the landing had kept the pre-pivot framing for five days while the README moved; grep every public page for 'surplus', 'gift-card', 'grants', 'prizes' after any framing change. |
 
 A new director appends a row here on its first day, after reading this file, `AGENTS.md`,
