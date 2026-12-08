@@ -68,7 +68,7 @@
 
 ### 2026-12-08 — M11-D4c: the A-090 line (R14)
 
-**Session D4c.** Merged sentence 38 at `ad0f4d6` (merge `a20f201`), preserving both PLAN entries. In `migrate_v1`, a legacy root whose status is `Challenged` now receives `challenged_at = now`, the same migration slot read by the one clock; every other legacy root keeps zero. The teaching comment records that legacy bytes lacked the challenge slot and R14 preserves a later stands ruling's full grace. No other field, assertion or IDL shape changed. Verification, pushed head and CI verdict are recorded in the session report.
+**Session D4c.** Merged sentence 38 at `ad0f4d6` (merge `a20f201`), preserving both PLAN entries. In `migrate_v1`, a legacy root whose status is `Challenged` now receives `challenged_at = now`, the same migration slot read by the one clock; every other legacy root keeps zero. The teaching comment records that legacy bytes lacked the challenge slot and R14 preserves a later stands ruling's full grace. No other field, assertion or IDL shape changed. Verification, pushed head and CI verdict are recorded in the session report. Sentence 30's original unconditional zero pin contradicted A4d's new conditional Challenged pin; with the founder's explicit authorization it now asserts migration-slot equality for Challenged and zero for every other status, in the separate required test commit. The director records this as an A4d miss.
 
 ### 2026-12-07 — M11-D4b: R12 gets its own field (doctrine-suite Session B continuation; model Kimi K3.1-Pro)
 
