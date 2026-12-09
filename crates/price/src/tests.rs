@@ -25,16 +25,20 @@ impl HttpGet for LiveHttp {
     }
 }
 
+/// One call's owned `(name, value)` header list; naming it keeps clippy's
+/// type-complexity lint meaningful instead of suppressing it.
+type RecordedCall = Vec<(String, String)>;
+
 /// Recording fake returns a valid six-decimal body and captures the exact
 /// header list for each call without any network access.
 #[derive(Clone, Default)] // std: cheap shared handles + an empty recording.
 struct RecordingTransport {
-    calls: Arc<Mutex<Vec<Vec<(String, String)>>>>,
+    calls: Arc<Mutex<Vec<RecordedCall>>>,
 }
 
 impl RecordingTransport {
     /// Returns owned header pairs so assertions can outlive the request.
-    fn calls(&self) -> Vec<Vec<(String, String)>> {
+    fn calls(&self) -> Vec<RecordedCall> {
         self.calls.lock().expect("recorded headers").clone()
     }
 }
