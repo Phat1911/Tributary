@@ -1,0 +1,32 @@
+[package]
+name = "tributary-price"
+description = "Integer-ppm CoinGecko prices and the M15 spend guard."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["http12"]
+# Main/control uses current reqwest. The standalone Solana 1.x ops locks use
+# their existing reqwest 0.11 because 0.12's zeroize line cannot co-resolve.
+http12 = ["dep:reqwest12"]
+http11 = ["dep:reqwest11"]
+
+[dependencies]
+# Already used by the workspace: UTC timestamps for durable price evidence.
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+# Reqwest is already the workspace/ops HTTP stack; rustls stays OpenSSL-free.
+# Exactly one adapter is enabled per consuming graph (see features above).
+reqwest12 = { package = "reqwest", version = "0.12", optional = true, default-features = false, features = ["json", "rustls-tls"] }
+reqwest11 = { package = "reqwest", version = "0.11", optional = true, default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+# arbitrary_precision preserves CoinGecko's decimal tokens until the exact
+# integer parser consumes them; no f64 ever represents a price.
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "macros"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

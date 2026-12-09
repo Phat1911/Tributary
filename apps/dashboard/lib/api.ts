@@ -190,6 +190,17 @@ export interface AuditRow {
   ts: number;
 }
 
+/** M15 shared price guard status, from GET /price-status. Prices are exact
+ *  integer ppm; zero under override means no observation, not a zero price. */
+export interface PriceStatus {
+  usdc_ppm: number;
+  sol_ppm: number;
+  fetched_at: string;
+  source: string;
+  mode: "enforce" | "override";
+  within_band: boolean;
+}
+
 // ---- M4: leak prevention (SPEC §9) ----
 
 /** Admin management view of a pool key — the only surface carrying owner. */

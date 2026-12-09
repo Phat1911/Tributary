@@ -25,6 +25,8 @@ bs58 = "0.5"
 # builds agrees with the program's on-chain verifier bit for bit.
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# M15: the same guard as the other ops door; no Solana dependency is added.
+tributary-price = { path = "../../crates/price", default-features = false, features = ["http11"] }
 
 [lints.rust]
 unsafe_code = "forbid"

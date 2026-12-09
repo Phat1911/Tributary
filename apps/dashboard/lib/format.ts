@@ -7,6 +7,11 @@ const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
 });
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const timeFormat = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
 
 /** "Oct 17, 2026, 9:41 PM" from epoch millis. */
 export function formatDateTime(ms: number): string {
@@ -16,6 +21,23 @@ export function formatDateTime(ms: number): string {
 /** "Oct 17, 2026" from epoch millis. */
 export function formatDate(ms: number): string {
   return dateFormat.format(new Date(ms));
+}
+
+/** "09:41" from epoch millis, for the M15 cached-price timestamp. */
+export function formatTime(ms: number): string {
+  return timeFormat.format(new Date(ms));
+}
+
+/** Integer-only |USDC − $1| drift as a percentage (5,000 ppm → "0.5%").
+ *  Percentages are display data, but integer math also avoids float artifacts. */
+export function formatPegDriftPercent(usdcPpm: number): string {
+  if (!Number.isSafeInteger(usdcPpm) || usdcPpm < 0) return "unknown";
+  const drift = Math.abs(1_000_000 - usdcPpm);
+  const whole = Math.floor(drift / 10_000);
+  const fraction = String(drift % 10_000)
+    .padStart(4, "0")
+    .replace(/0+$/, "");
+  return `${whole}${fraction ? `.${fraction}` : ""}%`;
 }
 
 /** Compact token counts: 1.2k / 3.4M. */

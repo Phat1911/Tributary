@@ -28,6 +28,18 @@ Every step is printed with its signature and explorer link.
 | `M11_RPC` | RPC URL (default `https://api.devnet.solana.com`) |
 | `M11_WINDOW` | settlement window u64 (default: current unix time) |
 | `M11_BOND_AMOUNT` | bond in micro-USDC (default: the payouts' total) |
+| `COINGECKO_API_KEY` | optional Demo/Analyst key; header-only, never logged or written |
+| `COINGECKO_API_PLAN` | `demo` (default) or `analyst`; selects the host and matching header |
+| `SPEND_GUARD_MODE` | `enforce` (default) refuses drift/no price; `override` proceeds stamped |
+| `SPEND_GUARD_RECORD_PATH` | evidence JSON override; defaults to `deploy/devnet-m11.json` |
+
+Before any key loading, RPC, or instruction construction, M15's shared guard
+fetches exact integer-ppm USDC/USD and SOL/USD prices. A refusal exits non-zero
+and writes nothing. A confirmed `post_root` appends its signature, operation
+details, and `{usdc_ppm, sol_ppm, fetched_at, source, mode}` to the evidence
+file's `spend_guard_operations` array. Existing historical entries are never
+edited or retrospectively stamped. Override with no observation uses zero ppm
+fields to mean "not observed" and always names `source: "override"`.
 
 The backend wallet's USDC ATA must already hold at least the bond amount —
 the GLUE does not mint USDC (fund it via the devnet faucet).

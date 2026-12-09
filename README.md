@@ -439,6 +439,17 @@ is not independently reviewed yet), [`SECURITY.md`](SECURITY.md) (private
 disclosure by email) and [`AUDIT.md`](AUDIT.md) (every finding, with
 evidence, in public).
 
+**The spend guard (M15)** checks CoinGecko's USDC/USD price before the
+operator's command-line tools send a custodial `prepay_renter` or `post_root`;
+it refuses drift beyond 0.5% or a missing/stale price, and each newly recorded
+operation carries the integer price, fetch time, source and mode. The control
+plane exposes the same cached price to the dashboard. Two limits matter: this
+is **off-chain**, inside the operator's command-line tools and control plane,
+so it guards those two operator doors but not a renter who prepays directly
+from a wallet; and **0.5% is a refusal threshold, not a promise** that USDC
+will keep its peg. Renter balances remain unshown as a number until M10 has a
+balance read API; the dashboard uses an explicit dash rather than invent zero.
+
 Stated limits, as of this writing:
 
 - **Depositor mode is experimental.** It was adversarially audited on
@@ -667,7 +678,7 @@ move, every money moment a public record.
 
 ```
 crates/            Rust workspace: gateway (OpenAI-compatible proxy, metering),
-                   control (admin API, auth), ledger, crypto, common
+                   control (admin API, auth), ledger, price guard, crypto, common
 apps/dashboard/    Next.js + TypeScript dashboard (pnpm workspace), baked into the image
 programs/pool/     Solana program (Anchor): escrow vault, deposits, renter prepayment;
                    Merkle settlement (in progress)
@@ -706,9 +717,10 @@ Solana program (toolchain pinned in CI, Agave v4.1.2):
 cd programs/pool && cargo-build-sbf --arch v3 && cd ../.. && cargo test -p pool
 ```
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs five jobs
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs six jobs
 on every push to `main` and on every pull request: **rust** (fmt, clippy with warnings denied, the test suite on
-SQLite and Postgres), **dashboard** (lint, typecheck, build), **e2e**
+SQLite and Postgres), **ops-spend-guard** (both standalone ops suites with mock
+prices, no RPC), **dashboard** (lint, typecheck, build), **e2e**
 (Playwright journeys against a real stack), **sdk-contract** (the official
 OpenAI SDKs against OpenAI- and Gemini-compatible upstreams) and **deny**
 (cargo-deny).

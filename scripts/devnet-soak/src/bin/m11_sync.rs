@@ -75,6 +75,7 @@ use squads_multisig::state as squads_state;
 use squads_multisig::{squads_multisig_program, vault_transaction::VaultTransactionMessageExt};
 // `FromStr` so the hardcoded address constants parse into Pubkeys.
 use std::str::FromStr;
+use tributary_price::{append_operation_record, operation_record_path, GuardDecision, SpendGuard};
 
 // --- verified id bytes (self-checked against the strings at startup) -------
 
@@ -137,7 +138,7 @@ fn main() {
         .expect("tokio runtime");
     rt.block_on(async {
         if let Err(e) = run().await {
-            eprintln!("[m11-sync] FAILED: {e:?}");
+            eprintln!("[m11-sync] FAILED: {e}");
             std::process::exit(1);
         }
     });
@@ -164,6 +165,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(bs58_encode(&POOL_PROGRAM_BYTES), POOL_PROGRAM_STR);
     assert_eq!(bs58_encode(&USDC_DEVNET_BYTES), USDC_DEVNET_STR);
     assert_eq!(bs58_encode(&TOKEN_V3_BYTES), TOKEN_V3_STR);
+
+    let cmd = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "preflight".into());
+    // M15: guard before key loading, RPC, or instruction construction. A
+    // refusal therefore cannot leak into a partially prepared chain write.
+    let spend_guard_decision = match cmd.as_str() {
+        "prepay" | "post_root" | "post_root_multi" => Some(SpendGuard::from_env()?.check().await?),
+        _ => None,
+    };
 
     let rpc = RpcClient::new(
         std::env::var("M11_RPC").unwrap_or_else(|_| "https://api.devnet.solana.com".into()),
@@ -192,9 +203,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         EXPECTED_DEPOSITOR_STR,
         "depositor keypair does not match SAT-2b's leaf"
     );
-    let cmd = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "preflight".into());
     match cmd.as_str() {
         "preflight" | "verify" => preflight(&ctx).await?,
         "upgrade" => {
@@ -225,7 +233,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         "post_root_multi" => {
             let window = required_arg(2, "usage: m11_sync post_root_multi <window_u64>")?;
-            post_root_multi(&ctx, window.parse()?).await?;
+            post_root_multi(
+                &ctx,
+                window.parse()?,
+                spend_guard_decision.as_ref().expect("guarded command"),
+            )
+            .await?;
         }
         "direct_claim_multi" => {
             let window = required_arg(2, "usage: m11_sync direct_claim_multi <window_u64>")?;
@@ -250,7 +263,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let arg = std::env::args()
                 .nth(2)
                 .ok_or("usage: m11_sync prepay <micro_usdc>")?;
-            prepay(&ctx, arg.parse()?).await?;
+            prepay(
+                &ctx,
+                arg.parse()?,
+                spend_guard_decision.as_ref().expect("guarded command"),
+            )
+            .await?;
         }
         "post_root" => {
             let window = required_arg(
@@ -261,7 +279,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 3,
                 "usage: m11_sync post_root <window_u64> <amount_micro_usdc>",
             )?;
-            post_root_single(&ctx, window.parse()?, amount.parse()?).await?;
+            post_root_single(
+                &ctx,
+                window.parse()?,
+                amount.parse()?,
+                spend_guard_decision.as_ref().expect("guarded command"),
+            )
+            .await?;
         }
         "challenge" => {
             let window = required_arg(
@@ -847,7 +871,11 @@ async fn resume(ctx: &Ctx) -> Result<(), Box<dyn std::error::Error>> {
 /// `prepay_renter(renter, amount)`: USDC from the custodial renter wallet
 /// into the escrow vault (D40's only USDC inflow). Backend gates + the
 /// renter key signs; the vault and the renter's prepaid record mirror.
-async fn prepay(ctx: &Ctx, amount: u64) -> Result<(), Box<dyn std::error::Error>> {
+async fn prepay(
+    ctx: &Ctx,
+    amount: u64,
+    decision: &GuardDecision,
+) -> Result<(), Box<dyn std::error::Error>> {
     let pool_pda = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
     let vault_ta = Pubkey::find_program_address(&[SEED_POOL, SEED_VAULT], &ctx.pool).0;
     let renter_wallet = Pubkey::from_str(
@@ -896,6 +924,20 @@ async fn prepay(ctx: &Ctx, amount: u64) -> Result<(), Box<dyn std::error::Error>
     if after != before + amount {
         return Err(format!("vault mirror broken: {before} + {amount} != {after}").into());
     }
+    // Record only after the confirmed read-back. The precomputed stamp is the
+    // exact price/mode under which the instruction was allowed.
+    append_operation_record(
+        &operation_record_path(env!("CARGO_MANIFEST_DIR")),
+        "prepay_renter",
+        &sig.to_string(),
+        serde_json::json!({
+            "amount_micro_usdc": amount,
+            "vault_before": before,
+            "vault_after": after,
+            "renter_prepaid_record": record,
+        }),
+        decision,
+    )?;
     Ok(())
 }
 
@@ -997,6 +1039,7 @@ async fn post_root_single(
     ctx: &Ctx,
     window: u64,
     amount: u64,
+    decision: &GuardDecision,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pool_pda = Pubkey::find_program_address(&[SEED_POOL], &ctx.pool).0;
     let vault_ta = Pubkey::find_program_address(&[SEED_POOL, SEED_VAULT], &ctx.pool).0;
@@ -1030,6 +1073,18 @@ async fn post_root_single(
     );
     println!("[m11-sync]   merkle_root=0x{}", hex32(&merkle_root));
     settle_verify(ctx, window).await?;
+    append_operation_record(
+        &operation_record_path(env!("CARGO_MANIFEST_DIR")),
+        "post_root",
+        &sig.to_string(),
+        serde_json::json!({
+            "window": window,
+            "total_payout_micro_usdc": amount,
+            "leaf_count": 1,
+            "root_account": root.to_string(),
+        }),
+        decision,
+    )?;
     Ok(())
 }
 
@@ -1650,7 +1705,11 @@ async fn fund_depositor_a(ctx: &Ctx) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Post the first three-leaf root, declaring exactly the sum of its leaves.
-async fn post_root_multi(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::error::Error>> {
+async fn post_root_multi(
+    ctx: &Ctx,
+    window: u64,
+    decision: &GuardDecision,
+) -> Result<(), Box<dyn std::error::Error>> {
     let root = root_address(ctx, window);
     if ctx.rpc.get_account(&root).await.is_ok() {
         return Err(format!("root {root} already exists").into());
@@ -1697,6 +1756,18 @@ async fn post_root_multi(ctx: &Ctx, window: u64) -> Result<(), Box<dyn std::erro
         );
     }
     settle_verify(ctx, window).await?;
+    append_operation_record(
+        &operation_record_path(env!("CARGO_MANIFEST_DIR")),
+        "post_root",
+        &sig.to_string(),
+        serde_json::json!({
+            "window": window,
+            "total_payout_micro_usdc": MULTI_LEAF_TOTAL,
+            "leaf_count": 3,
+            "root_account": root.to_string(),
+        }),
+        decision,
+    )?;
     Ok(())
 }
 
