@@ -25,6 +25,9 @@ bs58 = "0.5"
 # builds agrees with the program's on-chain verifier bit for bit.
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# M15: shared policy plus the reqwest 0.11 transport already in this lock.
+tributary-price = { path = "../../crates/price" }
+reqwest = { version = "0.11", default-features = false, features = ["rustls-tls"] }
 
 [lints.rust]
 unsafe_code = "forbid"

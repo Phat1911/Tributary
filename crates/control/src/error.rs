@@ -40,6 +40,9 @@ pub enum ControlError {
     /// State conflict (e.g. deleting an org that still has pools).
     #[error("{0}")]
     Conflict(String),
+    /// M15: no usable observation exists; enforcement is fail-closed.
+    #[error("PriceUnavailable")]
+    PriceUnavailable,
     /// Rate-limited (login throttle, A-004) — carries the `Retry-After`.
     #[error("too many requests")]
     TooManyRequests {
@@ -93,6 +96,11 @@ impl IntoResponse for ControlError {
             ),
             Self::BadRequest(msg) => (StatusCode::BAD_REQUEST, "bad_request", msg),
             Self::Conflict(msg) => (StatusCode::CONFLICT, "conflict", msg),
+            Self::PriceUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "price_unavailable",
+                "PriceUnavailable: no fresh USDC price is available.".to_string(),
+            ),
             Self::TooManyRequests { .. } => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate_limited",

@@ -24,6 +24,7 @@ pub mod db;
 pub mod error;
 pub mod me;
 pub mod notify;
+pub mod price;
 pub mod security;
 pub mod throttle;
 pub mod usage;
@@ -61,6 +62,9 @@ pub struct ControlState {
     /// the client. The merged binary fills this from the gateway config;
     /// control-only embeddings keep the fail-closed default.
     pub trusted_proxies: Vec<Cidr>,
+    /// M15: shared source + 60/300-second cache + enforce/override policy.
+    /// Tests replace this with a deterministic MockPriceSource.
+    pub spend_guard: tributary_price::SpendGuard,
 }
 
 impl ControlState {
@@ -72,6 +76,10 @@ impl ControlState {
         master: MasterKey,
         default_models: Vec<String>,
     ) -> Self {
+        // Invalid security-mode configuration fails at startup, never
+        // silently defaults to a weaker policy. No fetch happens here.
+        let spend_guard =
+            price::guard_from_http(&http).expect("valid M15 spend-guard configuration");
         Self {
             db,
             http,
@@ -81,6 +89,7 @@ impl ControlState {
             login_max_fails: 5,
             smtp: notify::SmtpConfig::from_env(),
             trusted_proxies: Vec::new(),
+            spend_guard,
         }
     }
 }
@@ -106,6 +115,10 @@ pub fn router(state: ControlState) -> Router {
     // the trusted-proxy list as its own middleware state.
     let trusted = state.trusted_proxies.clone();
     Router::new()
+        // M15's requested public route, plus the dashboard's normal /api/v1
+        // alias. Both serve the same read-only cached status.
+        .route("/api/price-status", get(price::price_status))
+        .route("/api/v1/price-status", get(price::price_status))
         .route("/api/v1/auth/login", post(api::login))
         .route("/api/v1/auth/logout", post(api::logout))
         .route("/api/v1/auth/me", get(api::whoami))

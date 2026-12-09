@@ -29,6 +29,8 @@
 //! and self-checked at startup.
 
 mod merkle;
+#[path = "../../spend_guard_http.rs"]
+mod spend_guard_http;
 
 use merkle::{Leaf, Tree};
 use sha2::{Digest, Sha256};
@@ -38,6 +40,7 @@ use solana_sdk::message::Message;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk::transaction::Transaction;
+use tributary_price::{append_operation_record, operation_record_path};
 
 // ---------------------------------------------------------------------------
 // Program ids and protocol constants — decoded from the well-known base58
@@ -111,7 +114,7 @@ fn main() {
         .expect("tokio runtime");
     rt.block_on(async {
         if let Err(e) = run().await {
-            eprintln!("[m11] FAILED: {e:?}");
+            eprintln!("[m11] FAILED: {e}");
             std::process::exit(1);
         }
     });
@@ -129,6 +132,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         assert_eq!(bs58_encode(&bytes), s, "hardcoded program id mismatch");
     }
+
+    // M15: this pipeline's money-moving purpose is post_root. Check before
+    // reading keys, building the tree, or making even a read-only RPC call;
+    // a refusal exits non-zero with no operation record.
+    let spend_guard_decision = spend_guard_http::guard_from_env()?.check().await?;
 
     let rpc_url =
         std::env::var("M11_RPC").unwrap_or_else(|_| "https://api.devnet.solana.com".into());
@@ -242,6 +250,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         &sig,
         &format!("posted root for window {window}"),
     );
+    // The decision predates instruction construction; the signature proves
+    // which accepted post_root carries this exact price and mode.
+    append_operation_record(
+        &operation_record_path(env!("CARGO_MANIFEST_DIR")),
+        "post_root",
+        &sig.to_string(),
+        serde_json::json!({
+            "window": window,
+            "total_payout_micro_usdc": total,
+            "leaf_count": tree.leaf_count(),
+            "root_account": root.to_string(),
+        }),
+        &spend_guard_decision,
+    )?;
 
     // ---- Wait out the challenge window (invariant 11): no payout leaves the
     // vault until `posted_at + CHALLENGE_WINDOW_SLOTS`. posted_at is read
@@ -600,7 +622,10 @@ fn expire_root_ix(program: &Pubkey, pool: &Pubkey, root: &Pubkey) -> Instruction
         program,
         "expire_root",
         Vec::new(),
-        vec![AccountMeta::new(*pool, false), AccountMeta::new(*root, false)],
+        vec![
+            AccountMeta::new(*pool, false),
+            AccountMeta::new(*root, false),
+        ],
     )
 }
 

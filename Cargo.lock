@@ -1529,6 +1529,7 @@ checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
  "num-traits",
+ "serde",
  "windows-link",
 ]
 
@@ -9370,6 +9371,7 @@ dependencies = [
  "tracing",
  "tributary-common",
  "tributary-crypto",
+ "tributary-price",
  "zeroize",
 ]
 
@@ -9422,6 +9424,19 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tributary-common",
+]
+
+[[package]]
+name = "tributary-price"
+version = "0.1.4"
+dependencies = [
+ "chrono",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

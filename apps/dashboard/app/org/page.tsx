@@ -8,6 +8,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell, PageHeader } from "@/components/app-shell";
 import { EmptyState, ErrorState, TableSkeleton } from "@/components/data-state";
+import { SpendGuardStatus } from "@/components/spend-guard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -296,6 +297,9 @@ export default function OrgPage() {
         description="Your members and pools. Issue keys from a pool's page."
         actions={<AddMemberDialog orgId={orgId} onAdded={members.reload} />}
       />
+
+      {/* M15 pool-overview fallback until M10 exposes renter balances. */}
+      <SpendGuardStatus />
 
       <section className="space-y-3">
         <h2 className="font-display text-lg font-medium">Members</h2>

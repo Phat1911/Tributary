@@ -16,7 +16,9 @@ on:
     # second round — same reason again; drop it with the two above.
     # m11/audit-c4: SAT-3 Session C4 (2026-12-07), the re-attack of the
     # third round — same reason once more; drop it with the three above.
-    branches: [main]
+    # feat/spend-guard: M15 SG1 (2026-12-09), so the pushed branch head has
+    # a CI verdict before handoff (workflow step 8); not merged by the worker.
+    branches: [main, feat/spend-guard]
   pull_request:
 
 env:
@@ -150,6 +152,27 @@ jobs:
           done
           echo "standing pins hold: 10 exploit PoCs red (exploits dead), 2 clean probes green"
           grep '^test ' "$LOG"
+
+  ops-spend-guard:
+    name: M15 ops CLIs (mock prices, no RPC)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # Solana client 1.18.26 hits the newer stable inference break at
+          # send_and_confirm_transactions_in_parallel.rs:312. The repo's own
+          # 1.99.1 toolchain builds both complete ops suites green locally.
+          toolchain: 1.99.1
+      - name: Test both standalone ops workspaces
+        # Their Solana 1.x graphs stay out of the main workspace. The drift
+        # journeys need no keys or network and prove refusal before RPC/build/
+        # record. Existing Merkle self-checks run here too.
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/ops-spend-guard
+        run: |
+          cargo test --manifest-path scripts/devnet-m11/Cargo.toml --no-fail-fast
+          cargo test --manifest-path scripts/devnet-soak/Cargo.toml --no-fail-fast
 
   dashboard:
     name: Dashboard (pnpm install, lint, typecheck, build)

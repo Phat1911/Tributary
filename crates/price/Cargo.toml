@@ -1,0 +1,23 @@
+[package]
+name = "tributary-price"
+description = "Integer-ppm CoinGecko prices and the M15 spend guard."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Already used by the workspace: UTC timestamps for durable price evidence.
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+serde = { version = "1", features = ["derive"] }
+# arbitrary_precision preserves CoinGecko's decimal tokens until the exact
+# integer parser consumes them; no f64 ever represents a price.
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "macros"] }
+
+[dev-dependencies]
+# Live smoke only: the production consumers supply their own reqwest transport.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

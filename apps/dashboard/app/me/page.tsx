@@ -7,6 +7,7 @@ import { Eye, KeyRound, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell, PageHeader } from "@/components/app-shell";
 import { EmptyState, ErrorState, TableSkeleton } from "@/components/data-state";
+import { SpendGuardStatus } from "@/components/spend-guard";
 import { UsageSparkline } from "@/components/sparkline";
 import { UsageTable } from "@/components/usage-table";
 import {
@@ -226,6 +227,9 @@ export default function MePage() {
       {disclosure.data ? (
         <DisclosureBanner disclosure={disclosure.data} />
       ) : null}
+
+      {/* M15 agent view: cached price and any fail-closed pause. */}
+      <SpendGuardStatus />
 
       {/* Keys */}
       <section className="space-y-3">
