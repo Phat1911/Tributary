@@ -324,6 +324,18 @@ The chain cannot see off-chain routing; hence staged trust:
 - **Key invalidation:** if a depositor key dies (revoked, exhausted), shares
   stop earning; principal marked down transparently; notification.
 
+### The spend guard (M15, D49)
+
+The escrow's unit is USDC while the books are micro-USD. The operator's
+`prepay_renter` and `post_root` command-line tools therefore fetch CoinGecko's
+USDC/USD and SOL/USD prices before building an instruction. They refuse when
+USDC is more than 0.5% from one dollar or no fresh price is available, unless
+the explicit override mode is set. Every recorded operation carries the integer
+parts-per-million prices, their fetch time, their source and the mode used.
+This is an off-chain operator control, not a chain rule: a wallet renter calling
+`prepay_renter` directly does not pass through it. Prepaid balances remain
+liabilities under rule 7 and the nightly solvency check is unchanged.
+
 ## 12. On-chain design (Solana, V2 milestones)
 
 - **Program (Anchor/Rust):** share mint (SPL), deposit/withdraw, renter escrow
@@ -389,6 +401,7 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 - [ ] **M12** — operator registry on-chain
 - [ ] **M13** — multi-operator routing & discovery
 - [ ] **M14** — track-record explorer, org-surplus bridge
+- [ ] **M15** — spend guard: peg check and price stamps on the custodial prepay and the settle run *(inserted 2026-12-08 by the founder's decision for the Long Tail hackathon, out of the roadmap's order; M6, M10 and M11 remain open and keep their order)* — done when the ops clients' prepay and post-root commands refuse under a peg drift or without a price, every recorded operation carries the price and its source, the control plane exposes the price status and the dashboard shows the line and the banner, and the tests above pass.
 
 ### V1 — Gateway + Org Pools (revenue engine)
 
@@ -420,6 +433,7 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 | **M12** | Operator registry on-chain (bond, fees, track record) |
 | **M13** | Multi-operator routing & discovery |
 | **M14** | Track-record explorer, anti-centralization routing preferences, org-surplus bridge |
+| **M15** | Spend guard: CoinGecko peg checks and price stamps on the operator's custodial-prepay and post-root commands; control-plane status and dashboard warning (inserted 2026-12-08, founder approved, out of roadmap order) |
 
 **Milestone discipline:** every M ships deployable, demoable, tagged. No
 "massive version" branches.
@@ -516,5 +530,6 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 | D46 | SAT-3 rulings on the adversarial audit: pause scope, bond coverage, the stands ruling, refund reservation, challenge cost, the ruling's victim (2026-12-05, founder agreed in full; implemented at cc49476, re-attacked at 6a5a881) | **R1:** a pause halts prepay, refund, fund_bond, post_root and both claim doors; challenge, resolve_challenge and slash_bond stay usable during a pause. **R2:** a root may not declare more than the live bond, and a zero bond posts nothing. **R3:** a stands ruling unfreezes a root and never waives its original window; the backend may not challenge its own root. **R4:** a root's unpaid declared total is reserved against refunds until it is paid or ruled false: money a root has promised cannot be refunded. **R5:** a challenger whose challenge was ruled stands may not challenge the same root again; no challenge expires by the clock. **R6:** a false ruling's victim may not be the backend and must own a USDC token account on the pool's mint, passed to the ruling as an account. *Open after the re-attack (C2): A-078, A-081, A-083 are doctrine questions awaiting rulings; A-079, A-080, A-082 and the migration (A-084) are fixes.* |
 | D47 | Second SAT-3 rulings: unclaimed remainders, pause-adjusted time, durable ruled challengers and the claim grace (founder agreed 2026-12-06) | **R7:** after a root's effective window plus `CLAIM_GRACE_SLOTS`, permissionless `expire_root` releases its unpaid refund reservation and its declared bond capacity, marks it `Expired`, and makes later claims and repeat expiry refuse `RootExpired`; posting requires the declared total to fit vault minus `reserved_by_roots` (`ReservedByRoot`) and live declared totals including the new root to fit the bond (`BondBelowRoot`). **R8:** a pause freezes settlement time: effective window end = `posted_at + CHALLENGE_WINDOW_SLOTS + (pool.total_paused_slots - root.paused_before)`; challenge, claim, expiry and migration share that computation. Pause records `paused_at`; resume accumulates elapsed slots and clears it; posting snapshots `paused_before`. **R9:** a `RootStands` ruling creates `[SEED_RULED, root, challenger]`; that key's later challenge on the root refuses `ChallengeAlreadyRuled`, while a false ruling creates no marker. `CLAIM_GRACE_SLOTS = 432_000` (about two days at 400 ms/slot) is a demo constant beside the 100-slot window and must become a governed parameter before mainnet. A-084's admin-gated, payer-funded, size-idempotent migration goes directly from legacy Pool/root sizes 234/219 to 274/231, attests leaf counts by argument, and recomputes all three counters from the supplied roots. |
 | D48 | Third SAT-3 rulings: marker-free disputes, one pause-aware clock, dispute-time lapse extension and fully paid capacity (founder agreed 2026-12-06) | **R10 (A-085):** drop `RuledChallenger`, `SEED_RULED` and every marker/rent-payer/system account from disputes. A challenge names pool, challenger, root and clock; a ruling names pool, admin, root, bond and victim token account. Each stands ruling increments `ruled_rounds`; the last ruled challenger cannot replay, and at three rounds every further in-window challenge refuses `ChallengeAlreadyRuled`. The window check precedes the rounds check, so every late challenge is `ChallengeWindowClosed`. **R11 (A-086):** `effective_window_end(pool, root, now) = posted_at + CHALLENGE_WINDOW_SLOTS + (total_paused_slots − paused_before) + (paused ? now − paused_at : 0)` is the one clock for challenge, claim, expiry and migration; expiry refuses `Paused`, so nothing lapses during a pause. **R12 (C3 X):** a challenge records `challenged_at`; each stands ruling adds `ruling_slot − challenged_at` to the root's lapse, preserving claim grace after the ruling. **R13 (C3 Y):** when `paid_out` reaches `total_payout`, claim releases that root's declared total from `live_declared`; migration likewise excludes fully paid Active/Challenged roots. The final Pool remains 274 bytes and SettlementRoot is 248 bytes, with `ruled_rounds` at 231, `challenged_at` at 232 and `lapse_extension` at 240. R12 is stored in lapse_extension; one field, one meaning. Pure fixes: migration refuses duplicate roots with `ConstraintRaw`, resumes 219-byte roots while skipping 240-byte roots byte-for-byte, and an all-final rerun stays a no-op that emits `AccountsMigrated`; no-op pause/resume changes no byte and emits no event; A-088's three release/clock pins join the doctrine suite as sentences 34–36. |
+| D49 | The spend guard: the gateway refuses to escrow or settle while USDC is more than 0.5% off its peg, and stamps every prepayment and settle run with the price and its source (founder approved 2026-12-08; ops-client placement clarified 2026-12-09) | **The operator's `prepay_renter` and `post_root` commands check CoinGecko's integer-ppm USDC price before instruction construction and fail closed on drift or an unavailable/stale price. `SPEND_GUARD_MODE=override` permits the operation and every recorded operation says so. The stamp is `{usdc_ppm, sol_ppm, fetched_at, source}` plus the mode; records are written only at operation time, never rewritten.** The placement clarification is explicit: these doors are `scripts/devnet-soak` and `scripts/devnet-m11`; no new M10 gateway sender or spendable off-chain balance is created. The control plane serves the cached price to the existing dashboard. This guard is off-chain and cannot bind a wallet renter's direct call; 0.5% is a refusal threshold, not a peg guarantee. |
 
 
