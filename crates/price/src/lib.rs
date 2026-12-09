@@ -27,6 +27,13 @@ pub const MAX_PRICE_AGE: Duration = Duration::from_secs(300);
 /// CoinGecko's public host requires a descriptive User-Agent (A-094).
 pub const USER_AGENT: &str =
     "tributary-spending-guard/0.1.4 (+https://github.com/Phat1911/Tributary)";
+/// Maximum tolerated source-clock lead, including an ordinary network round trip.
+pub const MAX_CLOCK_SKEW: Duration = Duration::from_secs(120);
+
+/// True when an age is not beyond the permitted source-clock lead.
+fn within_clock_skew(age: chrono::Duration) -> bool {
+    age >= -chrono::Duration::from_std(MAX_CLOCK_SKEW).expect("clock-skew duration")
+}
 
 /// One successful USDC/USD and SOL/USD observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,22 +268,23 @@ struct CachedPrices {
 }
 
 impl CachedPrices {
-    /// The fast path is both under 60 seconds old and based on an observation
-    /// no older than 300 seconds. Time moving backwards is not fresh data.
+    /// The fast path is under 60 seconds old and the observation is under 300
+    /// seconds old. A small negative age is bounded clock skew, not stale data.
     fn usable(&self, now: DateTime<Utc>) -> bool {
         let cache_age = now.signed_duration_since(self.received_at);
         let price_age = now.signed_duration_since(self.prices.fetched_at);
-        cache_age >= chrono::Duration::zero()
+        within_clock_skew(cache_age)
             && cache_age <= chrono::Duration::from_std(CACHE_TTL).expect("TTL duration")
-            && price_age >= chrono::Duration::zero()
+            && within_clock_skew(price_age)
             && price_age <= chrono::Duration::from_std(MAX_PRICE_AGE).expect("age duration")
     }
 
     /// Between the 60-second fast path and the 300-second hard limit, the
-    /// last good answer remains usable when a refresh fails.
+    /// last good answer remains usable when a refresh fails. Answers more than
+    /// 120 seconds in the future remain invalid (A-095).
     fn last_known(&self, now: DateTime<Utc>) -> bool {
         let price_age = now.signed_duration_since(self.prices.fetched_at);
-        price_age >= chrono::Duration::zero()
+        within_clock_skew(price_age)
             && price_age <= chrono::Duration::from_std(MAX_PRICE_AGE).expect("age duration")
     }
 }
@@ -379,11 +387,19 @@ impl SpendGuard {
 
         match self.source.fetch().await {
             Ok(prices) => {
+                // A network answer is normally stamped after this call's
+                // original `now`. Permit that bounded round-trip skew, clamp
+                // receipt to the later instant, but refuse a wildly wrong clock.
+                let source_lead = prices.fetched_at.signed_duration_since(now);
+                let received_at = now.max(prices.fetched_at);
                 let answer = CachedPrices {
                     prices,
-                    received_at: now,
+                    received_at,
                 };
-                if !answer.last_known(now) {
+                if source_lead
+                    > chrono::Duration::from_std(MAX_CLOCK_SKEW).expect("clock-skew duration")
+                    || !answer.last_known(received_at)
+                {
                     return Err(PriceError::Http(
                         "source returned a future or stale fetched_at".into(),
                     ));
