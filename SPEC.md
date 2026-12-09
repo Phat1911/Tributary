@@ -401,7 +401,7 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 - [ ] **M12** — operator registry on-chain
 - [ ] **M13** — multi-operator routing & discovery
 - [ ] **M14** — track-record explorer, org-surplus bridge
-- [x] **M15** — spend guard: peg check and price stamps on the custodial prepay and the settle run *(inserted 2026-12-08 by the founder's decision for the Long Tail hackathon, out of the roadmap's order; M6, M10 and M11 remain open and keep their order)* — done when the ops clients' prepay and post-root commands refuse under a peg drift or without a price, every recorded operation carries the price and its source, the control plane exposes the price status and the dashboard shows the line and the banner, and the tests above pass — implemented at eb84cd1 `crates/price` `crates/control` `scripts/devnet-soak` `scripts/devnet-m11` `apps/dashboard` `docs/founder-journey-m15.md`, 2026-12-09.
+- [x] **M15** — spend guard: peg check and price stamps on the custodial prepay and the settle run *(inserted 2026-12-08 by the founder's decision for the Long Tail hackathon, out of the roadmap's order; M6, M10 and M11 remain open and keep their order)* — done when the ops clients' prepay and post-root commands refuse under a peg drift or without a price, every recorded operation carries the price and its source, the control plane exposes the price status and the dashboard shows the line and the banner, and the tests above pass — implemented at eb84cd1 + 7e7791f `crates/price` `crates/control` `scripts/devnet-soak` `scripts/devnet-m11` `apps/dashboard` `docs/founder-journey-m15.md`, 2026-12-09.
 
 ### V1 — Gateway + Org Pools (revenue engine)
 
