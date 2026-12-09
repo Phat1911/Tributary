@@ -234,6 +234,49 @@ async fn cache_treats_300_seconds_as_the_hard_staleness_limit() {
     );
 }
 
+#[tokio::test]
+async fn post_fetch_timestamp_one_second_after_injected_now_is_accepted_and_cached() {
+    let mut answer = prices(1_000_000);
+    answer.fetched_at = at(1_001);
+    let source = MockPriceSource::new(answer);
+    let guard = SpendGuard::mock(source.clone(), SpendGuardMode::Enforce);
+    let first = guard.check_at(at(1_000)).await.expect("round-trip delay");
+    let second = guard.check_at(at(1_000)).await.expect("cached answer");
+    assert_eq!(first.stamp.fetched_at, at(1_001));
+    assert_eq!(second.stamp.fetched_at, first.stamp.fetched_at);
+    assert_eq!(source.calls(), 1, "the cached answer must not refetch");
+}
+
+#[tokio::test]
+async fn prices_with_real_clock_accepts_production_shaped_mock_answer() {
+    let answer = Prices {
+        fetched_at: Utc::now(),
+        ..prices(1_000_000)
+    };
+    let guard = SpendGuard::mock(MockPriceSource::new(answer), SpendGuardMode::Enforce);
+    let observed = guard.prices().await.expect("real-clock fetch");
+    assert_eq!(observed, answer);
+}
+
+#[tokio::test]
+async fn answer_more_than_120_seconds_in_the_future_is_refused() {
+    let mut answer = prices(1_000_000);
+    answer.fetched_at = at(1_121);
+    let guard = SpendGuard::mock(MockPriceSource::new(answer), SpendGuardMode::Enforce);
+    assert_eq!(
+        guard.check_at(at(1_000)).await.expect_err("future answer"),
+        SpendGuardError::PriceUnavailable
+    );
+
+    // Exactly 120 seconds is the permitted skew boundary, not a stale answer.
+    answer.fetched_at = at(1_120);
+    let boundary = SpendGuard::mock(MockPriceSource::new(answer), SpendGuardMode::Enforce);
+    boundary
+        .check_at(at(1_000))
+        .await
+        .expect("120-second skew boundary");
+}
+
 #[test]
 fn recorded_coingecko_fixture_parses_to_integer_ppm() {
     let fixture = include_str!("../tests/fixtures/coingecko-simple-price.json");
@@ -392,10 +435,11 @@ async fn coingecko_live_smoke() {
     );
 }
 
-/// Explicit keyless public-host proof (A-094): run with
+/// Explicit keyless public-host proof (A-094/A-095): run with
 /// `cargo test -p tributary-price coingecko_public_keyless_live_smoke -- --ignored --nocapture`.
 /// Direct construction guarantees no ambient key or Pro endpoint can hide a
-/// missing User-Agent. Only public ppm values are printed, never credentials.
+/// missing User-Agent. Both checks use the full production guard path; equal
+/// timestamps prove the second answer came from cache rather than a new fetch.
 #[tokio::test]
 #[ignore = "explicit live public CoinGecko request without an API key"]
 async fn coingecko_public_keyless_live_smoke() {
@@ -405,10 +449,13 @@ async fn coingecko_public_keyless_live_smoke() {
         analyst: false,
         endpoint: default_endpoint("https://api.coingecko.com"),
     };
-    let prices = source.fetch().await.expect("keyless public answer");
-    assert!(prices.usdc_ppm > 0 && prices.sol_ppm > 0);
+    let guard = SpendGuard::new(Arc::new(source), "coingecko", SpendGuardMode::Enforce);
+    let first = guard.check().await.expect("first full guard check");
+    let second = guard.check().await.expect("cached full guard check");
+    assert!(first.stamp.usdc_ppm > 0 && first.stamp.sol_ppm > 0);
+    assert_eq!(first.stamp.fetched_at, second.stamp.fetched_at);
     println!(
-        "keyless public CoinGecko: usdc_ppm={} sol_ppm={}",
-        prices.usdc_ppm, prices.sol_ppm
+        "keyless public CoinGecko through check(): usdc_ppm={} sol_ppm={}",
+        first.stamp.usdc_ppm, first.stamp.sol_ppm
     );
 }
