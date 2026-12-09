@@ -168,6 +168,37 @@ fn recorded_coingecko_fixture_parses_to_integer_ppm() {
 }
 
 #[test]
+fn full_precision_live_answer_is_refused_instead_of_rounded() {
+    // The director's 2026-12-09 live response has nonzero sub-ppm digits.
+    // Asking for six decimals makes the response exact in ppm; rounding this
+    // body could silently move a value across the guard's 0.5% boundary.
+    let body = r#"{"usd-coin":{"usd":0.9996953322866963},"solana":{"usd":59.3792135495788}}"#;
+    let error = parse_simple_price(body, at(1_000)).expect_err("sub-ppm must refuse");
+    assert!(
+        error
+            .to_string()
+            .contains("nonzero precision below one ppm"),
+        "{error}"
+    );
+}
+
+#[test]
+fn default_endpoint_requests_six_decimal_places() {
+    let endpoint = default_endpoint("https://api.coingecko.com");
+    assert!(endpoint.contains("precision=6"), "{endpoint}");
+    assert!(!endpoint.contains("precision=full"), "{endpoint}");
+}
+
+#[test]
+fn recorded_six_decimal_live_fixture_parses_exactly() {
+    let fixture = include_str!("../tests/fixtures/coingecko-simple-price-six-decimals.json");
+    let parsed = parse_simple_price(fixture, at(1_000)).expect("six-decimal fixture parses");
+    assert_eq!(parsed.usdc_ppm, 999_724);
+    assert_eq!(parsed.sol_ppm, 59_373_979);
+    assert_eq!(parsed.fetched_at, at(1_000));
+}
+
+#[test]
 fn parser_accepts_decimal_strings_and_exponents_without_floats() {
     let parsed = parse_simple_price(
         r#"{"usd-coin":{"usd":"0.999900"},"solana":{"usd":"1.5025e2"}}"#,

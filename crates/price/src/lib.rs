@@ -165,9 +165,7 @@ impl<H: HttpGet> CoinGeckoPriceSource<H> {
                 } else {
                     "https://api.coingecko.com"
                 };
-                format!(
-                    "{host}/api/v3/simple/price?ids=usd-coin%2Csolana&vs_currencies=usd&precision=full"
-                )
+                default_endpoint(host)
             }),
         })
     }
@@ -441,6 +439,12 @@ impl SpendGuard {
 /// True exactly on the inclusive ±5,000 ppm band, with unsigned arithmetic.
 pub const fn within_band(usdc_ppm: u32) -> bool {
     usdc_ppm.abs_diff(ONE_USD_PPM) <= PEG_TOLERANCE_PPM
+}
+
+/// Builds the default simple-price URL with six decimals: those answers are
+/// exactly representable in ppm, unlike `precision=full` (A-093). No rounding.
+fn default_endpoint(host: &str) -> String {
+    format!("{host}/api/v3/simple/price?ids=usd-coin%2Csolana&vs_currencies=usd&precision=6")
 }
 
 /// Reads a nonnegative u64 mock setting without accepting floats or signs.
