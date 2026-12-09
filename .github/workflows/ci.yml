@@ -18,7 +18,7 @@ on:
     # third round — same reason once more; drop it with the three above.
     # feat/spend-guard: M15 SG1 (2026-12-09), so the pushed branch head has
     # a CI verdict before handoff (workflow step 8); not merged by the worker.
-    branches: [main, feat/spend-guard]
+    branches: [main]
   pull_request:
 
 env:
