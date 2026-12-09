@@ -9,12 +9,12 @@ use tributary_price::{HttpFuture, HttpGet, PriceError, SpendGuard};
 pub struct OpsHttp(reqwest::Client);
 
 impl HttpGet for OpsHttp {
-    /// Performs a bounded GET with an optional authentication header. Error
-    /// strings carry reqwest's status/URL, never the header value or body.
-    fn get_text<'a>(&'a self, url: &'a str, header: Option<(&'a str, &'a str)>) -> HttpFuture<'a> {
+    /// Performs a bounded GET, forwarding every supplied header unchanged.
+    /// Error strings carry reqwest's status/URL, never header values or bodies.
+    fn get_text<'a>(&'a self, url: &'a str, headers: &'a [(&'a str, &'a str)]) -> HttpFuture<'a> {
         Box::pin(async move {
             let mut request = self.0.get(url).timeout(std::time::Duration::from_secs(10));
-            if let Some((name, value)) = header {
+            for &(name, value) in headers {
                 request = request.header(name, value);
             }
             request

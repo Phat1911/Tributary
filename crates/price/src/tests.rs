@@ -5,11 +5,11 @@ use chrono::TimeZone;
 struct LiveHttp(reqwest::Client);
 
 impl HttpGet for LiveHttp {
-    /// Sends the optional key as a header and never logs the request.
-    fn get_text<'a>(&'a self, url: &'a str, header: Option<(&'a str, &'a str)>) -> HttpFuture<'a> {
+    /// Forwards every supplied header and never logs the request.
+    fn get_text<'a>(&'a self, url: &'a str, headers: &'a [(&'a str, &'a str)]) -> HttpFuture<'a> {
         Box::pin(async move {
             let mut request = self.0.get(url).timeout(Duration::from_secs(10));
-            if let Some((name, value)) = header {
+            for &(name, value) in headers {
                 request = request.header(name, value);
             }
             request
@@ -22,6 +22,82 @@ impl HttpGet for LiveHttp {
                 .await
                 .map_err(|err| PriceError::Http(err.to_string()))
         })
+    }
+}
+
+/// One call's owned `(name, value)` header list; naming it keeps clippy's
+/// type-complexity lint meaningful instead of suppressing it.
+type RecordedCall = Vec<(String, String)>;
+
+/// Recording fake returns a valid six-decimal body and captures the exact
+/// header list for each call without any network access.
+#[derive(Clone, Default)] // std: cheap shared handles + an empty recording.
+struct RecordingTransport {
+    calls: Arc<Mutex<Vec<RecordedCall>>>,
+}
+
+impl RecordingTransport {
+    /// Returns owned header pairs so assertions can outlive the request.
+    fn calls(&self) -> Vec<RecordedCall> {
+        self.calls.lock().expect("recorded headers").clone()
+    }
+}
+
+impl HttpGet for RecordingTransport {
+    /// Records exactly what the source supplied; the fake adds no headers.
+    fn get_text<'a>(&'a self, _url: &'a str, headers: &'a [(&'a str, &'a str)]) -> HttpFuture<'a> {
+        let recorded = headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        self.calls.lock().expect("recorded headers").push(recorded);
+        let body =
+            include_str!("../tests/fixtures/coingecko-simple-price-six-decimals.json").to_string();
+        Box::pin(async move { Ok(body) })
+    }
+}
+
+/// Constructs a source directly so the keyed/keyless test never reads ambient
+/// credentials or depends on the host's environment.
+fn recording_source(
+    transport: RecordingTransport,
+    api_key: Option<&str>,
+) -> CoinGeckoPriceSource<RecordingTransport> {
+    CoinGeckoPriceSource {
+        http: transport,
+        api_key: api_key.map(str::to_string),
+        analyst: false,
+        endpoint: default_endpoint("https://api.coingecko.com"),
+    }
+}
+
+#[tokio::test]
+async fn every_call_has_user_agent_and_only_keyed_calls_have_key_header() {
+    let keyless_transport = RecordingTransport::default();
+    recording_source(keyless_transport.clone(), None)
+        .fetch()
+        .await
+        .expect("keyless fixture");
+    let keyed_transport = RecordingTransport::default();
+    recording_source(keyed_transport.clone(), Some("test-only-key"))
+        .fetch()
+        .await
+        .expect("keyed fixture");
+
+    for (transport, has_key) in [(keyless_transport, false), (keyed_transport, true)] {
+        let calls = transport.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].first(),
+            Some(&("User-Agent".into(), USER_AGENT.into()))
+        );
+        assert_eq!(calls[0].len(), if has_key { 2 } else { 1 });
+        assert_eq!(
+            calls[0]
+                .iter()
+                .any(|(name, value)| name == "x-cg-demo-api-key" && value == "test-only-key"),
+            has_key
+        );
     }
 }
 
@@ -313,5 +389,26 @@ async fn coingecko_live_smoke() {
             .signed_duration_since(prices.fetched_at)
             .num_seconds()
             <= 300
+    );
+}
+
+/// Explicit keyless public-host proof (A-094): run with
+/// `cargo test -p tributary-price coingecko_public_keyless_live_smoke -- --ignored --nocapture`.
+/// Direct construction guarantees no ambient key or Pro endpoint can hide a
+/// missing User-Agent. Only public ppm values are printed, never credentials.
+#[tokio::test]
+#[ignore = "explicit live public CoinGecko request without an API key"]
+async fn coingecko_public_keyless_live_smoke() {
+    let source = CoinGeckoPriceSource {
+        http: LiveHttp(reqwest::Client::new()),
+        api_key: None,
+        analyst: false,
+        endpoint: default_endpoint("https://api.coingecko.com"),
+    };
+    let prices = source.fetch().await.expect("keyless public answer");
+    assert!(prices.usdc_ppm > 0 && prices.sol_ppm > 0);
+    println!(
+        "keyless public CoinGecko: usdc_ppm={} sol_ppm={}",
+        prices.usdc_ppm, prices.sol_ppm
     );
 }
