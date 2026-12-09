@@ -24,6 +24,9 @@ pub const PEG_TOLERANCE_PPM: u32 = 5_000;
 pub const CACHE_TTL: Duration = Duration::from_secs(60);
 /// No decision may rely on an observation older than this.
 pub const MAX_PRICE_AGE: Duration = Duration::from_secs(300);
+/// CoinGecko's public host requires a descriptive User-Agent (A-094).
+pub const USER_AGENT: &str =
+    "tributary-spending-guard/0.1.4 (+https://github.com/Phat1911/Tributary)";
 
 /// One successful USDC/USD and SOL/USD observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,8 +129,9 @@ pub type HttpFuture<'a> = Pin<Box<dyn Future<Output = Result<String, PriceError>
 /// standalone ops graphs (their existing reqwest 0.11). The CoinGecko parser,
 /// endpoint, authentication choice, and guard remain shared in this crate.
 pub trait HttpGet: Send + Sync {
-    /// Gets a body with an optional header; implementations must not log it.
-    fn get_text<'a>(&'a self, url: &'a str, header: Option<(&'a str, &'a str)>) -> HttpFuture<'a>;
+    /// Gets a body with exactly the supplied headers; implementations forward
+    /// every header generically, never invent one, and never log their values.
+    fn get_text<'a>(&'a self, url: &'a str, headers: &'a [(&'a str, &'a str)]) -> HttpFuture<'a>;
 }
 
 /// CoinGecko's simple-price source. The key is held only in this opaque
@@ -182,7 +186,7 @@ impl<H: HttpGet> PriceSource for CoinGeckoPriceSource<H> {
     /// response-body error path that could reflect the authentication header.
     fn fetch(&self) -> PriceFuture<'_> {
         Box::pin(async move {
-            let header = self.api_key.as_deref().map(|key| {
+            let key_header = self.api_key.as_deref().map(|key| {
                 let name = if self.analyst {
                     "x-cg-pro-api-key"
                 } else {
@@ -190,7 +194,12 @@ impl<H: HttpGet> PriceSource for CoinGeckoPriceSource<H> {
                 };
                 (name, key)
             });
-            let body = self.http.get_text(&self.endpoint, header).await?;
+            // User-Agent is always first; authentication follows only when a
+            // key exists. Transports receive this exact list, nothing else.
+            let headers = std::iter::once(("User-Agent", USER_AGENT))
+                .chain(key_header)
+                .collect::<Vec<_>>();
+            let body = self.http.get_text(&self.endpoint, &headers).await?;
             Self::parse_body(&body, Utc::now())
         })
     }

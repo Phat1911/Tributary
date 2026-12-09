@@ -17,11 +17,11 @@ use crate::error::{ApiResult, ControlError};
 pub struct ControlPriceHttp(reqwest::Client);
 
 impl HttpGet for ControlPriceHttp {
-    /// Performs a ten-second GET with an optional header and no secret logging.
-    fn get_text<'a>(&'a self, url: &'a str, header: Option<(&'a str, &'a str)>) -> HttpFuture<'a> {
+    /// Performs a ten-second GET, forwarding every supplied header unchanged.
+    fn get_text<'a>(&'a self, url: &'a str, headers: &'a [(&'a str, &'a str)]) -> HttpFuture<'a> {
         Box::pin(async move {
             let mut request = self.0.get(url).timeout(std::time::Duration::from_secs(10));
-            if let Some((name, value)) = header {
+            for &(name, value) in headers {
                 request = request.header(name, value);
             }
             request
