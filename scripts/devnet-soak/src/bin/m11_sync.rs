@@ -49,6 +49,8 @@
 
 #[path = "../../../devnet-m11/src/merkle.rs"]
 mod multi_merkle;
+#[path = "../../../spend_guard_http.rs"]
+mod spend_guard_http;
 
 use multi_merkle::{Leaf, Tree};
 use sha2::{Digest, Sha256};
@@ -75,7 +77,7 @@ use squads_multisig::state as squads_state;
 use squads_multisig::{squads_multisig_program, vault_transaction::VaultTransactionMessageExt};
 // `FromStr` so the hardcoded address constants parse into Pubkeys.
 use std::str::FromStr;
-use tributary_price::{append_operation_record, operation_record_path, GuardDecision, SpendGuard};
+use tributary_price::{append_operation_record, operation_record_path, GuardDecision};
 
 // --- verified id bytes (self-checked against the strings at startup) -------
 
@@ -172,7 +174,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // M15: guard before key loading, RPC, or instruction construction. A
     // refusal therefore cannot leak into a partially prepared chain write.
     let spend_guard_decision = match cmd.as_str() {
-        "prepay" | "post_root" | "post_root_multi" => Some(SpendGuard::from_env()?.check().await?),
+        "prepay" | "post_root" | "post_root_multi" => {
+            Some(spend_guard_http::guard_from_env()?.check().await?)
+        }
         _ => None,
     };
 

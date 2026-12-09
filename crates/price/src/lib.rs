@@ -9,15 +9,6 @@
 // arithmetic in this crate a compile-time error, including in tests.
 #![deny(clippy::float_arithmetic)]
 
-#[cfg(all(feature = "http11", feature = "http12"))]
-compile_error!("enable exactly one price HTTP adapter: http11 or http12");
-#[cfg(not(any(feature = "http11", feature = "http12")))]
-compile_error!("a price HTTP adapter is required: http11 or http12");
-#[cfg(feature = "http11")]
-use reqwest11 as reqwest;
-#[cfg(all(not(feature = "http11"), feature = "http12"))]
-use reqwest12 as reqwest;
-
 pub use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -128,19 +119,30 @@ pub trait PriceSource: Send + Sync {
     fn fetch(&self) -> PriceFuture<'_>;
 }
 
+/// Boxed response body returned by a caller-supplied HTTP transport.
+pub type HttpFuture<'a> = Pin<Box<dyn Future<Output = Result<String, PriceError>> + Send + 'a>>;
+
+/// Minimal transport seam supplied by control (reqwest 0.12) and the legacy
+/// standalone ops graphs (their existing reqwest 0.11). The CoinGecko parser,
+/// endpoint, authentication choice, and guard remain shared in this crate.
+pub trait HttpGet: Send + Sync {
+    /// Gets a body with an optional header; implementations must not log it.
+    fn get_text<'a>(&'a self, url: &'a str, header: Option<(&'a str, &'a str)>) -> HttpFuture<'a>;
+}
+
 /// CoinGecko's simple-price source. The key is held only in this opaque
 /// struct, sent as a header, never put in the URL, logs, errors, or records.
-pub struct CoinGeckoPriceSource {
-    http: reqwest::Client,
+pub struct CoinGeckoPriceSource<H> {
+    http: H,
     api_key: Option<String>,
     analyst: bool,
     endpoint: String,
 }
 
-impl CoinGeckoPriceSource {
-    /// Builds the production source. COINGECKO_API_KEY is optional for the
-    /// public Demo endpoint; COINGECKO_API_PLAN=analyst selects the Pro header.
-    pub fn from_env() -> Result<Self, PriceError> {
+impl<H: HttpGet> CoinGeckoPriceSource<H> {
+    /// Builds the production source over the caller's reqwest transport.
+    /// COINGECKO_API_KEY is optional for Demo; analyst selects the Pro header.
+    pub fn from_env(http: H) -> Result<Self, PriceError> {
         let analyst = match std::env::var("COINGECKO_API_PLAN") {
             Ok(raw) if raw.eq_ignore_ascii_case("analyst") => true,
             Ok(raw) if raw.eq_ignore_ascii_case("demo") || raw.trim().is_empty() => false,
@@ -152,7 +154,7 @@ impl CoinGeckoPriceSource {
             Err(_) => false,
         };
         Ok(Self {
-            http: reqwest::Client::new(),
+            http,
             api_key: std::env::var("COINGECKO_API_KEY")
                 .ok()
                 .filter(|key| !key.is_empty()),
@@ -177,33 +179,20 @@ impl CoinGeckoPriceSource {
     }
 }
 
-impl PriceSource for CoinGeckoPriceSource {
-    /// Fetches only public price data. Response bodies on HTTP errors are not
-    /// copied into errors, so an upstream reflection cannot disclose the key.
+impl<H: HttpGet> PriceSource for CoinGeckoPriceSource<H> {
+    /// Fetches only public price data. The transport never sees logging or a
+    /// response-body error path that could reflect the authentication header.
     fn fetch(&self) -> PriceFuture<'_> {
         Box::pin(async move {
-            let mut request = self
-                .http
-                .get(&self.endpoint)
-                .timeout(Duration::from_secs(10));
-            if let Some(key) = &self.api_key {
-                let header = if self.analyst {
+            let header = self.api_key.as_deref().map(|key| {
+                let name = if self.analyst {
                     "x-cg-pro-api-key"
                 } else {
                     "x-cg-demo-api-key"
                 };
-                request = request.header(header, key);
-            }
-            let response = request
-                .send()
-                .await
-                .map_err(|err| PriceError::Http(err.to_string()))?
-                .error_for_status()
-                .map_err(|err| PriceError::Http(err.to_string()))?;
-            let body = response
-                .text()
-                .await
-                .map_err(|err| PriceError::Http(err.to_string()))?;
+                (name, key)
+            });
+            let body = self.http.get_text(&self.endpoint, header).await?;
             Self::parse_body(&body, Utc::now())
         })
     }
@@ -316,9 +305,9 @@ impl SpendGuard {
         Self::new(Arc::new(source), "mock", mode)
     }
 
-    /// Reads the environment. Mock mode requires both ppm values and is meant
-    /// for offline CLI journeys; production defaults to CoinGecko + enforce.
-    pub fn from_env() -> Result<Self, PriceError> {
+    /// Reads the environment over a caller-supplied reqwest transport. Mock
+    /// mode needs both ppm values; production defaults to CoinGecko + enforce.
+    pub fn from_http<H: HttpGet + 'static>(http: H) -> Result<Self, PriceError> {
         let mode = SpendGuardMode::from_env()?;
         let source = std::env::var("SPEND_GUARD_SOURCE").unwrap_or_else(|_| "coingecko".into());
         if source == "mock" {
@@ -341,7 +330,7 @@ impl SpendGuard {
             ));
         }
         Ok(Self::new(
-            Arc::new(CoinGeckoPriceSource::from_env()?),
+            Arc::new(CoinGeckoPriceSource::from_env(http)?),
             "coingecko",
             mode,
         ))

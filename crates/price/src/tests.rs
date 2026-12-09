@@ -1,6 +1,30 @@
 use super::*;
 use chrono::TimeZone;
 
+/// Reqwest 0.12 transport used only by the explicitly enabled live smoke.
+struct LiveHttp(reqwest::Client);
+
+impl HttpGet for LiveHttp {
+    /// Sends the optional key as a header and never logs the request.
+    fn get_text<'a>(&'a self, url: &'a str, header: Option<(&'a str, &'a str)>) -> HttpFuture<'a> {
+        Box::pin(async move {
+            let mut request = self.0.get(url).timeout(Duration::from_secs(10));
+            if let Some((name, value)) = header {
+                request = request.header(name, value);
+            }
+            request
+                .send()
+                .await
+                .map_err(|err| PriceError::Http(err.to_string()))?
+                .error_for_status()
+                .map_err(|err| PriceError::Http(err.to_string()))?
+                .text()
+                .await
+                .map_err(|err| PriceError::Http(err.to_string()))
+        })
+    }
+}
+
 /// Fixed UTC instant keeps every cache and stamp assertion deterministic.
 fn at(seconds: i64) -> DateTime<Utc> {
     Utc.timestamp_opt(seconds, 0).single().expect("test time")
@@ -248,7 +272,8 @@ async fn coingecko_live_smoke() {
         std::env::var("COINGECKO_API_KEY").is_ok_and(|key| !key.is_empty()),
         "COINGECKO_API_KEY is required for the live smoke test"
     );
-    let source = CoinGeckoPriceSource::from_env().expect("production source");
+    let source = CoinGeckoPriceSource::from_env(LiveHttp(reqwest::Client::new()))
+        .expect("production source");
     let prices = source.fetch().await.expect("live CoinGecko answer");
     assert!(prices.usdc_ppm > 0);
     assert!(prices.sol_ppm > 0);

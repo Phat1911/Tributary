@@ -76,6 +76,10 @@ impl ControlState {
         master: MasterKey,
         default_models: Vec<String>,
     ) -> Self {
+        // Invalid security-mode configuration fails at startup, never
+        // silently defaults to a weaker policy. No fetch happens here.
+        let spend_guard =
+            price::guard_from_http(&http).expect("valid M15 spend-guard configuration");
         Self {
             db,
             http,
@@ -85,10 +89,7 @@ impl ControlState {
             login_max_fails: 5,
             smtp: notify::SmtpConfig::from_env(),
             trusted_proxies: Vec::new(),
-            // Invalid security-mode configuration fails at startup, never
-            // silently defaults to a weaker policy. No fetch happens here.
-            spend_guard: tributary_price::SpendGuard::from_env()
-                .expect("valid M15 spend-guard configuration"),
+            spend_guard,
         }
     }
 }

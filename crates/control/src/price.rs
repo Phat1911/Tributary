@@ -4,10 +4,43 @@
 use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
-use tributary_price::{PriceStamp, SpendGuardError, SpendGuardMode, within_band};
+use tributary_price::{
+    HttpFuture, HttpGet, PriceError, PriceStamp, SpendGuard, SpendGuardError, SpendGuardMode,
+    within_band,
+};
 
 use crate::ControlState;
 use crate::error::{ApiResult, ControlError};
+
+/// Local newtype permits implementing the price crate's transport trait for
+/// control's existing reqwest 0.12 client (Rust's orphan rule).
+pub struct ControlPriceHttp(reqwest::Client);
+
+impl HttpGet for ControlPriceHttp {
+    /// Performs a ten-second GET with an optional header and no secret logging.
+    fn get_text<'a>(&'a self, url: &'a str, header: Option<(&'a str, &'a str)>) -> HttpFuture<'a> {
+        Box::pin(async move {
+            let mut request = self.0.get(url).timeout(std::time::Duration::from_secs(10));
+            if let Some((name, value)) = header {
+                request = request.header(name, value);
+            }
+            request
+                .send()
+                .await
+                .map_err(|err| PriceError::Http(err.to_string()))?
+                .error_for_status()
+                .map_err(|err| PriceError::Http(err.to_string()))?
+                .text()
+                .await
+                .map_err(|err| PriceError::Http(err.to_string()))
+        })
+    }
+}
+
+/// Builds the production guard over control's existing HTTP client.
+pub fn guard_from_http(http: &reqwest::Client) -> Result<SpendGuard, PriceError> {
+    SpendGuard::from_http(ControlPriceHttp(http.clone()))
+}
 
 /// GET /api/price-status response. Every price is an integer ppm; timestamp
 /// is RFC 3339. In override with no observation, zero means "not observed".

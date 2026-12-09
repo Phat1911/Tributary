@@ -159,6 +159,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          # Solana client 1.18.26 hits the newer stable inference break at
+          # send_and_confirm_transactions_in_parallel.rs:312. The repo's own
+          # 1.99.1 toolchain builds both complete ops suites green locally.
+          toolchain: 1.99.1
       - name: Test both standalone ops workspaces
         # Their Solana 1.x graphs stay out of the main workspace. The drift
         # journeys need no keys or network and prove refusal before RPC/build/

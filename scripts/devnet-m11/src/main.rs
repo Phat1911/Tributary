@@ -29,6 +29,8 @@
 //! and self-checked at startup.
 
 mod merkle;
+#[path = "../../spend_guard_http.rs"]
+mod spend_guard_http;
 
 use merkle::{Leaf, Tree};
 use sha2::{Digest, Sha256};
@@ -38,7 +40,7 @@ use solana_sdk::message::Message;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signer};
 use solana_sdk::transaction::Transaction;
-use tributary_price::{append_operation_record, operation_record_path, SpendGuard};
+use tributary_price::{append_operation_record, operation_record_path};
 
 // ---------------------------------------------------------------------------
 // Program ids and protocol constants — decoded from the well-known base58
@@ -134,7 +136,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // M15: this pipeline's money-moving purpose is post_root. Check before
     // reading keys, building the tree, or making even a read-only RPC call;
     // a refusal exits non-zero with no operation record.
-    let spend_guard_decision = SpendGuard::from_env()?.check().await?;
+    let spend_guard_decision = spend_guard_http::guard_from_env()?.check().await?;
 
     let rpc_url =
         std::env::var("M11_RPC").unwrap_or_else(|_| "https://api.devnet.solana.com".into());

@@ -1272,6 +1272,7 @@ name = "devnet-soak"
 version = "0.1.3"
 dependencies = [
  "anchor-spl",
+ "reqwest",
  "serde_json",
  "sha2 0.10.9",
  "solana-account-decoder",
@@ -4949,7 +4950,6 @@ name = "tributary-price"
 version = "0.1.4"
 dependencies = [
  "chrono",
- "reqwest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
