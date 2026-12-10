@@ -128,14 +128,15 @@ per-org, off by default.
 4. **No token sale.** The protocol is source-available; no ICO/token launch. Shares
    are ledger claims, not investments sold to the public. (Regulatory posture;
    revisit with counsel before V2 public launch.)
-5. **Chain-optional UX.** Renters and org members never *need* a wallet in V1/V2.
-   On-chain settlement is an operator/back-end concern. **Wallet-free never
-   means the renter's money sits with the operator (D44):** a wallet-free
-   renter's prepayment is funded into the program's escrow on their behalf
-   through `prepay_renter` before it is spendable; a renter who has a wallet
-   may call `prepay_renter` directly. Either way the spendable balance is
-   bounded by the on-chain record, and refunds leave through
-   `refund_renter`. (The step is spelled out in §11.)
+5. **Chain-optional UX, with one exception.** Org members never *need* a
+   wallet in V1/V2: keys, usage and budgets work without one, and on-chain
+   settlement is an operator/back-end concern for them. **A renter who
+   prepays needs a wallet (D50):** prepayment is wallet-only. The renter's
+   own key calls `prepay_renter`, co-signed by the backend key for that
+   renter only, so USDC moves from the renter's wallet into the program
+   escrow. The spendable balance is bounded by the on-chain record, refunds
+   leave through `refund_renter`, and **no renter money ever passes through
+   the operator.** (Spelled out in §11.)
 
 ---
 
@@ -298,22 +299,22 @@ The chain cannot see off-chain routing; hence staged trust:
 - **Deposit:** depositor contributes provider key(s) with credited capacity
   value → `ledger_entries` credit depositor account; mints **shares** =
   contributed / total pool (DB ledger first; SPL token in V2).
-- **Consumption:** renter prepays (custodial balance) → each request debits
-  renter, credits the pool revenue account.
-- **The custodial step (D44), stated explicitly:** a wallet-free renter pays
-  the operator off-chain (card/bank; D24: $50 cap, manual review). The
-  operator then calls `prepay_renter` for that renter, moving the same
-  amount as USDC into the program escrow. **Only then does the backend mark
-  the renter's balance spendable** — the off-chain `prepaid.fund` posting is
-  made against the on-chain record, never ahead of it. A renter with a
-  wallet calls `prepay_renter` themselves and has no custodial step. In both
-  cases `refund_renter` bounds refunds to `deposited − consumed`
-  (`prepaid ≤ Σ on-chain renter prepaid`; rule 7).
-- **What the custodial step still exposes (honest boundary):** between the
-  renter's off-chain payment and the operator's `prepay_renter` call, the
-  money is in the operator's hands and only the operator's. That window is
-  the reason for D24's cap; it is a trust in the operator, not in the
-  protocol. The wallet door removes it.
+- **Consumption:** renter prepays from their own wallet (D50) → each request
+  debits renter, credits the pool revenue account.
+- **Prepayment is wallet-only (D50, 2026-12-10):** the renter calls
+  `prepay_renter` from their own wallet, co-signed by the backend key, which
+  the product gives only to the authenticated renter for their own payment;
+  USDC moves from the renter's wallet into the program escrow. **Only when
+  the on-chain record exists does the backend mark the balance spendable**:
+  the `prepaid.fund` posting is made against the on-chain record, never
+  ahead of it. `refund_renter` bounds refunds to `deposited − consumed`
+  (`prepaid ≤ Σ on-chain renter prepaid`; rule 7). **The operator never
+  holds renter money.** The custodial step of D44 (an off-chain payment to
+  the operator, who then funds the escrow on the renter's behalf) is
+  retired, so the window it exposed is gone by construction. The program
+  cannot tell whose key paid, so the rule lives in the backend: it must
+  never sign a prepayment whose paying key is not the renter's own. M10
+  builds that door; until then the audit keeps A-043 open.
 - **Settlement (periodic):** revenue − operator fee = distributable; per
   depositor payout = distributable × share. DB double-entry ledger with clean
   `LedgerTrait` interface so the backend swaps to Solana without touching
@@ -346,11 +347,10 @@ liabilities under rule 7 and the nightly solvency check is unchanged.
   multisig (2-of-3); mandatory devnet soak; authority may be renounced
   (frozen) after the program is battle-tested. *(No EVM proxy patterns —
   Solana programs are natively upgradeable via upgrade authority.)*
-- **Renter UX:** wallet-free. Custodial prepaid; chain settlement is back-end.
-  *(Clarified 2026-11-25, D44: "custodial" describes who performs the escrow
-  deposit for a wallet-free renter — the operator — not where the money rests.
-  Renter prepayments rest in the program escrow via `prepay_renter`; the
-  custodial step is §11.)*
+- **Renter UX:** the renter prepays from their own wallet into the program
+  escrow (D50); chain settlement stays back-end for org members. *(History:
+  D44 of 2026-11-25 kept a custodial step for wallet-free renters; D50 of
+  2026-12-10 retired it: no renter money passes through the operator.)*
 
 ---
 
@@ -370,7 +370,7 @@ liabilities under rule 7 and the nightly solvency check is unchanged.
 | Observability | Baked-in minimal: Prometheus `/metrics`, health, JSON logs (tracing) | Grafana optional in compose |
 | CI/CD | GitHub Actions: fmt/clippy/test (SQLite+PG via testcontainers)/pnpm build/cargo-deny; tag → multi-arch image → GHCR | Free on public repo |
 | License | **FSL-1.1-ALv2** (SPDX; was informally "FSL-1.1-Apache-2.0" — corrected per AUDIT A-001) | Internal use free; no competing service; → Apache-2.0 in 2y |
-| Payments | **Manual invoices (pilots) → Polar** (~4–5%, VN-verified MoR) | Stripe N/A for VN sellers |
+| Payments | **No payment is taken by the operator for prepayments (D50): renters pay the escrow from their own wallets.** Manual invoices only for hosted support in pilots | Polar and Stripe are not used for prepayments |
 | Monetization | Open-core: self-host free; paid = mTLS, anomaly, SSO, support | Hosted SaaS deferred |
 | On-chain (V2) | Anchor on Solana; upgrade authority → Squads multisig → optional freeze | |
 
@@ -396,7 +396,7 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 - [x] **M7** — `LedgerTrait` + double-entry ledger — implemented at f0c25ca→8bbee09 (migrations/0015_ledger.sql + guards in crates/common/src/db.rs; crates/ledger/{src/{money,chart,posting,ledger,error}.rs,tests/{harness,append_only,journey,properties,alarms}}; deploy/README.md ledger boundary; SPEC D38 same-commit; dual-DB 172/172 incl. 16 new tests, red-first burglar alarms), 2026-10-28
 - [x] **M8** — Solana program: shares, escrow *(D40/D41/D42 doctrine fix applied 2026-10-31; 28/28 program tests + CI green with the SBF prerequisite; **devnet soak COMPLETE 2026-11-01**: program deployed under the 2-of-2 Squads vault, renter round-trip proven through BOTH doors, D40 invariant live (vault untouched by contributions), registry NonTransferable-locked, pause/resume/upgrade/rotation all executed via 2-of-2 votes — evidence sigs in docs/devnet-soak-m8.md)* — implemented at d194d0f→7ccb844→c845b83+ `programs/pool/` + `scripts/devnet-soak/` + `scripts/devnet_soak_m8.sh` + `docs/devnet-soak-m8.md`, 2026-11-01
 - [x] **M9** — depositor mode: multi-key routing, pro-rata *(doctrine-suite A/B/C/D complete: 13/13 red→green at merge cf3f991; Session C audit A-047..A-054 with 12 dual-DB PoCs; Session D fix 7400f40 closed all seven findings — settle posts the books via the 7th template `capacity.consume` (founder-approved, A-049 ruling: books lead, positions are caches), settle idempotent via `settle_runs`, burn clamped at settle, serves-based bucket admission, in-doctrine fallback, hostile-usage hardening; exploit-death enforced in CI by the Standing-pins step: 10 red / 2 green exactly; shipped in v0.1.4 as experimental)* — implemented at 1ed4ac0 (B) + audit/m9c-session-c (C, ff-merged) + 7400f40 (D) `crates/gateway/src/{depositor_mode,m9_api,chat}.rs` + `crates/ledger/src/{posting,chart,settle}.rs` + `migrations/0016..0017` + `crates/gateway/tests/{m9_doctrine,m9d_fix_pins,m9c_audit_poc}.rs`, 2026-11-19
-- [ ] **M10** — renter self-serve (Polar checkout) *(scope note, D44: the checkout funds the custodial step of §11 — off-chain payment → operator calls the existing `prepay_renter` → balance becomes spendable only once the on-chain record exists; a renter with a wallet may call `prepay_renter` directly. Program side `prepay_renter`/`refund_renter` already exists from D40 (devnet-proven M8); M10 builds the gateway/backend side and the checkout.)*
+- [ ] **M10** — renter self-serve, wallet only *(D50: the renter's own key calls `prepay_renter` from their wallet, co-signed by the backend key for that renter only; the backend marks the balance spendable only when the on-chain record exists; refunds leave through `refund_renter` via the product; no checkout, no custodial step. The program side exists from M8 and is devnet-proven; M10 builds the backend door, the wallet flow in the dashboard, and the end-to-end journey on devnet with receipts.)*
 - [x] **M11** — Merkle settlement + challenge window + bonds — implemented at 2e6d907 (round one), 8a6d64d (round two) and 8261230 (the devnet upgrade and migration), 2026-12-03 to 2026-12-08: `programs/pool/src/lib.rs`, `programs/pool/src/settlement.rs`, the 38-sentence suite `programs/pool/tests/m11_doctrine.rs`, the audit file `programs/pool/tests/m11_audit_c.rs` and `AUDIT.md` (A-068 to A-091 fixed or recorded), the devnet receipts `docs/devnet-m11.md` (Parts 1 to 5) and `deploy/devnet-m11.json`.
 - [ ] **M12** — operator registry on-chain
 - [ ] **M13** — multi-operator routing & discovery
@@ -423,7 +423,7 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 | **M7** | `LedgerTrait` + double-entry ledger: normative chart-of-accounts (enum codes + typed columns + posting-rule templates, never freeform names); invariants as property tests (trial balance, normal balances, solvency); integer micro-units only — never floats; append-only enforced at DB level (no UPDATE/DELETE grants on `ledger_entries`); balances are cache, entries are truth (drift ⇒ alarm); budget→balance migration |
 | **M8** | Solana program: share mint, deposit/withdraw, USDC escrow (devnet soak, multisig authority) |
 | **M9** | Depositor mode: multi-key routing across depositor keys, pro-rata accounting |
-| **M10** | Renter self-serve: Polar checkout → custodial balance; streaming payments optional |
+| **M10** | Renter self-serve, wallet only (D50): the renter's wallet → escrow → spendable balance; refunds through the program |
 | **M11** | Merkle settlement + challenge window; operator bond |
 
 ### V3 — Operator network
@@ -457,7 +457,7 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 | Risk | Severity | Mitigation |
 |---|---|---|
 | Provider ToS on key pooling | High | V1 is BYOK (orgs' own keys — normal gateway use); root pool = consented depositors; pursue reseller agreements as OpenRouter did |
-| Root pool ≈ investment scheme (regulatory) | High | No token sale; source-available protocol; jurisdiction review before V2 public launch; custodial prepaid only |
+| Root pool ≈ investment scheme (regulatory) | High | No token sale; source-available protocol; jurisdiction review before V2 public launch; prepayments are wallet-only and never operator-held (D50) |
 | Trust asymmetry (operator holds truth) | Medium | Merkle settlement + challenges + bonds (V2); self-host option always available |
 | Solo-founder scope death | Medium | Milestone discipline; ship-fast posture; libraries over NIH except core value |
 | Competition (LiteLLM et al.) | Medium | Wedge = leak prevention; unique = pool economics + Solana settlement |
@@ -473,7 +473,7 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 | 3 | Pricing | **PROVISIONAL (D27)** — pilots via manual invoice; root-pool operator fee stays inside the 5–10% band (§11). **Final pricing is derived at M6 implementation time** from actual delivery cost per org + pilot willingness-to-pay + competitor scan (D27); tier candidates re-derived under D29's cost-mirror rule. |
 | 4 | Provider priority | D22: OpenAI (M1) → Anthropic → Gemini native adapters; **OpenRouter-as-upstream immediately after** (one OpenAI-dialect adapter → 100+ models); vLLM/Ollama self-host upstreams arrive free via the same dialect. |
 | 5 | Model price table | D23: import script against LiteLLM's community-maintained `model_prices_and_context_window.json` + repo-owned `price_overrides.json` for corrections; refreshed per release; the price used is snapshotted into `usage_events` for auditability. |
-| 6 | Individual renter identity | D24: custodial prepaid only, **hard balance cap $50** initially + manual AML red-flag review; KYC-lite deferred to V2 public-launch legal review; caps raised case-by-case. |
+| 6 | Individual renter identity | D50 (2026-12-10) made prepayment wallet-only, so D24's custodial cap and manual review no longer apply to prepayments; screening of renters' wallets is a V2 legal-review item. Former rule, kept for history: custodial prepaid only, **hard balance cap $50** initially + manual AML red-flag review; KYC-lite deferred to V2 public-launch legal review; caps raised case-by-case. |
 | 7 | Hosted demo | D25: one Hetzner CX22 (~€4/mo) deployed **at M5**, SQLite single-container with seeded demo data, nightly reset; explicitly demo-only — not production SaaS. |
 
 ---
@@ -491,7 +491,7 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 | D7 | Monetization | Self-host + paid features (open-core) |
 | D8 | Auth | Built-in lightweight |
 | D9 | Rate-limit hot path | Postgres + in-process cache |
-| D10 | Payments | Manual invoices → Polar (Vietnam-verified) |
+| D10 | Payments | Manual invoices → Polar (Vietnam-verified) *(superseded for prepayments by D50, 2026-12-10: wallet-only) |
 | D11 | License | FSL-1.1-ALv2 (SPDX id corrected per AUDIT A-001; informally "FSL-1.1-Apache-2.0") |
 | D12 | Observability | Baked-in minimal |
 | D13 | Program upgrades | Solana upgrade authority → multisig → optional freeze (no EVM proxies) |
@@ -505,7 +505,7 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 | D21 | Pricing (2026-10-14) | Pilots: manual invoices. Self-serve paid tier: structure derived at M6; root-pool operator fee stays inside the 5–10% band (rule 8) |
 | D22 | Provider priority (2026-10-14) | OpenAI → Anthropic → Gemini; OpenRouter-as-upstream adapter next; vLLM/Ollama via OpenAI dialect |
 | D23 | Model price table (2026-10-14) | Import LiteLLM community JSON + repo-owned `price_overrides.json`; snapshot price into `usage_events` |
-| D24 | Renter identity (2026-10-14) | Custodial prepaid, $50 hard cap, manual AML red flags; KYC-lite deferred to V2 legal review |
+| D24 | Renter identity (2026-10-14) | Custodial prepaid, $50 hard cap, manual AML red flags; KYC-lite deferred to V2 legal review *(its custodial cap no longer applies to prepayments: D50, 2026-12-10) |
 | D25 | Hosted demo (2026-10-14) | Hetzner CX22 at M5; seeded SQLite, nightly reset; demo-only |
 | D26 | Dev lifecycle (2026-10-14) | AGENTS.md (conventions/rules/workflow), PLAN.md (status + milestone log + fast-jump), AUDIT.md (security findings); SPEC §14 milestone checkboxes ticked with implementation location |
 | D27 | Pricing provisional (2026-10-14, founder) | Current pricing figures are placeholders, not commitments; final pricing set at M6 implementation from actual delivery-cost data + pilot willingness-to-pay + competitor scan; regional pricing remains an open option |
@@ -525,11 +525,12 @@ for any hosted demo (Hetzner-class, student budget); English docs first.
 | D41 | Utility marketplace, never a lending protocol; yield is pool-scoped; exits are two-door (2026-10-31, director doctrine audit on M8; executed same session) | **Tributary is a utility marketplace, never a lending protocol. Yield is pool-scoped: a depositor earns ONLY from real consumption of their contributed credits inside the pool they chose — pro-rata within that pool (M9). There is no global yield, no protocol-wide blending, no interest, no borrowing, no collateral anywhere. The claim mint is per-pool; claims of pool A can never draw on pool B's escrow. A depositor diversifies by depositing into multiple pools themselves — the protocol never blends for them.** Enforced structurally: every PDA derives from the single deployment's program id (adversarial `forged_claim_mint_from_foreign_deployment_refused`), no lending vocabulary exists in the program. Companion ruling from the same audit: every exit is TWO-DOOR — backend (assisted, rule 10) OR the named identity's own key (direct; exit-without-cooperation). Both doors share every ceiling; neither door can skip one. |
 | D42 | A pool is one program deployment per operator (2026-10-31, director doctrine audit on M8) | **A pool is ONE program deployment per operator — the singleton is by construction, and it is doctrine: the protocol is code + standards, never a shared place. Each operator's pool runs under their own multisig; there is no shared program authority, no protocol-level kill switch, and cross-pool drawing is structurally impossible. M12's registry indexes deployments — a phone book, never a bank.** |
 | D43 | M9 doctrine: pro-rata is routing-only; buckets are the off-chain accounting dimension (2026-11-01 founder rulings; recorded 2026-11-02 at the M9 doctrine-suite GO) | **M9 doctrine: pro-rata applies to ROUTING WEIGHTS, never to earnings attribution — earnings follow the burn; a depositor earns nothing in a period where their credits burned nothing. Buckets are the accounting dimension (provider + model family): attribution, routing fairness, and exhaustion are per-bucket; earnings never cross buckets. Buckets live OFF-CHAIN — in the M7 books and M11 Merkle leaves; the on-chain claim registry stays the aggregate per-depositor record. (Founder rulings 2026-11-01.)** Companion naming ruling (M9-A GO, 2026-11-02): the single contributed-value source is `claims.contributed` (per-depositor) — `capacity.contributed` is only the `deposit.capacity` posting's asset leg; routing and overdraw logic never read it. Recorded same-commit as the M9 doctrine suite (branch `m9/doctrine-suite`). |
-| D44 | Renter prepayments rest in escrow; wallet-free is the custodial step, never operator-held funds (2026-11-25, founder ruling after a director drift) | **Every spendable renter balance is backed by the on-chain escrow before it is spendable.** A wallet-free renter pays the operator off-chain (D24 cap + review); the operator must call `prepay_renter` for them, and only the on-chain record makes the balance spendable. A renter with a wallet calls `prepay_renter` directly and has no custodial step. Refunds leave only through `refund_renter`, bounded `deposited − consumed`. **Why recorded:** §4 rule 5 and §12 said "wallet-free / custodial prepaid" without stating the step in between, and the director repeatedly described renter prepayments as held by the operator with the escrow as a separate pot — which is not the design (D40: USDC enters the protocol exclusively as renter prepayment; `prepay_renter`/`refund_renter` exist and were proven on devnet in M8). This entry makes the step explicit so it cannot be lost again. Companion decisions from the same sitting: x402 (pay-per-request) evaluated and **declined for the renter door**. Its `upto` scheme on Solana does metered billing, but funds rest in the payment-channels program and pay out to a wallet rather than entering through `prepay_renter`, so no per-renter on-chain record would exist. Each request also needs a wallet signature and two confirmed transactions, and streaming is out of scope. Possible later as a separate door for machine-paying strangers; not a replacement for escrow prepay. *(Corrected same day with founder approval: the first version of this note gave three reasons, two of which were false for `upto`.)* Rule 10 (AGENTS numbering; §4 rule 5) wording updated in the commit that introduced this entry (77ccd74), with founder approval. |
+| D44 | Renter prepayments rest in escrow; wallet-free is the custodial step, never operator-held funds (2026-11-25, founder ruling after a director drift) *(the custodial step was retired by D50 on 2026-12-10; the escrow rule stands) | **Every spendable renter balance is backed by the on-chain escrow before it is spendable.** A wallet-free renter pays the operator off-chain (D24 cap + review); the operator must call `prepay_renter` for them, and only the on-chain record makes the balance spendable. A renter with a wallet calls `prepay_renter` directly and has no custodial step. Refunds leave only through `refund_renter`, bounded `deposited − consumed`. **Why recorded:** §4 rule 5 and §12 said "wallet-free / custodial prepaid" without stating the step in between, and the director repeatedly described renter prepayments as held by the operator with the escrow as a separate pot — which is not the design (D40: USDC enters the protocol exclusively as renter prepayment; `prepay_renter`/`refund_renter` exist and were proven on devnet in M8). This entry makes the step explicit so it cannot be lost again. Companion decisions from the same sitting: x402 (pay-per-request) evaluated and **declined for the renter door**. Its `upto` scheme on Solana does metered billing, but funds rest in the payment-channels program and pay out to a wallet rather than entering through `prepay_renter`, so no per-renter on-chain record would exist. Each request also needs a wallet signature and two confirmed transactions, and streaming is out of scope. Possible later as a separate door for machine-paying strangers; not a replacement for escrow prepay. *(Corrected same day with founder approval: the first version of this note gave three reasons, two of which were false for `upto`.)* Rule 10 (AGENTS numbering; §4 rule 5) wording updated in the commit that introduced this entry (77ccd74), with founder approval. |
 | D45 | M11 doctrine: payouts wait for the challenge window; a root never pays more than it declares (2026-11-26, GO-gate rulings R2-R4 on the M11 suite; founder-approved) | **No payout leaves the vault before the challenge window has passed: a claim succeeds only when the root is Active and `posted_at + CHALLENGE_WINDOW_SLOTS` has elapsed; a `RootStands` ruling unfreezes the root and records `stands_ruled`, but never waives that original window (ruling R3, 2026-12-05); a new challenge cancels an earlier "stands"; a challenged root refuses with `RootFrozen` before any window check.** **A root never pays out more than its declared total: the root carries `paid_out`, and every claim requires `paid_out + amount <= total_payout`.** Companion rulings from the same gate: a Merkle proof is bound to its leaf index; `slash_bond` moves only what a `RootFalse` ruling recorded and is permissionless to crank; the challenge window is a demo-sized constant (100 slots) and must become a parameter before any mainnet use; on-chain hashing uses the `sol_sha256` syscall (an AUDIT entry is required for its `unsafe`). The sentence-form tests are `programs/pool/tests/m11_doctrine.rs` (invariants 11 and 12). §12's "challenge window" is read with this entry. |
 | D46 | SAT-3 rulings on the adversarial audit: pause scope, bond coverage, the stands ruling, refund reservation, challenge cost, the ruling's victim (2026-12-05, founder agreed in full; implemented at cc49476, re-attacked at 6a5a881) | **R1:** a pause halts prepay, refund, fund_bond, post_root and both claim doors; challenge, resolve_challenge and slash_bond stay usable during a pause. **R2:** a root may not declare more than the live bond, and a zero bond posts nothing. **R3:** a stands ruling unfreezes a root and never waives its original window; the backend may not challenge its own root. **R4:** a root's unpaid declared total is reserved against refunds until it is paid or ruled false: money a root has promised cannot be refunded. **R5:** a challenger whose challenge was ruled stands may not challenge the same root again; no challenge expires by the clock. **R6:** a false ruling's victim may not be the backend and must own a USDC token account on the pool's mint, passed to the ruling as an account. *Open after the re-attack (C2): A-078, A-081, A-083 are doctrine questions awaiting rulings; A-079, A-080, A-082 and the migration (A-084) are fixes.* |
 | D47 | Second SAT-3 rulings: unclaimed remainders, pause-adjusted time, durable ruled challengers and the claim grace (founder agreed 2026-12-06) | **R7:** after a root's effective window plus `CLAIM_GRACE_SLOTS`, permissionless `expire_root` releases its unpaid refund reservation and its declared bond capacity, marks it `Expired`, and makes later claims and repeat expiry refuse `RootExpired`; posting requires the declared total to fit vault minus `reserved_by_roots` (`ReservedByRoot`) and live declared totals including the new root to fit the bond (`BondBelowRoot`). **R8:** a pause freezes settlement time: effective window end = `posted_at + CHALLENGE_WINDOW_SLOTS + (pool.total_paused_slots - root.paused_before)`; challenge, claim, expiry and migration share that computation. Pause records `paused_at`; resume accumulates elapsed slots and clears it; posting snapshots `paused_before`. **R9:** a `RootStands` ruling creates `[SEED_RULED, root, challenger]`; that key's later challenge on the root refuses `ChallengeAlreadyRuled`, while a false ruling creates no marker. `CLAIM_GRACE_SLOTS = 432_000` (about two days at 400 ms/slot) is a demo constant beside the 100-slot window and must become a governed parameter before mainnet. A-084's admin-gated, payer-funded, size-idempotent migration goes directly from legacy Pool/root sizes 234/219 to 274/231, attests leaf counts by argument, and recomputes all three counters from the supplied roots. |
 | D48 | Third SAT-3 rulings: marker-free disputes, one pause-aware clock, dispute-time lapse extension and fully paid capacity (founder agreed 2026-12-06) | **R10 (A-085):** drop `RuledChallenger`, `SEED_RULED` and every marker/rent-payer/system account from disputes. A challenge names pool, challenger, root and clock; a ruling names pool, admin, root, bond and victim token account. Each stands ruling increments `ruled_rounds`; the last ruled challenger cannot replay, and at three rounds every further in-window challenge refuses `ChallengeAlreadyRuled`. The window check precedes the rounds check, so every late challenge is `ChallengeWindowClosed`. **R11 (A-086):** `effective_window_end(pool, root, now) = posted_at + CHALLENGE_WINDOW_SLOTS + (total_paused_slots − paused_before) + (paused ? now − paused_at : 0)` is the one clock for challenge, claim, expiry and migration; expiry refuses `Paused`, so nothing lapses during a pause. **R12 (C3 X):** a challenge records `challenged_at`; each stands ruling adds `ruling_slot − challenged_at` to the root's lapse, preserving claim grace after the ruling. **R13 (C3 Y):** when `paid_out` reaches `total_payout`, claim releases that root's declared total from `live_declared`; migration likewise excludes fully paid Active/Challenged roots. The final Pool remains 274 bytes and SettlementRoot is 248 bytes, with `ruled_rounds` at 231, `challenged_at` at 232 and `lapse_extension` at 240. R12 is stored in lapse_extension; one field, one meaning. Pure fixes: migration refuses duplicate roots with `ConstraintRaw`, resumes 219-byte roots while skipping 240-byte roots byte-for-byte, and an all-final rerun stays a no-op that emits `AccountsMigrated`; no-op pause/resume changes no byte and emits no event; A-088's three release/clock pins join the doctrine suite as sentences 34–36. |
 | D49 | The spend guard: the gateway refuses to escrow or settle while USDC is more than 0.5% off its peg, and stamps every prepayment and settle run with the price and its source (founder approved 2026-12-08; ops-client placement clarified 2026-12-09) | **The operator's `prepay_renter` and `post_root` commands check CoinGecko's integer-ppm USDC price before instruction construction and fail closed on drift or an unavailable/stale price. `SPEND_GUARD_MODE=override` permits the operation and every recorded operation says so. The stamp is `{usdc_ppm, sol_ppm, fetched_at, source}` plus the mode; records are written only at operation time, never rewritten.** The placement clarification is explicit: these doors are `scripts/devnet-soak` and `scripts/devnet-m11`; no new M10 gateway sender or spendable off-chain balance is created. The control plane serves the cached price to the existing dashboard. This guard is off-chain and cannot bind a wallet renter's direct call; 0.5% is a refusal threshold, not a peg guarantee. |
+| D50 | Prepayment is wallet-only: the renter's own key pays the escrow (founder ruling 2026-12-10, amending D44, D24's custodial cap, D10's checkout plan and rule 10's renter half) | **No renter money ever passes through the operator.** A renter prepays by calling `prepay_renter` from their own wallet, co-signed by the backend key, which the product gives only to the authenticated renter for their own payment; the backend marks the balance spendable only when the on-chain record exists; refunds leave only through `refund_renter`, to that renter. The custodial step of D44 (an off-chain payment to the operator who funds the escrow on the renter's behalf) is retired from the product: no checkout, no operator-held window, and D24's $50 cap and manual review no longer apply to prepayments. Chain-optional UX now means: org members never need a wallet (keys and usage); a renter who prepays needs one, by design. M10 becomes: the wallet door built end to end. Cost, stated plainly: a buyer without a wallet cannot prepay; the drills showed the operator (OpenRouter) serves that buyer well. |
 
 

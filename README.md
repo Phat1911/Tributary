@@ -79,9 +79,11 @@ people who do not trust each other.
 - **No single key can upgrade the program; a payout is a public event with
   a pause before it.** The escrow is a token account controlled by the
   program. A prepayment is signed by the paying key together with the
-  operator's backend key; the paying key is normally the renter's own, and an
-  operator may also fund a wallet-free renter this way (SPEC D44), a gap the
-  audit tracks as A-043 until M10. A refund goes only to the renter who
+  operator's backend key, and the paying key is the renter's own: prepayment
+  is wallet-only and no renter money passes through the operator (SPEC D50).
+  The program cannot tell whose key paid, so until M10 builds the door that
+  lets the backend sign only a renter's own payment, the audit keeps A-043
+  open. A refund goes only to the renter who
   prepaid, up to that renter's on-chain record. Payouts have a different
   shape, stated plainly: the backend key alone can post a root naming any
   pubkey, up to the whole escrow, and open the assisted claim once the
@@ -440,7 +442,7 @@ disclosure by email) and [`AUDIT.md`](AUDIT.md) (every finding, with
 evidence, in public).
 
 **The spend guard (M15)** checks CoinGecko's USDC/USD price before the
-operator's command-line tools send a custodial `prepay_renter` or `post_root`;
+operator's command-line tools send a renter's `prepay_renter` or `post_root`;
 it refuses drift beyond 0.5% or a missing/stale price, and each newly recorded
 operation carries the integer price, fetch time, source and mode. The control
 plane exposes the same cached price to the dashboard. Two limits matter: this
