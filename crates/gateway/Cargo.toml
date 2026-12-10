@@ -44,5 +44,6 @@ zeroize = "1"
 
 [dev-dependencies]
 http-body-util = "0.1"
+sha2 = "0.10"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
