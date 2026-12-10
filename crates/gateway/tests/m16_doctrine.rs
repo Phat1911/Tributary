@@ -31,6 +31,9 @@ struct Answer {
     text: String,
     usage: Option<(i64, i64)>,
     delay_before_usage_ms: u64,
+    tool_call: Option<(String, String)>,
+    reasoning_tokens: Option<i64>,
+    reasoning_content: Option<String>,
 }
 
 impl Answer {
@@ -39,11 +42,29 @@ impl Answer {
             text: text.to_string(),
             usage,
             delay_before_usage_ms: 0,
+            tool_call: None,
+            reasoning_tokens: None,
+            reasoning_content: None,
         }
     }
 
     fn delayed_usage(mut self, delay_ms: u64) -> Self {
         self.delay_before_usage_ms = delay_ms;
+        self
+    }
+
+    fn with_tool_call(mut self, name: &str, arguments: &str) -> Self {
+        self.tool_call = Some((name.to_string(), arguments.to_string()));
+        self
+    }
+
+    fn with_declared_reasoning(mut self, tokens: i64) -> Self {
+        self.reasoning_tokens = Some(tokens);
+        self
+    }
+
+    fn with_reasoning_content(mut self, text: &str) -> Self {
+        self.reasoning_content = Some(text.to_string());
         self
     }
 }
@@ -188,21 +209,34 @@ async fn spawn_scripted(answers: Vec<Answer>) -> MockUpstream {
                             .body(sse_body(answer, &model))
                             .expect("stream response")
                     } else {
+                        let message = match &answer.tool_call {
+                            Some((name, arguments)) => json!({
+                                "role": "assistant",
+                                "content": Value::Null,
+                                "tool_calls": [tool_call_json(name, arguments)]
+                            }),
+                            None => json!({"role": "assistant", "content": answer.text}),
+                        };
                         let mut response = json!({
                             "id": "chatcmpl-m16",
                             "object": "chat.completion",
                             "model": model,
                             "choices": [{
                                 "index": 0,
-                                "message": {"role": "assistant", "content": answer.text},
+                                "message": message,
                                 "finish_reason": "stop"
                             }]
                         });
                         if let Some((prompt_tokens, completion_tokens)) = answer.usage {
-                            response["usage"] = json!({
+                            let mut usage = json!({
                                 "prompt_tokens": prompt_tokens,
                                 "completion_tokens": completion_tokens
                             });
+                            if let Some(reasoning_tokens) = answer.reasoning_tokens {
+                                usage["completion_tokens_details"] =
+                                    json!({"reasoning_tokens": reasoning_tokens});
+                            }
+                            response["usage"] = usage;
                         }
                         axum::Json(response).into_response()
                     }
@@ -224,16 +258,49 @@ async fn spawn_scripted(answers: Vec<Answer>) -> MockUpstream {
 }
 
 fn sse_body(answer: Answer, model: &str) -> Body {
-    let midpoint = answer.text.len() / 2;
-    let (first, second) = answer.text.split_at(midpoint);
-    let mut steps = VecDeque::from([
-        (Bytes::from(sse_content(model, first)), 0),
-        (Bytes::from(sse_content(model, second)), 0),
-    ]);
+    let mut steps = VecDeque::new();
+    match &answer.tool_call {
+        Some((name, arguments)) => {
+            let (first, second) = arguments.split_at(arguments.len() / 2);
+            for delta in [
+                json!({
+                    "index": 0,
+                    "id": "call_m16",
+                    "type": "function",
+                    "function": {"name": name, "arguments": ""}
+                }),
+                json!({"index": 0, "function": {"arguments": first}}),
+                json!({"index": 0, "function": {"arguments": second}}),
+            ] {
+                steps.push_back((
+                    Bytes::from(sse_delta(model, json!({"tool_calls": [delta]}))),
+                    0,
+                ));
+            }
+        }
+        None => {
+            if let Some(reasoning) = &answer.reasoning_content {
+                steps.push_back((
+                    Bytes::from(sse_delta(model, json!({"reasoning_content": reasoning}))),
+                    0,
+                ));
+            }
+            let midpoint = answer.text.len() / 2;
+            let (first, second) = answer.text.split_at(midpoint);
+            steps.push_back((Bytes::from(sse_content(model, first)), 0));
+            steps.push_back((Bytes::from(sse_content(model, second)), 0));
+        }
+    }
     if let Some((prompt_tokens, completion_tokens)) = answer.usage {
+        let details = answer
+            .reasoning_tokens
+            .map(|tokens| {
+                format!(",\"completion_tokens_details\":{{\"reasoning_tokens\":{tokens}}}")
+            })
+            .unwrap_or_default();
         steps.push_back((
             Bytes::from(format!(
-                "data: {{\"id\":\"m16\",\"object\":\"chat.completion.chunk\",\"model\":\"{model}\",\"choices\":[],\"usage\":{{\"prompt_tokens\":{prompt_tokens},\"completion_tokens\":{completion_tokens}}}}}\n\n"
+                "data: {{\"id\":\"m16\",\"object\":\"chat.completion.chunk\",\"model\":\"{model}\",\"choices\":[],\"usage\":{{\"prompt_tokens\":{prompt_tokens},\"completion_tokens\":{completion_tokens}{details}}}}}\n\n"
             )),
             answer.delay_before_usage_ms,
         ));
@@ -251,10 +318,24 @@ fn sse_body(answer: Answer, model: &str) -> Body {
     ))
 }
 
+fn tool_call_json(name: &str, arguments: &str) -> Value {
+    json!({
+        "id": "call_m16",
+        "type": "function",
+        "function": {"name": name, "arguments": arguments}
+    })
+}
+
 fn sse_content(model: &str, content: &str) -> String {
     format!(
         "data: {{\"id\":\"m16\",\"object\":\"chat.completion.chunk\",\"model\":\"{model}\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":{}}}}}]}}\n\n",
         serde_json::to_string(content).expect("content JSON")
+    )
+}
+
+fn sse_delta(model: &str, delta: Value) -> String {
+    format!(
+        "data: {{\"id\":\"m16\",\"object\":\"chat.completion.chunk\",\"model\":\"{model}\",\"choices\":[{{\"index\":0,\"delta\":{delta}}}]}}\n\n"
     )
 }
 
@@ -1084,5 +1165,139 @@ async fn the_journey_passes_through_the_public_api_only_an_upstream_that_over_re
             &json!(336),
         );
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}
+
+// 15 R4a M16 RED on m16/implement at f1569b4: parse_nonstream_usage and the SSE meter read only message content and delta content, so a tool call counts 0, is flagged and bills zero completion tokens.
+#[tokio::test]
+async fn a_tool_calls_name_and_arguments_are_text_the_caller_received_the_gateway_counts_them_as_completion_tokens()
+ {
+    const TOOL_NAME: &str = "get_weather";
+    const TOOL_ARGUMENTS: &str = "{\"city\":\"Da Nang\"}";
+    let counted_text = format!("{TOOL_NAME} {TOOL_ARGUMENTS}");
+    let registry = tributary_recount::TokenizerRegistry::open_default().expect("registry");
+    let tokenizer = registry
+        .prepare(KNOWN_MODEL)
+        .expect("prepare")
+        .expect("known model");
+    let expected = tokenizer.count(&counted_text) as i64;
+    assert_eq!(expected, 7);
+    for td in test_dbs().await {
+        let mock = spawn_scripted(vec![
+            answer("", 4, 7).with_tool_call(TOOL_NAME, TOOL_ARGUMENTS),
+            answer("", 4, 5).with_tool_call(TOOL_NAME, TOOL_ARGUMENTS),
+            answer("", 4, 7).with_tool_call(TOOL_NAME, TOOL_ARGUMENTS),
+            answer("", 4, 5).with_tool_call(TOOL_NAME, TOOL_ARGUMENTS),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        let mut seen = HashSet::new();
+        for (stream, supplier_completion, mismatched) in [
+            (false, 7, false),
+            (false, 5, true),
+            (true, 7, false),
+            (true, 5, true),
+        ] {
+            let body = if stream {
+                stream_chat_body(KNOWN_MODEL)
+            } else {
+                chat_body(KNOWN_MODEL)
+            };
+            let (status, response) = call(&app, chat_req(&stack.key_raw, &body)).await;
+            assert_eq!(status, StatusCode::OK, "chat: {response}");
+            let received = response.to_string();
+            assert!(received.contains("tool_calls"), "{received}");
+            assert!(received.contains(TOOL_NAME), "{received}");
+            if !stream {
+                assert_eq!(
+                    response["choices"][0]["message"]["content"],
+                    Value::Null,
+                    "{response}"
+                );
+                assert_eq!(
+                    response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"],
+                    TOOL_ARGUMENTS,
+                    "{response}"
+                );
+            }
+            let event = wait_new_event(&app, &token, &stack, &seen).await;
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            assert_eq!(
+                completion_is_outside_tolerance(expected, supplier_completion),
+                mismatched,
+                "{event}"
+            );
+            assert_eq!(event["gateway_completion_tokens"], expected, "{event}");
+            assert_eq!(event["completion_tokens"], expected, "{event}");
+            assert_eq!(
+                event["supplier_completion_tokens"], supplier_completion,
+                "{event}"
+            );
+            assert_eq!(
+                has_flag(&event, "supplier_completion_mismatch"),
+                mismatched,
+                "{event}"
+            );
+        }
+    }
+}
+
+// 16 R4a M16 RED on m16/implement at f1569b4: usage carries no declared reasoning and the meter ignores reasoning_content, so (a) is flagged as a mismatch and billed 2 and (d) counts 1 and is flagged.
+#[tokio::test]
+async fn reasoning_tokens_the_supplier_declares_and_the_caller_never_saw_are_taken_on_trust_and_said_so_the_gateway_checks_the_visible_text_adds_the_declared_reasoning_to_its_own_count_for_the_comparison_and_the_bill_and_marks_the_row_reasoning_declared()
+ {
+    for td in test_dbs().await {
+        let mock = spawn_scripted(vec![
+            answer("alpha beta", 4, 12).with_declared_reasoning(10),
+            answer("alpha beta", 4, 30).with_declared_reasoning(10),
+            answer("alpha beta", 4, 2).with_declared_reasoning(10),
+            answer("alpha", 4, 3).with_reasoning_content("one two"),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        let mut seen = HashSet::new();
+        for (stream, visible, declared, reported, effective, mismatched) in [
+            (false, 2, 10, 12, 12, false),
+            (false, 2, 10, 30, 12, true),
+            (false, 2, 10, 2, 12, true),
+            (true, 3, 0, 3, 3, false),
+        ] {
+            let body = if stream {
+                stream_chat_body(KNOWN_MODEL)
+            } else {
+                chat_body(KNOWN_MODEL)
+            };
+            let (status, response) = call(&app, chat_req(&stack.key_raw, &body)).await;
+            assert_eq!(status, StatusCode::OK, "chat: {response}");
+            let event = wait_new_event(&app, &token, &stack, &seen).await;
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            assert_eq!(
+                completion_is_outside_tolerance(visible + declared, reported),
+                mismatched,
+                "{event}"
+            );
+            assert_eq!(event["gateway_completion_tokens"], visible, "{event}");
+            assert_eq!(event["completion_tokens"], effective, "{event}");
+            assert_eq!(event["supplier_completion_tokens"], reported, "{event}");
+            assert_eq!(
+                has_flag(&event, "reasoning_declared"),
+                declared > 0,
+                "{event}"
+            );
+            assert_eq!(
+                has_flag(&event, "supplier_completion_mismatch"),
+                mismatched,
+                "{event}"
+            );
+            assert_eq!(
+                event["cost_micros"],
+                (4 + effective) * PRICE_MICROS_PER_TOKEN,
+                "{event}"
+            );
+        }
     }
 }
