@@ -20,7 +20,7 @@ on:
     # a CI verdict before handoff (workflow step 8); not merged by the worker.
     # docs/chore-m11-close: CH1 docs chore (2026-12-10), so its pushed head
     # gets a CI verdict (workflow step 8); drop it when the chore closes.
-    branches: [main, docs/chore-m11-close]
+    branches: [main]
   pull_request:
 
 env:
