@@ -23,6 +23,7 @@ const WORD_TOKENIZER_ID: &str = "m16-word-v1";
 const KNOWN_MODEL: &str = "m16-word";
 const UNKNOWN_MODEL: &str = "m16-unregistered";
 const CORRUPT_MODEL: &str = "m16-corrupt";
+const MISSING_MODEL: &str = "m16-missing";
 const PRICE_MICROS_PER_TOKEN: i64 = 150;
 
 #[derive(Clone)]
@@ -136,7 +137,8 @@ async fn spawn_scripted(answers: Vec<Answer>) -> MockUpstream {
                             "data": [
                                 {"id": KNOWN_MODEL, "object": "model"},
                                 {"id": UNKNOWN_MODEL, "object": "model"},
-                                {"id": CORRUPT_MODEL, "object": "model"}
+                                {"id": CORRUPT_MODEL, "object": "model"},
+                                {"id": MISSING_MODEL, "object": "model"}
                             ]
                         })),
                     )
@@ -779,31 +781,45 @@ async fn a_streamed_answer_and_an_unstreamed_answer_with_the_same_text_get_the_s
     }
 }
 
-// 9 R4a M16 RED on main at c000104: no tokenizer asset is loaded or hash-checked, so the corrupt model reaches upstream and returns 200.
+// 9 R4a M16 RED on main at c000104: no tokenizer asset is loaded or hash-checked, so the corrupt model reaches upstream and returns 200; a registered model whose asset is missing is not served (director's correction of the kickoff's shape).
 #[tokio::test]
 async fn tokenizer_assets_are_pinned_by_hash_and_verified_when_loaded_a_model_whose_tokenizer_fails_verification_is_not_served()
  {
     let valid = registry_entry(KNOWN_MODEL);
     let corrupt = registry_entry(CORRUPT_MODEL);
+    let missing = registry_entry(MISSING_MODEL);
     assert_eq!(asset_hash(&valid), registry_field(&valid, "asset_sha256"));
     assert_ne!(
         asset_hash(&corrupt),
         registry_field(&corrupt, "asset_sha256")
     );
+    let missing_path = registry()
+        .parent()
+        .expect("registry parent")
+        .join(registry_field(&missing, "asset_path"));
+    assert!(!missing_path.exists());
     for td in test_dbs().await {
-        let mock = spawn_scripted(vec![answer("alpha", 4, 1)]).await;
+        let mock = spawn_scripted(vec![answer("alpha", 4, 1), answer("alpha", 4, 1)]).await;
         let app = test_app(td.pool.clone(), &mock).await;
         let token = bootstrap_admin_and_login(&td.pool, &app).await;
-        let stack = provision_root(&app, &token, &mock, &[CORRUPT_MODEL]).await;
-        let (status, response) =
-            call(&app, chat_req(&stack.key_raw, &chat_body(CORRUPT_MODEL))).await;
-        assert!(!status.is_success(), "corrupt tokenizer served: {response}");
-        assert_eq!(
-            mock.captured_count(),
-            0,
-            "corrupt tokenizer reached upstream"
-        );
-        assert!(usage_events(&app, &token, &stack.pool_id).await.is_empty());
+        let mut failures = Vec::new();
+        for model in [CORRUPT_MODEL, MISSING_MODEL] {
+            let stack = provision_root(&app, &token, &mock, &[model]).await;
+            mock.captured.lock().expect("capture").clear();
+            let (status, response) = call(&app, chat_req(&stack.key_raw, &chat_body(model))).await;
+            if status.is_success() {
+                failures.push(format!("{model} was served: {response}"));
+            }
+            let upstream_calls = mock.captured_count();
+            if upstream_calls != 0 {
+                failures.push(format!("{model} reached upstream {upstream_calls} times"));
+            }
+            let events = usage_events(&app, &token, &stack.pool_id).await;
+            if !events.is_empty() {
+                failures.push(format!("{model} wrote a usage row: {events:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }
 
@@ -948,7 +964,7 @@ async fn a_per_key_and_per_model_summary_shows_the_share_of_requests_counted_by_
         assert_eq!(status, StatusCode::OK, "recount summary: {summary}");
         let rows = summary["rows"].as_array().expect("summary rows");
         for (key_id, model, requests, gateway_counted, share, flagged) in [
-            (&stack.key_id, KNOWN_MODEL, 2, 2, 10_000, 1),
+            (&stack.key_id, KNOWN_MODEL, 2, 2, 1_000_000, 1),
             (&other_key_id, UNKNOWN_MODEL, 1, 0, 0, 0),
         ] {
             let row = rows
