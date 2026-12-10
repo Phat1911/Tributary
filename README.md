@@ -624,6 +624,13 @@ choose to hold no balance with it at all. But an escrow only matters when
 the supplier is untrusted, and no router lets a stranger supply, so the
 demand cannot show up there. It is latent, not absent; the second trade, a
 cohort team buying from a team we do not control, is what would prove it.
+But we did not invent the problem. The Solana Foundation's
+[Request for Startups](https://github.com/solana-foundation/solana-com/blob/82d49aed193428a5afa3ccc566be09fab20c3c11/apps/web/public/request-for-startups.md)
+of 9 November 2026 asks, as its second request, for "a shared gateway to AI
+models where providers can join without a central listing process", with a
+way to check which model actually handled a request and payment for usage.
+That is the ecosystem asking, not a buyer: no poll of ours stands behind
+our "who it is for", and the first buyer is still ours to find.
 
 **Provider terms forbid reselling keys and credits. Is this resale in
 disguise?**
