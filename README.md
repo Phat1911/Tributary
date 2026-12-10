@@ -632,6 +632,36 @@ holder's own team, and open-weight models on hardware the supplier controls.
 Today that line is policy, written here, not code; making the gateway enforce
 it is on the roadmap. The project does not depend on hackathon grants.
 
+**Who built this, and who is with you?**
+One person. I am Tran Dinh Hong Phat, a second-year IT student in Da Nang,
+and I built Tributary from scratch: the gateway, the ledger, the Solana
+program, the dashboard, the tests, the videos. I work by writing a
+specification and tests first and directing AI models through them, with one
+rule that has held since November: the model that writes code never audits
+it. Around me, nobody can collaborate on this yet: my friends are students
+who do not know blockchain well enough to trust it with their time or their
+money. So the first trade between strangers is not something I can arrange
+among friends; it is an ask I am making to teams I do not know, in this
+programme and in the Bridge, and until two of them say yes, the problem I
+describe is a hypothesis I can show working on devnet with my own keys, not a
+market. The multisig that upgrades the program is two keys today, and both
+are mine; before any real money, two members who are not me have to hold
+them.
+
+**What does the spend guard do?**
+The escrow holds USDC and the books are kept in micro-USD, so the unit of the
+escrow is only as good as the stablecoin's peg. Since 9 December 2026
+(milestone M15), the operator's prepay and post-root commands check
+CoinGecko's USDC price before they build any instruction: they refuse when
+USDC is more than 0.5% off its peg or when no fresh price is available, and
+every recorded operation carries the price, its time and its source. Prices
+are integer parts per million; there is no floating point anywhere near
+money. Two limits, said plainly: it is off-chain, inside the operator's
+command-line tools and control plane, so it does not guard a renter who
+prepays directly from a wallet; and 0.5% is a threshold, not a promise. On
+the public CoinGecko tier the guard fails closed when the rate limit is hit,
+until the window passes.
+
 ## Business model, plainly
 
 V1 is free forever, by strategy: adoption first, zero recurring cost. The

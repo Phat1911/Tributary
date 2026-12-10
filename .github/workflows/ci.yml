@@ -18,7 +18,9 @@ on:
     # third round — same reason once more; drop it with the three above.
     # feat/spend-guard: M15 SG1 (2026-12-09), so the pushed branch head has
     # a CI verdict before handoff (workflow step 8); not merged by the worker.
-    branches: [main]
+    # docs/chore-m11-close: CH1 docs chore (2026-12-10), so its pushed head
+    # gets a CI verdict (workflow step 8); drop it when the chore closes.
+    branches: [main, docs/chore-m11-close]
   pull_request:
 
 env:
