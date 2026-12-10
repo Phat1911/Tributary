@@ -31,7 +31,7 @@ struct Answer {
     text: String,
     usage: Option<(i64, i64)>,
     delay_before_usage_ms: u64,
-    tool_call: Option<(String, String)>,
+    tool_calls: Vec<(String, String)>,
     reasoning_tokens: Option<i64>,
     reasoning_content: Option<String>,
 }
@@ -42,7 +42,7 @@ impl Answer {
             text: text.to_string(),
             usage,
             delay_before_usage_ms: 0,
-            tool_call: None,
+            tool_calls: Vec::new(),
             reasoning_tokens: None,
             reasoning_content: None,
         }
@@ -54,7 +54,8 @@ impl Answer {
     }
 
     fn with_tool_call(mut self, name: &str, arguments: &str) -> Self {
-        self.tool_call = Some((name.to_string(), arguments.to_string()));
+        self.tool_calls
+            .push((name.to_string(), arguments.to_string()));
         self
     }
 
@@ -209,13 +210,21 @@ async fn spawn_scripted(answers: Vec<Answer>) -> MockUpstream {
                             .body(sse_body(answer, &model))
                             .expect("stream response")
                     } else {
-                        let message = match &answer.tool_call {
-                            Some((name, arguments)) => json!({
+                        let message = if answer.tool_calls.is_empty() {
+                            json!({"role": "assistant", "content": answer.text})
+                        } else {
+                            json!({
                                 "role": "assistant",
                                 "content": Value::Null,
-                                "tool_calls": [tool_call_json(name, arguments)]
-                            }),
-                            None => json!({"role": "assistant", "content": answer.text}),
+                                "tool_calls": answer
+                                    .tool_calls
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, (name, arguments))| {
+                                        tool_call_json(index, name, arguments)
+                                    })
+                                    .collect::<Vec<Value>>()
+                            })
                         };
                         let mut response = json!({
                             "id": "chatcmpl-m16",
@@ -259,36 +268,59 @@ async fn spawn_scripted(answers: Vec<Answer>) -> MockUpstream {
 
 fn sse_body(answer: Answer, model: &str) -> Body {
     let mut steps = VecDeque::new();
-    match &answer.tool_call {
-        Some((name, arguments)) => {
-            let (first, second) = arguments.split_at(arguments.len() / 2);
-            for delta in [
-                json!({
-                    "index": 0,
-                    "id": "call_m16",
-                    "type": "function",
-                    "function": {"name": name, "arguments": ""}
-                }),
-                json!({"index": 0, "function": {"arguments": first}}),
-                json!({"index": 0, "function": {"arguments": second}}),
-            ] {
-                steps.push_back((
-                    Bytes::from(sse_delta(model, json!({"tool_calls": [delta]}))),
-                    0,
-                ));
-            }
+    if answer.tool_calls.is_empty() {
+        if let Some(reasoning) = &answer.reasoning_content {
+            steps.push_back((
+                Bytes::from(sse_delta(model, json!({"reasoning_content": reasoning}))),
+                0,
+            ));
         }
-        None => {
-            if let Some(reasoning) = &answer.reasoning_content {
-                steps.push_back((
-                    Bytes::from(sse_delta(model, json!({"reasoning_content": reasoning}))),
-                    0,
-                ));
-            }
-            let midpoint = answer.text.len() / 2;
-            let (first, second) = answer.text.split_at(midpoint);
-            steps.push_back((Bytes::from(sse_content(model, first)), 0));
-            steps.push_back((Bytes::from(sse_content(model, second)), 0));
+        let midpoint = answer.text.len() / 2;
+        let (first, second) = answer.text.split_at(midpoint);
+        steps.push_back((Bytes::from(sse_content(model, first)), 0));
+        steps.push_back((Bytes::from(sse_content(model, second)), 0));
+    } else if answer.tool_calls.len() == 1 {
+        let (name, arguments) = &answer.tool_calls[0];
+        let (first, second) = arguments.split_at(arguments.len() / 2);
+        for delta in [
+            json!({
+                "index": 0,
+                "id": "call_m16-0",
+                "type": "function",
+                "function": {"name": name, "arguments": ""}
+            }),
+            json!({"index": 0, "function": {"arguments": first}}),
+            json!({"index": 0, "function": {"arguments": second}}),
+        ] {
+            steps.push_back((
+                Bytes::from(sse_delta(model, json!({"tool_calls": [delta]}))),
+                0,
+            ));
+        }
+    } else {
+        let fragments: Vec<(&str, &str)> = answer
+            .tool_calls
+            .iter()
+            .map(|(_, arguments)| arguments.split_at(arguments.len() / 2))
+            .collect();
+        for (index, (name, _)) in answer.tool_calls.iter().enumerate() {
+            let delta = json!({
+                "index": index,
+                "id": format!("call_m16-{index}"),
+                "type": "function",
+                "function": {"name": name, "arguments": fragments[index].0}
+            });
+            steps.push_back((
+                Bytes::from(sse_delta(model, json!({"tool_calls": [delta]}))),
+                0,
+            ));
+        }
+        for (index, (_, second)) in fragments.iter().enumerate() {
+            let delta = json!({"index": index, "function": {"arguments": second}});
+            steps.push_back((
+                Bytes::from(sse_delta(model, json!({"tool_calls": [delta]}))),
+                0,
+            ));
         }
     }
     if let Some((prompt_tokens, completion_tokens)) = answer.usage {
@@ -318,9 +350,9 @@ fn sse_body(answer: Answer, model: &str) -> Body {
     ))
 }
 
-fn tool_call_json(name: &str, arguments: &str) -> Value {
+fn tool_call_json(index: usize, name: &str, arguments: &str) -> Value {
     json!({
-        "id": "call_m16",
+        "id": format!("call_m16-{index}"),
         "type": "function",
         "function": {"name": name, "arguments": arguments}
     })
@@ -1174,20 +1206,32 @@ async fn a_tool_calls_name_and_arguments_are_text_the_caller_received_the_gatewa
  {
     const TOOL_NAME: &str = "get_weather";
     const TOOL_ARGUMENTS: &str = "{\"city\":\"Da Nang\"}";
+    const SECOND_TOOL_NAME: &str = "get_time";
+    const SECOND_TOOL_ARGUMENTS: &str = "{\"zone\":\"Asia/Bangkok\"}";
     let counted_text = format!("{TOOL_NAME} {TOOL_ARGUMENTS}");
+    let two_call_text =
+        format!("{TOOL_NAME} {TOOL_ARGUMENTS} {SECOND_TOOL_NAME} {SECOND_TOOL_ARGUMENTS}");
     let registry = tributary_recount::TokenizerRegistry::open_default().expect("registry");
     let tokenizer = registry
         .prepare(KNOWN_MODEL)
         .expect("prepare")
         .expect("known model");
     let expected = tokenizer.count(&counted_text) as i64;
+    let two_call_expected = tokenizer.count(&two_call_text) as i64;
     assert_eq!(expected, 7);
+    assert_eq!(two_call_expected, 15);
     for td in test_dbs().await {
         let mock = spawn_scripted(vec![
             answer("", 4, 7).with_tool_call(TOOL_NAME, TOOL_ARGUMENTS),
             answer("", 4, 5).with_tool_call(TOOL_NAME, TOOL_ARGUMENTS),
             answer("", 4, 7).with_tool_call(TOOL_NAME, TOOL_ARGUMENTS),
             answer("", 4, 5).with_tool_call(TOOL_NAME, TOOL_ARGUMENTS),
+            answer("", 4, two_call_expected)
+                .with_tool_call(TOOL_NAME, TOOL_ARGUMENTS)
+                .with_tool_call(SECOND_TOOL_NAME, SECOND_TOOL_ARGUMENTS),
+            answer("", 4, two_call_expected)
+                .with_tool_call(TOOL_NAME, TOOL_ARGUMENTS)
+                .with_tool_call(SECOND_TOOL_NAME, SECOND_TOOL_ARGUMENTS),
         ])
         .await;
         let app = test_app(td.pool.clone(), &mock).await;
@@ -1241,6 +1285,30 @@ async fn a_tool_calls_name_and_arguments_are_text_the_caller_received_the_gatewa
                 "{event}"
             );
         }
+        let mut two_call_counts = Vec::new();
+        for stream in [false, true] {
+            let body = if stream {
+                stream_chat_body(KNOWN_MODEL)
+            } else {
+                chat_body(KNOWN_MODEL)
+            };
+            let (status, response) = call(&app, chat_req(&stack.key_raw, &body)).await;
+            assert_eq!(status, StatusCode::OK, "chat: {response}");
+            let received = response.to_string();
+            assert!(
+                received.contains(TOOL_NAME) && received.contains(SECOND_TOOL_NAME),
+                "{received}"
+            );
+            let event = wait_new_event(&app, &token, &stack, &seen).await;
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            assert_eq!(
+                event["gateway_completion_tokens"], two_call_expected,
+                "{event}"
+            );
+            assert_eq!(event["completion_tokens"], two_call_expected, "{event}");
+            two_call_counts.push(event["gateway_completion_tokens"].clone());
+        }
+        assert_eq!(two_call_counts[0], two_call_counts[1]);
     }
 }
 
@@ -1254,6 +1322,7 @@ async fn reasoning_tokens_the_supplier_declares_and_the_caller_never_saw_are_tak
             answer("alpha beta", 4, 30).with_declared_reasoning(10),
             answer("alpha beta", 4, 2).with_declared_reasoning(10),
             answer("alpha", 4, 3).with_reasoning_content("one two"),
+            answer("alpha beta", 4, 12).with_declared_reasoning(10),
         ])
         .await;
         let app = test_app(td.pool.clone(), &mock).await;
@@ -1265,6 +1334,7 @@ async fn reasoning_tokens_the_supplier_declares_and_the_caller_never_saw_are_tak
             (false, 2, 10, 30, 12, true),
             (false, 2, 10, 2, 12, true),
             (true, 3, 0, 3, 3, false),
+            (true, 2, 10, 12, 12, false),
         ] {
             let body = if stream {
                 stream_chat_body(KNOWN_MODEL)
