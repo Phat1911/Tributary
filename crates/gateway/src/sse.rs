@@ -35,6 +35,7 @@ pub struct SseMeter {
     prompt_tokens: i64,
     completion_tokens: i64,
     fallback_chunks: i64,
+    completion_text: String,
     model: Option<String>,
     exact: bool,
     /// Set when the current event should be dropped at its boundary.
@@ -50,6 +51,7 @@ impl SseMeter {
             prompt_tokens: 0,
             completion_tokens: 0,
             fallback_chunks: 0,
+            completion_text: String::new(),
             model: None,
             exact: false,
             drop_current: false,
@@ -105,6 +107,10 @@ impl SseMeter {
         }
     }
 
+    pub fn completion_text(&self) -> &str {
+        &self.completion_text
+    }
+
     fn handle_line(&mut self, raw_with_nl: &[u8], out: &mut Vec<u8>) {
         let raw = &raw_with_nl[..raw_with_nl.len() - 1]; // strip the \n
         let is_blank = raw.is_empty() || raw == b"\r";
@@ -130,6 +136,16 @@ impl SseMeter {
             && let Some(model) = value.get("model").and_then(|m| m.as_str())
         {
             self.model = Some(model.to_string());
+        }
+        if let Some(choices) = value.get("choices").and_then(|c| c.as_array()) {
+            for choice in choices {
+                if let Some(content) = choice
+                    .pointer("/delta/content")
+                    .and_then(|content| content.as_str())
+                {
+                    self.completion_text.push_str(content);
+                }
+            }
         }
         if let Some(usage) = value.get("usage").filter(|u| u.is_object()) {
             if let Some(p) = usage.get("prompt_tokens").and_then(|v| v.as_i64()) {

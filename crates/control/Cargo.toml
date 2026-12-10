@@ -29,6 +29,7 @@ tributary-common = { path = "../common" }
 tributary-crypto = { path = "../crypto" }
 # M15: one shared cache/policy for the price-status endpoint and ops guard.
 tributary-price = { path = "../price" }
+tributary-recount = { path = "../recount" }
 zeroize = "1"
 
 [dev-dependencies]

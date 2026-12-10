@@ -37,6 +37,8 @@ const NON_STREAM_TIMEOUT: Duration = Duration::from_secs(120);
 /// Everything resolved during admission (before any upstream call).
 struct Admission {
     requested_model: String,
+    prompt_body: Value,
+    tokenizer: Option<tributary_recount::PreparedTokenizer>,
     is_stream: bool,
     strip_injected_usage: bool,
     provider_key_id: String,
@@ -118,6 +120,12 @@ pub async fn chat_completions(
         // upstream never sees the request.
         return Err(model_not_allowed(&requested_model));
     }
+    let tokenizer = state.recount.prepare(&requested_model).map_err(|err| {
+        tracing::error!("tokenizer verification failed for {requested_model}: {err}");
+        ApiError::ServiceUnavailable(format!(
+            "Model '{requested_model}' cannot be served without its verified tokenizer."
+        ))
+    })?;
 
     // --- M4 IP allowlist (SPEC §9): fail-closed CIDR matching. ------------
     let cidrs_raw = db::ip_allowlist_cidrs(&state.db, &auth.id)
@@ -412,6 +420,8 @@ pub async fn chat_completions(
 
     let admission = Admission {
         requested_model,
+        prompt_body: request_body.clone(),
+        tokenizer,
         is_stream,
         strip_injected_usage,
         provider_key_id: selected.id,
@@ -579,8 +589,6 @@ async fn select_depositor_key(
     ))
 }
 
-/// Forwards a fully-buffered upstream response (non-streaming or any error)
-/// and records its usage event.
 async fn buffered_response(
     state: AppState,
     auth: AuthedKey,
@@ -589,113 +597,87 @@ async fn buffered_response(
     started: Instant,
     reservation: crate::quota::Reservation,
 ) -> Result<Response, ApiError> {
-    let result = buffered_response_inner(state.clone(), auth, admission, response, started).await;
-    // A-020 settle: the usage row (if any) landed inside the inner call;
-    // the reservation decrements identically for success and error — the
-    // window must never keep credit pinned by a finished request.
-    state.quota.release(&state.db, &reservation).await;
-    result
-}
-
-/// The buffered path's work, separated so the reservation settle/release
-/// above runs on EVERY exit without duplicating it at each `?`.
-async fn buffered_response_inner(
-    state: AppState,
-    auth: AuthedKey,
-    admission: Admission,
-    response: reqwest::Response,
-    started: Instant,
-) -> Result<Response, ApiError> {
     let status = response.status();
     let content_type = response
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| ApiError::BadGateway(format!("upstream body read failed: {e}")))?;
-
-    let outcome = parse_nonstream_usage(&bytes);
-    let model = outcome.model.clone().unwrap_or(admission.requested_model);
-    // M9 pricing slice v0: root pools meter deterministic positive cost
-    // from the token counts; V1 org pools keep cost 0 (pinned until D23).
-    // A-053 leg-2 floor: an upstream reporting usage 0/0 is UN-METERED —
-    // the request burns the reserve estimate instead (zero-usage cannot
-    // mean zero-burn-forever; capacity must still deplete). Honest
-    // positive reports bill exactly what was metered.
-    let cost_micros = match &admission.root {
-        Some(ctx) => {
-            let metered = crate::depositor_mode::price_tokens(
-                outcome.prompt_tokens,
-                outcome.completion_tokens,
-            )
-            .micros();
-            if outcome.prompt_tokens <= 0 && outcome.completion_tokens <= 0 {
-                ctx.estimate.micros().max(metered)
-            } else {
-                metered
-            }
+    let bytes = match response.bytes().await {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            state.quota.release(&state.db, &reservation).await;
+            return Err(ApiError::BadGateway(format!(
+                "upstream body read failed: {err}"
+            )));
         }
-        None => 0,
     };
-    let event = UsageEvent {
-        id: db::new_id(),
-        ts: db::now_ms(),
-        pool_key_id: auth.id,
-        user_id: auth.user_id,
-        pool_id: Some(auth.pool_id),
-        provider_key_id: Some(admission.provider_key_id.clone()),
-        model,
-        prompt_tokens: outcome.prompt_tokens,
-        completion_tokens: outcome.completion_tokens,
-        cost_micros,
-        latency_ms: started.elapsed().as_millis().min(i64::MAX as u128) as i64,
-        status: status.as_u16().to_string(),
-    };
-    // M9 attribution attaches HERE — with the usage row, at the A-020
-    // response-end settle moment (never at reserve; invariant 11).
-    let attribution = admission.root.as_ref().map(|ctx| db::UsageAttribution {
-        depositor_id: &ctx.depositor_id,
-        bucket_provider: &ctx.bucket.provider,
-        bucket_model_family: &ctx.bucket.model_family,
-    });
-    if let Err(err) = db::insert_usage_event_attributed(&state.db, &event, attribution).await {
-        // Metering is the product — fail loudly rather than drop rows.
-        // M9: the bucket reservation must not stay pinned by a request
-        // that never metered — release it (nothing attributed).
-        if let Some(ctx) = &admission.root {
-            let _ = crate::depositor_mode::release_bucket_capacity_for(
+    let (outcome, completion_text) = parse_nonstream_usage(&bytes);
+    let model = outcome
+        .model
+        .clone()
+        .unwrap_or_else(|| admission.requested_model.clone());
+    let latency_ms = started.elapsed().as_millis().min(i64::MAX as u128) as i64;
+    let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(1);
+    tokio::spawn(async move {
+        let _ = tx.send(Ok(bytes)).await;
+        let recount = recount_usage(
+            admission.tokenizer.as_ref(),
+            &admission.prompt_body,
+            &completion_text,
+        );
+        let cost_micros = usage_cost(admission.root.as_ref(), &outcome, &recount);
+        let event = UsageEvent {
+            id: db::new_id(),
+            ts: db::now_ms(),
+            pool_key_id: auth.id,
+            user_id: auth.user_id,
+            pool_id: Some(auth.pool_id),
+            provider_key_id: Some(admission.provider_key_id.clone()),
+            model,
+            prompt_tokens: outcome.prompt_tokens,
+            completion_tokens: outcome.completion_tokens,
+            cost_micros,
+            latency_ms,
+            status: status.as_u16().to_string(),
+        };
+        let attribution = admission.root.as_ref().map(|ctx| db::UsageAttribution {
+            depositor_id: &ctx.depositor_id,
+            bucket_provider: &ctx.bucket.provider,
+            bucket_model_family: &ctx.bucket.model_family,
+        });
+        if let Err(err) =
+            db::insert_usage_event_with_recount(&state.db, &event, attribution, &recount).await
+        {
+            tracing::error!("usage insert failed after buffered response: {err}");
+            if let Some(ctx) = &admission.root {
+                let _ = crate::depositor_mode::release_bucket_capacity_for(
+                    &state.db,
+                    &admission.provider_key_id,
+                    &ctx.bucket,
+                    ctx.estimate,
+                )
+                .await;
+            }
+            state.quota.release(&state.db, &reservation).await;
+            return;
+        }
+        if let Some(ctx) = &admission.root
+            && let Err(err) = crate::depositor_mode::settle_bucket_capacity_for(
                 &state.db,
                 &admission.provider_key_id,
                 &ctx.bucket,
                 ctx.estimate,
+                MicroUsd::new(cost_micros),
             )
-            .await;
+            .await
+        {
+            tracing::error!("bucket capacity settle failed: {err:#}");
         }
-        return Err(ApiError::Internal(anyhow::anyhow!(
-            "failed to record usage event: {err}"
-        )));
-    }
-    // A-020 settle, bucket edition: estimate → actual burn. On the plain
-    // V1 path there is no reservation to settle. (let-chain: the settle
-    // call only runs when a root reservation exists.)
-    if let Some(ctx) = &admission.root
-        && let Err(err) = crate::depositor_mode::settle_bucket_capacity_for(
-            &state.db,
-            &admission.provider_key_id,
-            &ctx.bucket,
-            ctx.estimate,
-            MicroUsd::new(cost_micros),
-        )
-        .await
-    {
-        // The books now hold truth (the usage row landed); a failed
-        // tracker adjustment is drift — loud, and Session C bait.
-        tracing::error!("bucket capacity settle failed: {err:#}");
-    }
-
+        state.quota.release(&state.db, &reservation).await;
+    });
+    let body_stream =
+        futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (b, rx)) });
     let mut response = Response::builder().status(StatusCode::from_u16(status.as_u16()).unwrap());
     if let Some(content_type) = content_type {
         response = response.header(header::CONTENT_TYPE, content_type);
@@ -703,7 +685,7 @@ async fn buffered_response_inner(
         response = response.header(header::CONTENT_TYPE, "application/json");
     }
     response
-        .body(Body::from(bytes))
+        .body(Body::from_stream(body_stream))
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("response build failed: {e}")))
 }
 
@@ -732,6 +714,8 @@ async fn streaming_response(
     let pool_id = auth.pool_id;
     let provider_key_id = admission.provider_key_id.clone();
     let requested_model = admission.requested_model;
+    let prompt_body = admission.prompt_body;
+    let tokenizer = admission.tokenizer;
     let strip = admission.strip_injected_usage;
     // M9: the root-pool routing context rides into the task so the
     // metering write can attribute and settle the bucket reservation.
@@ -757,26 +741,8 @@ async fn streaming_response(
         drop(tx);
 
         let outcome: UsageOutcome = meter.outcome();
-        // M9 pricing + attribution, same doctrine as the buffered path:
-        // root pools meter priced, attributed rows; V1 rows stay bare.
-        // A-053 leg-2 floor applies here too: a stream that never carried
-        // a usage chunk (0/0) burns the reserve estimate — an un-metered
-        // request is never a free one.
-        let cost_micros = match &root {
-            Some(ctx) => {
-                let metered = crate::depositor_mode::price_tokens(
-                    outcome.prompt_tokens,
-                    outcome.completion_tokens,
-                )
-                .micros();
-                if outcome.prompt_tokens <= 0 && outcome.completion_tokens <= 0 {
-                    ctx.estimate.micros().max(metered)
-                } else {
-                    metered
-                }
-            }
-            None => 0,
-        };
+        let recount = recount_usage(tokenizer.as_ref(), &prompt_body, meter.completion_text());
+        let cost_micros = usage_cost(root.as_ref(), &outcome, &recount);
         let event = UsageEvent {
             id: db::new_id(),
             ts: db::now_ms(),
@@ -796,7 +762,9 @@ async fn streaming_response(
             bucket_provider: &ctx.bucket.provider,
             bucket_model_family: &ctx.bucket.model_family,
         });
-        if let Err(err) = db::insert_usage_event_attributed(&db, &event, attribution).await {
+        if let Err(err) =
+            db::insert_usage_event_with_recount(&db, &event, attribution, &recount).await
+        {
             // The response is already streaming; metering loss is logged loudly.
             tracing::error!("usage insert failed after stream: {err}");
         }
@@ -831,21 +799,77 @@ async fn streaming_response(
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("response build failed: {e}")))
 }
 
-/// Reads usage/model out of a buffered (non-streaming or error) upstream body.
-fn parse_nonstream_usage(bytes: &[u8]) -> UsageOutcome {
-    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
-        return UsageOutcome {
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            model: None,
-            exact: false,
-        };
+fn recount_usage(
+    tokenizer: Option<&tributary_recount::PreparedTokenizer>,
+    prompt_body: &Value,
+    completion_text: &str,
+) -> db::UsageRecount {
+    let Some(tokenizer) = tokenizer else {
+        return db::UsageRecount::default();
     };
+    db::UsageRecount {
+        count_source: "gateway".to_string(),
+        tokenizer_id: tokenizer.tokenizer_id().to_string(),
+        gateway_prompt_tokens: Some(
+            i64::try_from(tributary_recount::count_prompt(tokenizer, prompt_body))
+                .unwrap_or(i64::MAX),
+        ),
+        gateway_completion_tokens: Some(
+            i64::try_from(tokenizer.count(completion_text)).unwrap_or(i64::MAX),
+        ),
+    }
+}
+
+fn usage_cost(
+    root: Option<&RootRouting>,
+    outcome: &UsageOutcome,
+    recount: &db::UsageRecount,
+) -> i64 {
+    let Some(ctx) = root else {
+        return 0;
+    };
+    let prompt = recount
+        .gateway_prompt_tokens
+        .unwrap_or(outcome.prompt_tokens);
+    let completion = recount
+        .gateway_completion_tokens
+        .unwrap_or(outcome.completion_tokens);
+    let metered = crate::depositor_mode::price_tokens(prompt, completion).micros();
+    if recount.gateway_prompt_tokens.is_none()
+        && recount.gateway_completion_tokens.is_none()
+        && prompt <= 0
+        && completion <= 0
+    {
+        ctx.estimate.micros().max(metered)
+    } else {
+        metered
+    }
+}
+
+fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String) {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return (
+            UsageOutcome {
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                model: None,
+                exact: false,
+            },
+            String::new(),
+        );
+    };
+    let completion_text = value
+        .get("choices")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|choice| choice.pointer("/message/content").and_then(Value::as_str))
+        .collect();
     let model = value
         .get("model")
         .and_then(Value::as_str)
         .map(str::to_string);
-    match value.get("usage").filter(|u| u.is_object()) {
+    let outcome = match value.get("usage").filter(|u| u.is_object()) {
         Some(usage) => UsageOutcome {
             prompt_tokens: usage
                 .get("prompt_tokens")
@@ -864,5 +888,6 @@ fn parse_nonstream_usage(bytes: &[u8]) -> UsageOutcome {
             model,
             exact: false,
         },
-    }
+    };
+    (outcome, completion_text)
 }

@@ -187,6 +187,7 @@ pub fn router(state: ControlState) -> Router {
         )
         .route("/api/v1/usage", get(usage::list_for_pool))
         .route("/api/v1/usage/summary", get(usage::summary))
+        .route("/api/v1/usage/recount-summary", get(usage::recount_summary))
         .route("/api/v1/me/keys", get(me::my_keys))
         .route(
             "/api/v1/me/keys/{key_id}",

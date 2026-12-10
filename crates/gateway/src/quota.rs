@@ -430,7 +430,7 @@ async fn usage_count(db: &Db, kind: &str, id: &str, since_ms: i64) -> sqlx::Resu
 async fn usage_tokens(db: &Db, kind: &str, id: &str, since_ms: i64) -> sqlx::Result<i64> {
     use sqlx::Row;
     let sql = db.sql(&format!(
-        "SELECT CAST(COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS BIGINT) AS t \
+        "SELECT CAST(COALESCE(SUM(COALESCE(gateway_prompt_tokens, prompt_tokens) + COALESCE(gateway_completion_tokens, completion_tokens)), 0) AS BIGINT) AS t \
          FROM usage_events WHERE {} = ? AND ts >= ?",
         usage_column(kind)
     ));

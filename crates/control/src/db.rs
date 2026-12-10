@@ -842,6 +842,13 @@ pub struct UsageEventPublic {
     pub model: String,
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
+    pub supplier_prompt_tokens: i64,
+    pub supplier_completion_tokens: i64,
+    pub gateway_prompt_tokens: Option<i64>,
+    pub gateway_completion_tokens: Option<i64>,
+    pub count_source: String,
+    pub tokenizer_id: String,
+    pub recount_flags: Vec<String>,
     pub cost_micros: i64,
     pub latency_ms: i64,
     pub status: String,
@@ -867,7 +874,8 @@ pub async fn usage_events(
     let mut sql = String::from(
         "SELECT e.id, e.ts, e.pool_id, p.name AS pool_name, e.pool_key_id, k.key_prefix, \
           e.user_id, e.model, e.prompt_tokens, e.completion_tokens, e.cost_micros, \
-          e.latency_ms, e.status \
+          e.latency_ms, e.status, e.gateway_prompt_tokens, e.gateway_completion_tokens, \
+          e.count_source, e.tokenizer_id \
          FROM usage_events e \
          JOIN pool_keys k ON e.pool_key_id = k.id \
          LEFT JOIN pools p ON e.pool_id = p.id",
@@ -898,20 +906,38 @@ pub async fn usage_events(
         .fetch_all(db.pool())
         .await?
         .into_iter()
-        .map(|row| UsageEventPublic {
-            id: row.get("id"),
-            ts: row.get("ts"),
-            pool_id: row.get("pool_id"),
-            pool_name: row.get("pool_name"),
-            pool_key_id: row.get("pool_key_id"),
-            key_prefix: row.get("key_prefix"),
-            user_id: row.get("user_id"),
-            model: row.get("model"),
-            prompt_tokens: row.get("prompt_tokens"),
-            completion_tokens: row.get("completion_tokens"),
-            cost_micros: row.get("cost_micros"),
-            latency_ms: row.get("latency_ms"),
-            status: row.get("status"),
+        .map(|row| {
+            let supplier_prompt_tokens: i64 = row.get("prompt_tokens");
+            let supplier_completion_tokens: i64 = row.get("completion_tokens");
+            let gateway_prompt_tokens: Option<i64> = row.get("gateway_prompt_tokens");
+            let gateway_completion_tokens: Option<i64> = row.get("gateway_completion_tokens");
+            UsageEventPublic {
+                id: row.get("id"),
+                ts: row.get("ts"),
+                pool_id: row.get("pool_id"),
+                pool_name: row.get("pool_name"),
+                pool_key_id: row.get("pool_key_id"),
+                key_prefix: row.get("key_prefix"),
+                user_id: row.get("user_id"),
+                model: row.get("model"),
+                prompt_tokens: gateway_prompt_tokens.unwrap_or(supplier_prompt_tokens),
+                completion_tokens: gateway_completion_tokens.unwrap_or(supplier_completion_tokens),
+                supplier_prompt_tokens,
+                supplier_completion_tokens,
+                gateway_prompt_tokens,
+                gateway_completion_tokens,
+                count_source: row.get("count_source"),
+                tokenizer_id: row.get("tokenizer_id"),
+                recount_flags: tributary_recount::recount_flags(
+                    supplier_prompt_tokens,
+                    supplier_completion_tokens,
+                    gateway_prompt_tokens,
+                    gateway_completion_tokens,
+                ),
+                cost_micros: row.get("cost_micros"),
+                latency_ms: row.get("latency_ms"),
+                status: row.get("status"),
+            }
         })
         .collect();
     Ok(rows)
@@ -937,7 +963,7 @@ pub async fn usage_daily(
 ) -> sqlx::Result<Vec<DailyUsage>> {
     let mut sql = String::from(
         "SELECT CAST(ts / 86400000 AS BIGINT) AS day_idx, COUNT(*) AS requests, \
-          CAST(COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS BIGINT) AS tokens \
+          CAST(COALESCE(SUM(COALESCE(gateway_prompt_tokens, prompt_tokens) + COALESCE(gateway_completion_tokens, completion_tokens)), 0) AS BIGINT) AS tokens \
          FROM usage_events",
     );
     let mut clauses: Vec<&'static str> = Vec::new();
@@ -974,6 +1000,71 @@ pub async fn usage_daily(
         })
         .collect();
     Ok(rows)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RecountSummaryRow {
+    pub pool_key_id: String,
+    pub model: String,
+    pub requests: i64,
+    pub gateway_counted_requests: i64,
+    pub gateway_counted_share_ppm: i64,
+    pub flagged_requests: i64,
+}
+
+pub async fn recount_summary(db: &Db, pool_id: &str) -> sqlx::Result<Vec<RecountSummaryRow>> {
+    let sql = db.sql(
+        "SELECT pool_key_id, model, prompt_tokens, completion_tokens, \
+          gateway_prompt_tokens, gateway_completion_tokens, count_source \
+         FROM usage_events WHERE pool_id = ?",
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(pool_id)
+        .fetch_all(db.pool())
+        .await?;
+    let mut groups = std::collections::HashMap::new();
+    for row in rows {
+        let pool_key_id: String = row.get("pool_key_id");
+        let model: String = row.get("model");
+        let supplier_prompt = row.get("prompt_tokens");
+        let supplier_completion = row.get("completion_tokens");
+        let gateway_prompt = row.get("gateway_prompt_tokens");
+        let gateway_completion = row.get("gateway_completion_tokens");
+        let count_source: String = row.get("count_source");
+        let flagged = !tributary_recount::recount_flags(
+            supplier_prompt,
+            supplier_completion,
+            gateway_prompt,
+            gateway_completion,
+        )
+        .is_empty();
+        let summary = groups
+            .entry((pool_key_id.clone(), model.clone()))
+            .or_insert_with(|| RecountSummaryRow {
+                pool_key_id,
+                model,
+                requests: 0,
+                gateway_counted_requests: 0,
+                gateway_counted_share_ppm: 0,
+                flagged_requests: 0,
+            });
+        summary.requests = summary.requests.saturating_add(1);
+        if count_source == "gateway" {
+            summary.gateway_counted_requests = summary.gateway_counted_requests.saturating_add(1);
+        }
+        if flagged {
+            summary.flagged_requests = summary.flagged_requests.saturating_add(1);
+        }
+    }
+    let mut summaries: Vec<RecountSummaryRow> = groups.into_values().collect();
+    for row in &mut summaries {
+        row.gateway_counted_share_ppm = i64::try_from(
+            i128::from(row.gateway_counted_requests) * 1_000_000 / i128::from(row.requests),
+        )
+        .unwrap_or(0);
+    }
+    summaries.sort_by(|a, b| (&a.pool_key_id, &a.model).cmp(&(&b.pool_key_id, &b.model)));
+    Ok(summaries)
 }
 
 // ---------------------------------------------------------------------------
@@ -1061,7 +1152,7 @@ fn usage_column(kind: &str) -> &'static str {
 /// where SUM promotes to NUMERIC — the M2 lesson, recorded in PLAN).
 async fn tokens_used_since(db: &Db, kind: &str, id: &str, since_ms: i64) -> sqlx::Result<i64> {
     let sql = db.sql(&format!(
-        "SELECT CAST(COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS BIGINT) AS t \
+        "SELECT CAST(COALESCE(SUM(COALESCE(gateway_prompt_tokens, prompt_tokens) + COALESCE(gateway_completion_tokens, completion_tokens)), 0) AS BIGINT) AS t \
          FROM usage_events WHERE {} = ? AND ts >= ?",
         usage_column(kind)
     ));

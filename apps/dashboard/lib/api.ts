@@ -156,6 +156,13 @@ export interface UsageEvent {
   model: string;
   prompt_tokens: number;
   completion_tokens: number;
+  supplier_prompt_tokens: number;
+  supplier_completion_tokens: number;
+  gateway_prompt_tokens: number | null;
+  gateway_completion_tokens: number | null;
+  count_source: string;
+  tokenizer_id: string;
+  recount_flags: string[];
   cost_micros: number;
   latency_ms: number;
   status: string;
