@@ -503,6 +503,8 @@ Stated limits, as of this writing:
 - **Only models with a registered tokenizer are recounted;** other rows keep the supplier's counts and say `tokenizer_id=none`.
   **The prompt check is one-sided:** only a supplier prompt count below the gateway's content-only count is flagged.
   **The prompt count is content-only:** roles, chat templates, image parts and provider-side hidden tokens add nothing.
+  **Tool calls are counted as returned:** each function name, one space and its exact arguments string; multiple calls join with one space.
+  **Reasoning the caller never saw is taken on the supplier's word and marked `reasoning_declared`:** the gateway compares and bills visible tokens plus the declared count, but does not claim to have seen those tokens.
 
 Non-negotiables, from [`SPEC.md`](SPEC.md): deposits are keys and credits
 only, never subscription logins or browser automation of consumer plans;
