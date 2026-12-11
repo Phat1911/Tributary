@@ -48,6 +48,16 @@ pub struct UsageListResponse {
     pub events: Vec<db::UsageEventPublic>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct RecountSummaryQuery {
+    pub pool_id: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RecountSummaryResponse {
+    pub rows: Vec<db::RecountSummaryRow>,
+}
+
 /// One point of the sparkline + the window totals.
 #[derive(Debug, Serialize)]
 pub struct UsageSummary {
@@ -114,6 +124,18 @@ pub async fn list(
         .await
         .map_err(|e| ControlError::Internal(e.into()))?;
     Ok(Json(UsageListResponse { events }))
+}
+
+pub async fn recount_summary(
+    State(state): State<ControlState>,
+    admin: AuthedAdmin,
+    Query(query): Query<RecountSummaryQuery>,
+) -> ApiResult<Json<RecountSummaryResponse>> {
+    let pool = scoped_pool(&state, &admin, &query.pool_id).await?;
+    let rows = db::recount_summary(&state.db, &pool.id)
+        .await
+        .map_err(|e| ControlError::Internal(e.into()))?;
+    Ok(Json(RecountSummaryResponse { rows }))
 }
 
 /// GET /api/v1/usage/summary — daily aggregates + window totals. Without a

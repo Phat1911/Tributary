@@ -58,7 +58,7 @@ pub async fn build_state(config: Config) -> anyhow::Result<AppState> {
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()?;
-    Ok(AppState::new(db_pool, http, config))
+    AppState::new(db_pool, http, config)
 }
 
 /// Assembles the FULL single-binary app: data plane + control plane over one
@@ -68,7 +68,7 @@ pub async fn build_full_app(db: Db, config: Config) -> anyhow::Result<Router> {
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()?;
-    let app_state = AppState::new(db.clone(), http.clone(), config.clone());
+    let app_state = AppState::new(db.clone(), http.clone(), config.clone())?;
     let mut control_state = ControlState::new(
         db,
         http,

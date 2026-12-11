@@ -1,0 +1,24 @@
+[[models]]
+model_id = "m16-word"
+tokenizer_id = "m16-word-v1"
+asset_path = "../gateway/tests/fixtures/m16_word_tokenizer.json"
+asset_sha256 = "de42809321bc6c528df5b325420c9daad13c578addd946c19bc0de5e44e2f9db"
+
+[[models]]
+model_id = "m16-corrupt"
+tokenizer_id = "m16-corrupt-v1"
+asset_path = "../gateway/tests/fixtures/m16_corrupt_tokenizer.json"
+asset_sha256 = "de42809321bc6c528df5b325420c9daad13c578addd946c19bc0de5e44e2f9db"
+
+[[models]]
+model_id = "m16-missing"
+tokenizer_id = "m16-missing-v1"
+asset_path = "missing/m16_missing_tokenizer.json"
+asset_sha256 = "de42809321bc6c528df5b325420c9daad13c578addd946c19bc0de5e44e2f9db"
+
+[[models]]
+model_id = "Qwen/Qwen2.5-7B-Instruct"
+tokenizer_id = "qwen2.5-7b-instruct-v1"
+source_url = "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/main/tokenizer.json"
+asset_path = "../../target/tokenizers/qwen2.5-7b-instruct/tokenizer.json"
+asset_sha256 = "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"

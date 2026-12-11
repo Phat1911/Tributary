@@ -16,6 +16,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     /// Rule-4 gate: quotas/rate limits checked before any upstream call.
     pub quota: QuotaEngine,
+    pub recount: tributary_recount::TokenizerRegistry,
     /// Country resolver for the (dormant-by-default) impossible-travel
     /// check — `NoGeo` unless a GeoLite2 db path + `geoip` feature are
     /// both present. One Arc per process, read per request.
@@ -95,16 +96,17 @@ impl OrgSettingsCache {
 
 impl AppState {
     /// Assembles state (one engine + client per process).
-    pub fn new(db: Db, http: reqwest::Client, config: Config) -> Self {
+    pub fn new(db: Db, http: reqwest::Client, config: Config) -> anyhow::Result<Self> {
         let geo = crate::geo::build_geo_resolver(config.geoip_db_path.as_deref());
-        Self {
+        Ok(Self {
             org_settings: OrgSettingsCache::default(),
             classifier_backoff: ClassifierBackoff::default(),
             db,
             http,
             config: Arc::new(config),
             quota: QuotaEngine::new(),
+            recount: tributary_recount::TokenizerRegistry::open_default()?,
             geo,
-        }
+        })
     }
 }

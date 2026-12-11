@@ -500,6 +500,11 @@ Stated limits, as of this writing:
 - **The program is on devnet only.** It has no on-chain `security.txt` and
   no verified build yet.
 - **The challenge window is a fixed 100-slot constant,** sized for a demo.
+- **Only models with a registered tokenizer are recounted;** other rows keep the supplier's counts and say `tokenizer_id=none`.
+  **The prompt check is one-sided:** only a supplier prompt count below the gateway's content-only count is flagged.
+  **The prompt count is content-only:** roles, chat templates, image parts and provider-side hidden tokens add nothing.
+  **Tool calls are counted as returned:** each function name, one space and its exact arguments string; multiple calls join with one space.
+  **Reasoning the caller never saw is taken on the supplier's word and marked `reasoning_declared`:** the gateway compares and bills visible tokens plus the declared count, but does not claim to have seen those tokens.
 
 Non-negotiables, from [`SPEC.md`](SPEC.md): deposits are keys and credits
 only, never subscription logins or browser automation of consumer plans;
@@ -557,21 +562,22 @@ that need capped capacity, then a supplier who sees that volume and quotes a
 prepaid rate below list. Status: user one is still our own team.
 
 **How can the program prove the provider did not lie about usage?**
-It cannot. The gateway that counts is the operator's; the accused is the
-witness. What exists makes a lie small (a root cannot exceed the escrow or
-its own declaration), slow (a challenge window; the frozen claim was refused
-on devnet), visible (every response carries its usage, so a buyer holds
-their own log) and expensive (the bond; 50,000 micro-USDC slashed on
-devnet). What narrows it next: committing the usage rows with the root, and
-signed per-request receipts (weeks). After that, **R4**: the metering code
-made trustworthy, either by an attested gateway (a secure enclave proves the
-open-source binary produced the count) or by a second independent gateway
-sampling requests; and **R5**: verifiable inference, a proof that a given
-model on a given prompt produced a given answer with N tokens, open-weight
-models only (zkML, opML, attested inference), research-grade for large
-models. R4 and R5 are paragraphs today, not code. No test yet has a liar in
-it; the next one will: the operator cheats, the victim's log freezes the
-root, a multisig the operator does not hold slashes the bond.
+For a model with a registered tokenizer, the gateway now recounts the exact
+answer and the content of the messages it forwarded. The gateway's count is
+the effective, billed and settled count; the supplier's figures remain beside
+it for reconciliation, with a two-percent completion tolerance and a flag for
+a supplier prompt undercount. Every usage row names its count source and
+tokenizer. The public journey proves that a supplier's thirty-percent
+completion over-report and an answer with no supplier usage both settle on
+the gateway's count.
+
+This does not prove which model answered: that remains the operator's claim.
+The gateway is still the operator's, and an unregistered model has no public
+tokenizer for the buyer to check. A root still cannot exceed the escrow or
+its declaration; challenges and bonds remain the dispute mechanism. The next
+narrows are usage-row commitments and signed receipts, then **R4b** (an
+attested gateway) and **R5** (verifiable inference for open-weight models).
+Those remain research and engineering work, not claims about this count.
 
 **And if the pool rewrote the answer, or served a cheaper model under a
 premium name?**

@@ -120,6 +120,27 @@ pub async fn insert_usage_event(db: &Db, event: &UsageEvent) -> sqlx::Result<()>
     insert_usage_event_attributed(db, event, None).await
 }
 
+#[derive(Debug, Clone)]
+pub struct UsageRecount {
+    pub count_source: String,
+    pub tokenizer_id: String,
+    pub gateway_prompt_tokens: Option<i64>,
+    pub gateway_completion_tokens: Option<i64>,
+    pub declared_reasoning_tokens: Option<i64>,
+}
+
+impl Default for UsageRecount {
+    fn default() -> Self {
+        Self {
+            count_source: "supplier".to_string(),
+            tokenizer_id: "none".to_string(),
+            gateway_prompt_tokens: None,
+            gateway_completion_tokens: None,
+            declared_reasoning_tokens: None,
+        }
+    }
+}
+
 /// M9 depositor-mode attribution, written with the usage row at the
 /// A-020 response-end settle moment (NEVER at reserve — invariant 11).
 /// `None` keeps the three columns NULL: that is every V1 org-pool row,
@@ -140,12 +161,22 @@ pub async fn insert_usage_event_attributed(
     event: &UsageEvent,
     attribution: Option<UsageAttribution<'_>>,
 ) -> sqlx::Result<()> {
+    insert_usage_event_with_recount(db, event, attribution, &UsageRecount::default()).await
+}
+
+pub async fn insert_usage_event_with_recount(
+    db: &Db,
+    event: &UsageEvent,
+    attribution: Option<UsageAttribution<'_>>,
+    recount: &UsageRecount,
+) -> sqlx::Result<()> {
     let sql = db.sql(
         "INSERT INTO usage_events \
          (id, ts, pool_key_id, user_id, pool_id, provider_key_id, model, \
           prompt_tokens, completion_tokens, cost_micros, latency_ms, status, \
-          depositor_id, bucket_provider, bucket_model_family) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          depositor_id, bucket_provider, bucket_model_family, count_source, tokenizer_id, \
+          gateway_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&event.id)
@@ -163,6 +194,11 @@ pub async fn insert_usage_event_attributed(
         .bind(attribution.map(|a| a.depositor_id))
         .bind(attribution.map(|a| a.bucket_provider))
         .bind(attribution.map(|a| a.bucket_model_family))
+        .bind(&recount.count_source)
+        .bind(&recount.tokenizer_id)
+        .bind(recount.gateway_prompt_tokens)
+        .bind(recount.gateway_completion_tokens)
+        .bind(recount.declared_reasoning_tokens)
         .execute(db.pool())
         .await?;
     Ok(())
@@ -355,7 +391,7 @@ pub async fn reserve_bucket(
          WHERE subject_kind = ? AND subject_id = ? AND period = ? \
            AND window_start = ? \
            AND (? IS NULL OR reserved_tokens + ? + \
-                (SELECT CAST(COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS BIGINT) \
+                (SELECT CAST(COALESCE(SUM(COALESCE(gateway_prompt_tokens, prompt_tokens) + CASE WHEN gateway_completion_tokens IS NULL THEN completion_tokens WHEN declared_reasoning_tokens IS NULL THEN gateway_completion_tokens WHEN ABS(completion_tokens - (gateway_completion_tokens + declared_reasoning_tokens)) > (gateway_completion_tokens + declared_reasoning_tokens) / 50 THEN gateway_completion_tokens + declared_reasoning_tokens ELSE completion_tokens END), 0) AS BIGINT) \
                  FROM usage_events \
                  WHERE {col} = quota_buckets.subject_id \
                    AND ts >= quota_buckets.window_start) <= ?) \

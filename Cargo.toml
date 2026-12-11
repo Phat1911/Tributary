@@ -8,6 +8,7 @@ members = [
     "crates/ledger",
     # M15: integer-ppm prices shared by control and the standalone ops tools.
     "crates/price",
+    "crates/recount",
     # M8: the Solana custody program — a workspace member so fmt/clippy/
     # cargo-deny/test run over it like every other crate, but it touches
     # none of the host crates (zero V1 behavior change by construction).
