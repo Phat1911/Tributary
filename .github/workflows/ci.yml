@@ -22,7 +22,10 @@ on:
     # gets a CI verdict (workflow step 8); drop it when the chore closes.
     # m16/suite-2: M16-A3 (2026-12-10), sentences 15 and 16 — red on the Rust
     # job ONLY because of those two tests; drop it when M16 closes.
-    branches: [main]
+    # m16/audit: M16-C (2026-12-11), the adversarial audit — so its pushed head
+    # gets a CI verdict (workflow step 8); its PoCs pass while their flaws
+    # reproduce. Drop it when the M16-C findings are fixed or accepted.
+    branches: [main, m16/audit]
   pull_request:
 
 env:
@@ -127,7 +130,7 @@ jobs:
           cargo test -p tributary-gateway --no-fail-fast
           --test api --test concurrency --test m2_isolation --test m4_journeys
           --test m55_gemini --test m5_journeys --test m9_doctrine
-          --test m9d_fix_pins --test m16_doctrine --test streaming
+          --test m9d_fix_pins --test m16_doctrine --test m16_audit --test streaming
       - name: Standing pins (m9c — exploits MUST stay dead)
         # The frozen PoC suite's verdict, INVERTED into the green
         # contract: CI passes iff exactly the 10 exploit pins are RED
