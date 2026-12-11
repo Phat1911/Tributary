@@ -638,6 +638,17 @@ way to check which model actually handled a request and payment for usage.
 That is the ecosystem asking, not a buyer: no poll of ours stands behind
 our "who it is for", and the first buyer is still ours to find.
 
+**Can the operator still cheat?**
+Yes, and the recount does not change that. It removes the supplier's lie
+about the count; it runs on the operator's machine, on inputs the operator
+chooses: which endpoint answers, which tokenizer counts, which rows reach the
+ledger and the root, and what a renter's key is debited for. The operator is
+bounded by evidence and by checks, not by this feature: signed receipts the
+buyer holds, usage rows committed with the root, an attested gateway image
+with a pinned registry, and a check the buyer can run. Those are the next
+items, before the buyer's wallet door. Which model answered stays unbounded
+until verifiable inference.
+
 **Provider terms forbid reselling keys and credits. Is this resale in
 disguise?**
 The case that would be resale is the one the design refuses: paying strangers
