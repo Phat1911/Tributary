@@ -612,7 +612,7 @@ async fn buffered_response(
             )));
         }
     };
-    let (outcome, completion_text) = parse_nonstream_usage(&bytes);
+    let (outcome, completion_text, declared_reasoning_tokens) = parse_nonstream_usage(&bytes);
     let model = outcome
         .model
         .clone()
@@ -625,6 +625,7 @@ async fn buffered_response(
             admission.tokenizer.as_ref(),
             &admission.prompt_body,
             &completion_text,
+            declared_reasoning_tokens,
         );
         let cost_micros = usage_cost(admission.root.as_ref(), &outcome, &recount);
         let event = UsageEvent {
@@ -741,7 +742,12 @@ async fn streaming_response(
         drop(tx);
 
         let outcome: UsageOutcome = meter.outcome();
-        let recount = recount_usage(tokenizer.as_ref(), &prompt_body, meter.completion_text());
+        let recount = recount_usage(
+            tokenizer.as_ref(),
+            &prompt_body,
+            &meter.counted_completion_text(),
+            meter.declared_reasoning_tokens(),
+        );
         let cost_micros = usage_cost(root.as_ref(), &outcome, &recount);
         let event = UsageEvent {
             id: db::new_id(),
@@ -803,9 +809,13 @@ fn recount_usage(
     tokenizer: Option<&tributary_recount::PreparedTokenizer>,
     prompt_body: &Value,
     completion_text: &str,
+    declared_reasoning_tokens: Option<i64>,
 ) -> db::UsageRecount {
     let Some(tokenizer) = tokenizer else {
-        return db::UsageRecount::default();
+        return db::UsageRecount {
+            declared_reasoning_tokens,
+            ..db::UsageRecount::default()
+        };
     };
     db::UsageRecount {
         count_source: "gateway".to_string(),
@@ -817,6 +827,7 @@ fn recount_usage(
         gateway_completion_tokens: Some(
             i64::try_from(tokenizer.count(completion_text)).unwrap_or(i64::MAX),
         ),
+        declared_reasoning_tokens,
     }
 }
 
@@ -831,9 +842,11 @@ fn usage_cost(
     let prompt = recount
         .gateway_prompt_tokens
         .unwrap_or(outcome.prompt_tokens);
-    let completion = recount
-        .gateway_completion_tokens
-        .unwrap_or(outcome.completion_tokens);
+    let completion = tributary_recount::effective_completion_tokens(
+        outcome.completion_tokens,
+        recount.gateway_completion_tokens,
+        recount.declared_reasoning_tokens,
+    );
     let metered = crate::depositor_mode::price_tokens(prompt, completion).micros();
     if recount.gateway_prompt_tokens.is_none()
         && recount.gateway_completion_tokens.is_none()
@@ -846,7 +859,7 @@ fn usage_cost(
     }
 }
 
-fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String) {
+fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>) {
     let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
         return (
             UsageOutcome {
@@ -856,15 +869,39 @@ fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String) {
                 exact: false,
             },
             String::new(),
+            None,
         );
     };
-    let completion_text = value
+    let mut completion_text = String::new();
+    for choice in value
         .get("choices")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|choice| choice.pointer("/message/content").and_then(Value::as_str))
-        .collect();
+    {
+        if let Some(content) = choice.pointer("/message/content").and_then(Value::as_str) {
+            tributary_recount::append_counted_text(&mut completion_text, content);
+        }
+        if let Some(tool_calls) = choice
+            .pointer("/message/tool_calls")
+            .and_then(Value::as_array)
+        {
+            for tool_call in tool_calls {
+                let name = tool_call
+                    .pointer("/function/name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let arguments = tool_call
+                    .pointer("/function/arguments")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                tributary_recount::append_tool_call_text(&mut completion_text, name, arguments);
+            }
+        }
+    }
+    let declared_reasoning_tokens = value
+        .get("usage")
+        .and_then(tributary_recount::declared_reasoning_tokens);
     let model = value
         .get("model")
         .and_then(Value::as_str)
@@ -889,5 +926,5 @@ fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String) {
             exact: false,
         },
     };
-    (outcome, completion_text)
+    (outcome, completion_text, declared_reasoning_tokens)
 }

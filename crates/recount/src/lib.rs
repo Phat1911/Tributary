@@ -189,20 +189,74 @@ pub fn completion_is_outside_tolerance(gateway: i64, supplier: i64) -> bool {
         > gateway * i128::from(DEFAULT_COMPLETION_MISMATCH_TOLERANCE_PERCENT)
 }
 
+pub fn append_counted_text(text: &mut String, fragment: &str) {
+    if !text.is_empty() && !fragment.is_empty() {
+        text.push(' ');
+    }
+    text.push_str(fragment);
+}
+
+pub fn append_tool_call_text(text: &mut String, name: &str, arguments: &str) {
+    append_counted_text(text, &format!("{name} {arguments}"));
+}
+
+pub fn declared_reasoning_tokens(usage: &Value) -> Option<i64> {
+    usage
+        .pointer("/completion_tokens_details/reasoning_tokens")
+        .and_then(Value::as_i64)
+        .map(|tokens| tokens.max(0))
+}
+
+pub fn effective_completion_tokens(
+    supplier: i64,
+    gateway: Option<i64>,
+    reasoning: Option<i64>,
+) -> i64 {
+    let Some(visible) = gateway else {
+        return supplier;
+    };
+    let expected = visible.saturating_add(reasoning.unwrap_or(0));
+    if reasoning.is_some() && !completion_is_outside_tolerance(expected, supplier) {
+        supplier
+    } else {
+        expected
+    }
+}
+
 pub fn recount_flags(
     supplier_prompt: i64,
     supplier_completion: i64,
     gateway_prompt: Option<i64>,
     gateway_completion: Option<i64>,
 ) -> Vec<String> {
+    recount_flags_with_reasoning(
+        supplier_prompt,
+        supplier_completion,
+        gateway_prompt,
+        gateway_completion,
+        None,
+    )
+}
+
+pub fn recount_flags_with_reasoning(
+    supplier_prompt: i64,
+    supplier_completion: i64,
+    gateway_prompt: Option<i64>,
+    gateway_completion: Option<i64>,
+    reasoning: Option<i64>,
+) -> Vec<String> {
     let mut flags = Vec::new();
     if gateway_prompt.is_some_and(|gateway| supplier_prompt < gateway) {
         flags.push("supplier_prompt_undercount".to_string());
     }
-    if gateway_completion
-        .is_some_and(|gateway| completion_is_outside_tolerance(gateway, supplier_completion))
+    let expected = gateway_completion.map(|visible| visible.saturating_add(reasoning.unwrap_or(0)));
+    if expected
+        .is_some_and(|expected| completion_is_outside_tolerance(expected, supplier_completion))
     {
         flags.push("supplier_completion_mismatch".to_string());
+    }
+    if reasoning.is_some() {
+        flags.push("reasoning_declared".to_string());
     }
     flags
 }

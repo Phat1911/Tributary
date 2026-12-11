@@ -22,7 +22,7 @@ on:
     # gets a CI verdict (workflow step 8); drop it when the chore closes.
     # m16/suite-2: M16-A3 (2026-12-10), sentences 15 and 16 — red on the Rust
     # job ONLY because of those two tests; drop it when M16 closes.
-    branches: [main, m16/doctrine-suite, m16/implement, m16/suite-2]
+    branches: [main, m16/doctrine-suite, m16/implement, m16/suite-2, m16/implement-2]
   pull_request:
 
 env:

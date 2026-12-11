@@ -12,6 +12,14 @@
 //!   delta is ~1 token) and `prompt_tokens` stays 0; `exact` marks the
 //!   difference so callers/tests can tell.
 
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct StreamToolCall {
+    name: String,
+    arguments: String,
+}
+
 /// Token usage extracted from a stream (or approximated when absent upstream).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageOutcome {
@@ -36,6 +44,9 @@ pub struct SseMeter {
     completion_tokens: i64,
     fallback_chunks: i64,
     completion_text: String,
+    reasoning_content_open: bool,
+    tool_calls: BTreeMap<i64, StreamToolCall>,
+    declared_reasoning_tokens: Option<i64>,
     model: Option<String>,
     exact: bool,
     /// Set when the current event should be dropped at its boundary.
@@ -52,6 +63,9 @@ impl SseMeter {
             completion_tokens: 0,
             fallback_chunks: 0,
             completion_text: String::new(),
+            reasoning_content_open: false,
+            tool_calls: BTreeMap::new(),
+            declared_reasoning_tokens: None,
             model: None,
             exact: false,
             drop_current: false,
@@ -107,8 +121,16 @@ impl SseMeter {
         }
     }
 
-    pub fn completion_text(&self) -> &str {
-        &self.completion_text
+    pub fn counted_completion_text(&self) -> String {
+        let mut text = self.completion_text.clone();
+        for call in self.tool_calls.values() {
+            tributary_recount::append_tool_call_text(&mut text, &call.name, &call.arguments);
+        }
+        text
+    }
+
+    pub fn declared_reasoning_tokens(&self) -> Option<i64> {
+        self.declared_reasoning_tokens
     }
 
     fn handle_line(&mut self, raw_with_nl: &[u8], out: &mut Vec<u8>) {
@@ -139,11 +161,54 @@ impl SseMeter {
         }
         if let Some(choices) = value.get("choices").and_then(|c| c.as_array()) {
             for choice in choices {
+                if let Some(reasoning) = choice
+                    .pointer("/delta/reasoning_content")
+                    .and_then(|content| content.as_str())
+                {
+                    if self.reasoning_content_open {
+                        self.completion_text.push_str(reasoning);
+                    } else {
+                        tributary_recount::append_counted_text(
+                            &mut self.completion_text,
+                            reasoning,
+                        );
+                    }
+                    self.reasoning_content_open = true;
+                }
                 if let Some(content) = choice
                     .pointer("/delta/content")
                     .and_then(|content| content.as_str())
                 {
-                    self.completion_text.push_str(content);
+                    if self.reasoning_content_open {
+                        tributary_recount::append_counted_text(&mut self.completion_text, content);
+                        self.reasoning_content_open = false;
+                    } else {
+                        self.completion_text.push_str(content);
+                    }
+                }
+                if let Some(tool_calls) = choice
+                    .pointer("/delta/tool_calls")
+                    .and_then(|calls| calls.as_array())
+                {
+                    for tool_call in tool_calls {
+                        let Some(index) = tool_call.get("index").and_then(|index| index.as_i64())
+                        else {
+                            continue;
+                        };
+                        let accumulated = self.tool_calls.entry(index).or_default();
+                        if let Some(name) = tool_call
+                            .pointer("/function/name")
+                            .and_then(|name| name.as_str())
+                        {
+                            accumulated.name = name.to_string();
+                        }
+                        if let Some(arguments) = tool_call
+                            .pointer("/function/arguments")
+                            .and_then(|arguments| arguments.as_str())
+                        {
+                            accumulated.arguments.push_str(arguments);
+                        }
+                    }
                 }
             }
         }
@@ -154,6 +219,7 @@ impl SseMeter {
             if let Some(c) = usage.get("completion_tokens").and_then(|v| v.as_i64()) {
                 self.completion_tokens = c;
             }
+            self.declared_reasoning_tokens = tributary_recount::declared_reasoning_tokens(usage);
             self.exact = true;
             let empty_choices = value
                 .get("choices")
