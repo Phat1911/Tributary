@@ -25,7 +25,7 @@ on:
     # m16/audit: M16-C (2026-12-11), the adversarial audit — so its pushed head
     # gets a CI verdict (workflow step 8); its PoCs pass while their flaws
     # reproduce. Drop it when the M16-C findings are fixed or accepted.
-    branches: [main, m16/audit]
+    branches: [main]
   pull_request:
 
 env:
