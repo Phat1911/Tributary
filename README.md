@@ -550,7 +550,7 @@ under R15: between them the old layouts fail closed with
 
 ## Questions we were asked
 
-Eight questions from mentors, judges and drill hosts from Dev3pack to the Winter Challenge, and our answers as
+Nine questions from mentors, judges and drill hosts from Dev3pack to the Winter Challenge, and our answers as
 they stand. Each one names what is code today and what is a paragraph.
 
 **A token would make it grow. Why no token?**
