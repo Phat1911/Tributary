@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 pub const DEFAULT_COMPLETION_MISMATCH_TOLERANCE_PERCENT: i64 = 2;
 
 pub trait Tokenizer: Send + Sync {
-    fn count(&self, text: &str) -> u64;
+    fn try_count(&self, text: &str) -> Result<u64, TokenizerError>;
 }
 
 pub struct HuggingFaceTokenizer {
@@ -27,12 +27,12 @@ impl HuggingFaceTokenizer {
 }
 
 impl Tokenizer for HuggingFaceTokenizer {
-    fn count(&self, text: &str) -> u64 {
+    fn try_count(&self, text: &str) -> Result<u64, TokenizerError> {
         let encoding = self
             .inner
             .encode(text, false)
-            .expect("verified tokenizer failed to encode text");
-        u64::try_from(encoding.get_ids().len()).unwrap_or(u64::MAX)
+            .map_err(|err| TokenizerError(format!("tokenizer encode failed: {err}")))?;
+        Ok(u64::try_from(encoding.get_ids().len()).unwrap_or(u64::MAX))
     }
 }
 
@@ -160,26 +160,38 @@ impl PreparedTokenizer {
         &self.tokenizer_id
     }
 
+    pub fn try_count(&self, text: &str) -> Result<u64, TokenizerError> {
+        self.tokenizer.try_count(text)
+    }
+
     pub fn count(&self, text: &str) -> u64 {
-        self.tokenizer.count(text)
+        self.try_count(text)
+            .expect("verified tokenizer failed to encode text")
     }
 }
 
-pub fn count_prompt(tokenizer: &PreparedTokenizer, body: &Value) -> u64 {
+pub fn try_count_prompt(
+    tokenizer: &PreparedTokenizer,
+    body: &Value,
+) -> Result<u64, TokenizerError> {
     body.get("messages")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|message| match message.get("content") {
-            Some(Value::String(text)) => tokenizer.count(text),
-            Some(Value::Array(parts)) => parts
-                .iter()
-                .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .fold(0_u64, |sum, text| sum.saturating_add(tokenizer.count(text))),
-            _ => 0,
+        .try_fold(0_u64, |total, message| {
+            let count = match message.get("content") {
+                Some(Value::String(text)) => tokenizer.try_count(text)?,
+                Some(Value::Array(parts)) => parts
+                    .iter()
+                    .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+                    .filter_map(|part| part.get("text").and_then(Value::as_str))
+                    .try_fold(0_u64, |sum, text| {
+                        Ok(sum.saturating_add(tokenizer.try_count(text)?))
+                    })?,
+                _ => 0,
+            };
+            Ok(total.saturating_add(count))
         })
-        .fold(0_u64, |sum, count| sum.saturating_add(count))
 }
 
 pub fn completion_is_outside_tolerance(gateway: i64, supplier: i64) -> bool {

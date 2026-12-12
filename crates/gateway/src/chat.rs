@@ -52,10 +52,119 @@ struct Admission {
 /// The root-pool half of an admission: enough to settle the bucket
 /// reservation at response end and to write attribution with the usage
 /// row (attribution attaches at SETTLE — invariant 11).
+#[derive(Clone)]
 struct RootRouting {
     depositor_id: String,
     bucket: Bucket,
     estimate: MicroUsd,
+}
+
+// A-103 A-104 A-105
+struct ReservationGuard {
+    state: AppState,
+    reservation: Option<crate::quota::Reservation>,
+    provider_key_id: Option<String>,
+    root: Option<RootRouting>,
+}
+
+impl ReservationGuard {
+    fn new(state: AppState, reservation: crate::quota::Reservation) -> Self {
+        Self {
+            state,
+            reservation: Some(reservation),
+            provider_key_id: None,
+            root: None,
+        }
+    }
+
+    fn attach_root(&mut self, provider_key_id: String, root: RootRouting) {
+        self.provider_key_id = Some(provider_key_id);
+        self.root = Some(root);
+    }
+
+    async fn release(mut self) {
+        self.finish(None).await;
+    }
+
+    async fn settle(mut self, actual: MicroUsd) {
+        self.finish(Some(actual)).await;
+    }
+
+    async fn finish(&mut self, actual: Option<MicroUsd>) {
+        finish_reservations(
+            self.state.clone(),
+            self.reservation.take(),
+            self.provider_key_id.take(),
+            self.root.take(),
+            actual,
+        )
+        .await;
+    }
+}
+
+async fn finish_reservations(
+    state: AppState,
+    reservation: Option<crate::quota::Reservation>,
+    provider_key_id: Option<String>,
+    root: Option<RootRouting>,
+    actual: Option<MicroUsd>,
+) {
+    if let (Some(ctx), Some(provider_key_id)) = (root, provider_key_id) {
+        let result = match actual {
+            Some(actual) => {
+                crate::depositor_mode::settle_bucket_capacity_for(
+                    &state.db,
+                    &provider_key_id,
+                    &ctx.bucket,
+                    ctx.estimate,
+                    actual,
+                )
+                .await
+            }
+            None => {
+                crate::depositor_mode::release_bucket_capacity_for(
+                    &state.db,
+                    &provider_key_id,
+                    &ctx.bucket,
+                    ctx.estimate,
+                )
+                .await
+            }
+        };
+        if let Err(err) = result {
+            tracing::error!("bucket capacity finish failed: {err:#}");
+            if actual.is_some() {
+                let _ = crate::depositor_mode::release_bucket_capacity_for(
+                    &state.db,
+                    &provider_key_id,
+                    &ctx.bucket,
+                    ctx.estimate,
+                )
+                .await;
+            }
+        }
+    }
+    if let Some(reservation) = reservation {
+        state.quota.release(&state.db, &reservation).await;
+    }
+}
+
+impl Drop for ReservationGuard {
+    fn drop(&mut self) {
+        let state = self.state.clone();
+        let reservation = self.reservation.take();
+        let provider_key_id = self.provider_key_id.take();
+        let root = self.root.take();
+        if reservation.is_some() || root.is_some() {
+            tokio::spawn(finish_reservations(
+                state,
+                reservation,
+                provider_key_id,
+                root,
+                None,
+            ));
+        }
+    }
 }
 
 /// The model-not-allowed reject: one shared 400 for every locally denied
@@ -96,6 +205,18 @@ pub async fn chat_completions(
     let started = Instant::now();
     let mut request_body: Value = serde_json::from_slice(&body)
         .map_err(|e| ApiError::BadRequest(format!("invalid JSON body: {e}")))?;
+    let is_stream = request_body
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if request_body
+        .get("stream_options")
+        .is_some_and(|options| !options.is_object())
+    {
+        return Err(ApiError::BadRequest(
+            "stream_options must be an object".to_string(),
+        ));
+    }
 
     // --- House rules: pool must be active, model must be allowed. --------
     let pool = routing::pool_info(&state.db, &auth.pool_id)
@@ -327,6 +448,7 @@ pub async fn chat_completions(
             );
         }
     };
+    let mut reservation_guard = ReservationGuard::new(state.clone(), reservation);
 
     // --- Key selection + per-use decrypt (SPEC §5 steps 4–5). ------------
     // M9: root pools route through the depositor-mode registry (bucket
@@ -349,6 +471,9 @@ pub async fn chat_completions(
                 )
             })?
     };
+    if let Some(ctx) = root.clone() {
+        reservation_guard.attach_root(selected.id.clone(), ctx);
+    }
     let upstream_key = routing::decrypt_provider_key(&state.config.master_key, &selected)?;
 
     // --- D37: provider-kind field drops (negation-only). -------------------
@@ -362,11 +487,6 @@ pub async fn chat_completions(
     // conversion. The budget is ≤ 3 fields per kind, forever; growing it
     // is a doctrine smell (converter drift) and goes to the director.
     apply_provider_field_drops(&selected.provider, &mut request_body);
-
-    let is_stream = request_body
-        .get("stream")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
 
     // Ask upstream for stream usage when the client didn't; remember whether
     // the resulting usage chunk must then be stripped downstream.
@@ -398,22 +518,7 @@ pub async fn chat_completions(
         Ok(response) => response,
         Err(e) => {
             tracing::warn!("upstream request failed: {e:#}");
-            // A-020: the upstream never took the request — give the window
-            // back (no usage row will land for it). M9: the bucket's
-            // reserved estimate returns with it (nothing attributed).
-            // (let-chain: settle only runs when a root reservation exists.)
-            if let Some(ctx) = &root
-                && let Err(err) = crate::depositor_mode::release_bucket_capacity_for(
-                    &state.db,
-                    &selected.id,
-                    &ctx.bucket,
-                    ctx.estimate,
-                )
-                .await
-            {
-                tracing::error!("bucket capacity release failed: {err:#}");
-            }
-            state.quota.release(&state.db, &reservation).await;
+            reservation_guard.release().await;
             return Err(ApiError::BadGateway("upstream request failed".to_string()));
         }
     };
@@ -431,10 +536,10 @@ pub async fn chat_completions(
     let status = response.status();
     if !admission.is_stream || !status.is_success() {
         // Buffered path: non-streaming responses and upstream errors.
-        buffered_response(state, auth, admission, response, started, reservation).await
+        buffered_response(state, auth, admission, response, started, reservation_guard).await
     } else {
         // Streaming success: SSE passthrough with metering.
-        streaming_response(state, auth, admission, response, started, reservation).await
+        streaming_response(state, auth, admission, response, started, reservation_guard).await
     }
 }
 
@@ -571,14 +676,34 @@ async fn select_depositor_key(
     // capacity, attribution, and earnings all book there (A-050).
     // Full key row only NOW, for the per-use decrypt — ciphertext never
     // came near any routing decision (secrets convention).
-    let row = tributary_control::db::provider_key_by_id(&state.db, &picked.provider_key_id)
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("depositor key load failed: {e}")))?
-        .ok_or_else(|| {
-            ApiError::ServiceUnavailable(
-                "The selected depositor key vanished before the call.".to_string(),
-            )
-        })?;
+    let row =
+        match tributary_control::db::provider_key_by_id(&state.db, &picked.provider_key_id).await {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                let _ = dm::release_bucket_capacity_for(
+                    &state.db,
+                    &picked.provider_key_id,
+                    &picked.bucket,
+                    estimate,
+                )
+                .await;
+                return Err(ApiError::ServiceUnavailable(
+                    "The selected depositor key vanished before the call.".to_string(),
+                ));
+            }
+            Err(err) => {
+                let _ = dm::release_bucket_capacity_for(
+                    &state.db,
+                    &picked.provider_key_id,
+                    &picked.bucket,
+                    estimate,
+                )
+                .await;
+                return Err(ApiError::Internal(anyhow::anyhow!(
+                    "depositor key load failed: {err}"
+                )));
+            }
+        };
     Ok((
         row,
         RootRouting {
@@ -595,7 +720,7 @@ async fn buffered_response(
     admission: Admission,
     response: reqwest::Response,
     started: Instant,
-    reservation: crate::quota::Reservation,
+    reservation_guard: ReservationGuard,
 ) -> Result<Response, ApiError> {
     let status = response.status();
     let content_type = response
@@ -606,7 +731,7 @@ async fn buffered_response(
     let bytes = match response.bytes().await {
         Ok(bytes) => bytes,
         Err(err) => {
-            state.quota.release(&state.db, &reservation).await;
+            reservation_guard.release().await;
             return Err(ApiError::BadGateway(format!(
                 "upstream body read failed: {err}"
             )));
@@ -621,12 +746,19 @@ async fn buffered_response(
     let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(1);
     tokio::spawn(async move {
         let _ = tx.send(Ok(bytes)).await;
-        let recount = recount_usage(
+        let recount = match recount_usage(
             admission.tokenizer.as_ref(),
             &admission.prompt_body,
             &completion_text,
             declared_reasoning_tokens,
-        );
+        ) {
+            Ok(recount) => recount,
+            Err(err) => {
+                tracing::error!("recount failed after buffered response: {err}");
+                reservation_guard.release().await;
+                return;
+            }
+        };
         let cost_micros = usage_cost(admission.root.as_ref(), &outcome, &recount);
         let event = UsageEvent {
             id: db::new_id(),
@@ -651,31 +783,10 @@ async fn buffered_response(
             db::insert_usage_event_with_recount(&state.db, &event, attribution, &recount).await
         {
             tracing::error!("usage insert failed after buffered response: {err}");
-            if let Some(ctx) = &admission.root {
-                let _ = crate::depositor_mode::release_bucket_capacity_for(
-                    &state.db,
-                    &admission.provider_key_id,
-                    &ctx.bucket,
-                    ctx.estimate,
-                )
-                .await;
-            }
-            state.quota.release(&state.db, &reservation).await;
+            reservation_guard.release().await;
             return;
         }
-        if let Some(ctx) = &admission.root
-            && let Err(err) = crate::depositor_mode::settle_bucket_capacity_for(
-                &state.db,
-                &admission.provider_key_id,
-                &ctx.bucket,
-                ctx.estimate,
-                MicroUsd::new(cost_micros),
-            )
-            .await
-        {
-            tracing::error!("bucket capacity settle failed: {err:#}");
-        }
-        state.quota.release(&state.db, &reservation).await;
+        reservation_guard.settle(MicroUsd::new(cost_micros)).await;
     });
     let body_stream =
         futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (b, rx)) });
@@ -698,7 +809,7 @@ async fn streaming_response(
     admission: Admission,
     response: reqwest::Response,
     started: Instant,
-    reservation: crate::quota::Reservation,
+    reservation_guard: ReservationGuard,
 ) -> Result<Response, ApiError> {
     let content_type = response
         .headers()
@@ -709,7 +820,6 @@ async fn streaming_response(
 
     let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(32);
     let db = state.db.clone();
-    let quota = state.quota.clone();
     let pool_key_id = auth.id;
     let user_id = auth.user_id;
     let pool_id = auth.pool_id;
@@ -742,12 +852,19 @@ async fn streaming_response(
         drop(tx);
 
         let outcome: UsageOutcome = meter.outcome();
-        let recount = recount_usage(
+        let recount = match recount_usage(
             tokenizer.as_ref(),
             &prompt_body,
             &meter.counted_completion_text(),
             meter.declared_reasoning_tokens(),
-        );
+        ) {
+            Ok(recount) => recount,
+            Err(err) => {
+                tracing::error!("recount failed after stream: {err}");
+                reservation_guard.release().await;
+                return;
+            }
+        };
         let cost_micros = usage_cost(root.as_ref(), &outcome, &recount);
         let event = UsageEvent {
             id: db::new_id(),
@@ -771,29 +888,11 @@ async fn streaming_response(
         if let Err(err) =
             db::insert_usage_event_with_recount(&db, &event, attribution, &recount).await
         {
-            // The response is already streaming; metering loss is logged loudly.
             tracing::error!("usage insert failed after stream: {err}");
+            reservation_guard.release().await;
+            return;
         }
-        // A-020 settle, bucket edition: the estimate is replaced by the
-        // actual burn (a short or aborted stream settles for less — the
-        // difference returns to the bucket's remaining capacity).
-        // (let-chain: settle only runs when a root reservation exists.)
-        if let Some(ctx) = &root
-            && let Err(err) = crate::depositor_mode::settle_bucket_capacity_for(
-                &db,
-                &provider_key_id,
-                &ctx.bucket,
-                ctx.estimate,
-                MicroUsd::new(cost_micros),
-            )
-            .await
-        {
-            tracing::error!("bucket capacity settle failed after stream: {err:#}");
-        }
-        // A-020 settle: the stream (and therefore the request) is over —
-        // in every outcome, including client disconnects and metering
-        // failures, the reservation must go back to the window.
-        quota.release(&db, &reservation).await;
+        reservation_guard.settle(MicroUsd::new(cost_micros)).await;
     });
 
     let body_stream =
@@ -810,25 +909,22 @@ fn recount_usage(
     prompt_body: &Value,
     completion_text: &str,
     declared_reasoning_tokens: Option<i64>,
-) -> db::UsageRecount {
+) -> Result<db::UsageRecount, tributary_recount::TokenizerError> {
     let Some(tokenizer) = tokenizer else {
-        return db::UsageRecount {
+        return Ok(db::UsageRecount {
             declared_reasoning_tokens,
             ..db::UsageRecount::default()
-        };
+        });
     };
-    db::UsageRecount {
+    let gateway_prompt = tributary_recount::try_count_prompt(tokenizer, prompt_body)?;
+    let gateway_completion = tokenizer.try_count(completion_text)?;
+    Ok(db::UsageRecount {
         count_source: "gateway".to_string(),
         tokenizer_id: tokenizer.tokenizer_id().to_string(),
-        gateway_prompt_tokens: Some(
-            i64::try_from(tributary_recount::count_prompt(tokenizer, prompt_body))
-                .unwrap_or(i64::MAX),
-        ),
-        gateway_completion_tokens: Some(
-            i64::try_from(tokenizer.count(completion_text)).unwrap_or(i64::MAX),
-        ),
+        gateway_prompt_tokens: Some(i64::try_from(gateway_prompt).unwrap_or(i64::MAX)),
+        gateway_completion_tokens: Some(i64::try_from(gateway_completion).unwrap_or(i64::MAX)),
         declared_reasoning_tokens,
-    }
+    })
 }
 
 fn usage_cost(
