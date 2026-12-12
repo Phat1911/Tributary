@@ -961,16 +961,16 @@ fn reconcile_usage(
         .get("max_completion_tokens")
         .or_else(|| prompt_body.get("max_tokens"))
         .and_then(Value::as_i64);
-    let reconciled = tributary_recount::reconcile_counts(
-        outcome.prompt_tokens,
-        outcome.completion_tokens,
-        recount.gateway_prompt_tokens,
-        recount.gateway_completion_tokens,
-        recount.declared_reasoning_tokens,
+    let reconciled = tributary_recount::reconcile_counts(tributary_recount::RecountInput {
+        supplier_prompt: outcome.prompt_tokens,
+        supplier_completion: outcome.completion_tokens,
+        gateway_prompt: recount.gateway_prompt_tokens,
+        gateway_completion: recount.gateway_completion_tokens,
+        declared_reasoning: recount.declared_reasoning_tokens,
         completion_limit,
         estimate_tokens,
         success,
-    );
+    });
     outcome.prompt_tokens = reconciled.supplier_prompt_tokens;
     outcome.completion_tokens = reconciled.supplier_completion_tokens;
     recount.trusted_reasoning_tokens = reconciled.trusted_reasoning_tokens;

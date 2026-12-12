@@ -365,17 +365,29 @@ pub struct ReconciledCounts {
     pub flags: Vec<String>,
 }
 
+pub struct RecountInput {
+    pub supplier_prompt: i64,
+    pub supplier_completion: i64,
+    pub gateway_prompt: Option<i64>,
+    pub gateway_completion: Option<i64>,
+    pub declared_reasoning: Option<i64>,
+    pub completion_limit: Option<i64>,
+    pub estimate_tokens: i64,
+    pub success: bool,
+}
+
 // R18 R19 A-102 A-106 A-107 A-109
-pub fn reconcile_counts(
-    supplier_prompt: i64,
-    supplier_completion: i64,
-    gateway_prompt: Option<i64>,
-    gateway_completion: Option<i64>,
-    declared_reasoning: Option<i64>,
-    completion_limit: Option<i64>,
-    estimate_tokens: i64,
-    success: bool,
-) -> ReconciledCounts {
+pub fn reconcile_counts(input: RecountInput) -> ReconciledCounts {
+    let RecountInput {
+        supplier_prompt,
+        supplier_completion,
+        gateway_prompt,
+        gateway_completion,
+        declared_reasoning,
+        completion_limit,
+        estimate_tokens,
+        success,
+    } = input;
     const MAX_SUPPLIER_COUNT: i64 = 1_000_000_000;
     let prompt_valid = (0..=MAX_SUPPLIER_COUNT).contains(&supplier_prompt);
     let completion_valid = (0..=MAX_SUPPLIER_COUNT).contains(&supplier_completion);
