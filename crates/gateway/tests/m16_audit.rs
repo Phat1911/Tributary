@@ -683,6 +683,7 @@ async fn poc_c5_a098_an_invalid_utf8_byte_inside_a_json_string_hides_the_whole_a
 
 // A A-099: the wire format is inferred from the request's `stream` field alone; a string or integer flag that lenient upstreams honor, or an upstream that ignores the flag, puts a whole answer on the path where nothing is counted.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_a099_a_stream_flag_the_gateway_cannot_read_but_the_upstream_can_puts_the_answer_on_an_uncounted_path()
  {
     for td in test_dbs().await {
