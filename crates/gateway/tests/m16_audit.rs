@@ -1280,6 +1280,7 @@ async fn poc_c5_d_an_upstream_that_breaks_mid_body_leaks_the_bucket_estimate_and
 
 // G A-106: one absurd supplier count on a supplier-counted model is stored and priced at i64::MAX and poisons every later aggregate over the window: Postgres overflows to a 500, SQLite floats to i64::MAX and locks the key out for the day.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 19"]
 async fn poc_c5_g_one_absurd_supplier_count_is_stored_and_poisons_every_later_aggregate_of_the_window()
  {
     for td in test_dbs().await {
