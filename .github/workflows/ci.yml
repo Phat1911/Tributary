@@ -27,7 +27,7 @@ on:
     # reproduce. Drop it when the M16-C findings are fixed or accepted.
     # m16/suite-3: M16-A4 (2026-12-11), sentences 17 to 26 — the expected-red
     # doctrine GO-gate run; drop it when the second M16 round closes.
-    branches: [main, m16/suite-3]
+    branches: [main, m16/suite-3, m16/fix]
   pull_request:
 
 env:
