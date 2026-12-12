@@ -1023,6 +1023,7 @@ async fn poc_c5_c_streamed_tool_calls_collide_across_choices_and_vanish_behind_a
 
 // B A-102: declared reasoning is an unbounded payment-bearing number the payee writes; the mark changes no money and is not a flag in the summary, the row never shows the number that was trusted, and the payout follows it.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 18"]
 async fn poc_c5_b_declared_reasoning_bills_any_number_the_payee_writes_flagged_or_not_and_pays_out_on_it()
  {
     for td in test_dbs().await {
