@@ -1116,6 +1116,7 @@ async fn poc_c5_b_declared_reasoning_bills_any_number_the_payee_writes_flagged_o
 
 // D A-103: `stream:true` with a non-object `stream_options` panics the handler after both reserves; each panic pins one estimate of quota and of bucket capacity, and two panics close the pool with no upstream call.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 23"]
 async fn poc_c5_d_a_stream_options_panic_after_reserve_leaks_both_counters_and_two_panics_close_the_pool()
  {
     for td in test_dbs().await {
