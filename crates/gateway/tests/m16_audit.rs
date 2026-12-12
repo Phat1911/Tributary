@@ -892,6 +892,7 @@ async fn poc_c5_a101_reasoning_content_is_counted_streamed_and_dropped_unstreame
 
 // C A-111: streamed tool calls are keyed by the tool index alone, so two choices' calls collide (2 tokens streamed against 4 unstreamed), a float or missing index drops the call, and choices' text merges across the boundary.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_c_streamed_tool_calls_collide_across_choices_and_vanish_behind_a_float_or_missing_index()
  {
     for td in test_dbs().await {
