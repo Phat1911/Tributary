@@ -40,7 +40,7 @@ Files: `00 · Read me.txt`, then `01 · …mp4`, `02 · …mp4` in order. The re
 | # | Working title | The lesson | Real screens | Target | Status |
 |---|---|---|---|---|---|
 | 01 | Where I got stuck: the supplier counted its own tokens | Write the sentence before the code; the model that writes never audits; test against the live service, with the date | The attack test failing on the fixed program; the 38-sentence suite; the on-chain InvalidProof refusal; the M16 suite as it stood | done | Posted 2026-12-11; corrected cut (line 7 re-recorded) to swap in |
-| 02 | What three workshops changed in my project | Working is where the audit starts; the key lives with the user; not every problem needs a chain | The founder's screenshots of the three sessions, his questions visible; the D50 commit; the diagram slide; the M16 suite green on main | 2026-12-14 | Scripted (the runbook, 2026-12-11); waiting for the recording |
+| 02 | What three workshops changed in my project | Working is where the audit starts; the key lives with the user; not every problem needs a chain | The founder's screenshots of the three sessions, his questions visible; the D50 commit; the diagram slide; the M16 suite green on main | after 16 January 2027 (the founder's choice, 2026-12-12) | Scripted (the runbook, 2026-12-11); the founder records the lines after Demo Day; a reminder is set for 16 January, 18:00 |
 | 03 | The audit of the count: what the auditor found | Only if the audit finds something; the lesson is the finding and the fix | The PoC, the row in AUDIT.md, the fix green | 2026-12-22 | Conditional on Session M16-C |
 | 04 | The buyer's own key pays: building the wallet door | Payment, chain, then spendable: an order of operations is a sentence before it is code | The fifteen-sentence suite of M10 red, then green; a wallet signing a real prepayment on devnet | 2027-01-04 | Waits for M10 |
 | 05 | Trying to make the first trade between strangers | Honest either way: what was asked, who said no, who said yes, what it cost | The asks, the chat excerpts with consent, the transaction if it happens | 2027-01-12 | Waits for the asks |
@@ -48,13 +48,13 @@ Files: `00 · Read me.txt`, then `01 · …mp4`, `02 · …mp4` in order. The re
 
 ## The calendar
 
-- 11 to 14 December: swap video 01 for the corrected cut; create the Drive folder and the read-me; update the Earn entry with the sessions (6, 8 and 10 December: to be confirmed from the posts); record and post video 02.
+- 11 to 14 December: swap video 01 for the corrected cut; create the Drive folder and the read-me; update the Earn entry with the sessions (6, 8 and 10 December: to be confirmed from the posts). Video 02 is recorded after Demo Day (the founder's choice, 2026-12-12): on 16 January at 18:00 a reminder fires; assembly on the 17th.
 - 15 December: the Long Tail form closes: replace the demo link with v9 if the founder prefers it.
 - 16 to 22 December: the audit of the recount (M16-C), its fixes, video 03 if there is a finding. Long Tail results on 22 December.
 - 23 December to 4 January: M10, the wallet-only door, in doctrine-suite mode; video 04.
 - 5 to 12 January: the asks for the first trade and two multisig members; video 05.
 - 13 to 16 January: Demo Day on the 16th; video 06.
-- 17 January: the director gives the final record plan: what exists, what is missing, the last recordings.
+- 16 January (evening): video 02 recorded; the director gives the final record plan: what exists, what is missing, the last recordings.
 - 18 to 19 January: the last cut; the Drive folder complete and ordered; the Earn entry final; submitted before 23:59 on the 19th.
 
 ## Capture as you go (so no video lacks its evidence)
