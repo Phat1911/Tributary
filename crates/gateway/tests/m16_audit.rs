@@ -1437,6 +1437,7 @@ async fn poc_c5_g_prompt_text_outside_message_content_is_never_counted_and_the_u
 
 // E A-108: the row's model is whatever name the supplier writes in its answer, so a claimed foreign model is credited with a gateway count its tokenizer never made; and the registry is keyed by exact request string, so an allowed alias of a registered model is billed on the supplier's word.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 24"]
 async fn poc_c5_e_the_row_takes_the_suppliers_model_name_and_an_allowed_alias_of_a_registered_model_is_counted_by_the_supplier()
  {
     for td in test_dbs().await {
