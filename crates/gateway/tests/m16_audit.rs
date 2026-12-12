@@ -1343,6 +1343,7 @@ async fn poc_c5_g_one_absurd_supplier_count_is_stored_and_poisons_every_later_ag
 
 // G A-107: on a supplier-counted model a negative supplier count is stored and summed as-is: 110 honest tokens less one "-150" answer leave the window at -40, so a supplier can hand any key back its quota.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 19"]
 async fn poc_c5_g_a_negative_supplier_count_is_a_quota_credit_the_window_total_drops_below_zero() {
     for td in test_dbs().await {
         let mock = spawn_raw(vec![
