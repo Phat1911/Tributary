@@ -1510,6 +1510,7 @@ async fn poc_c5_e_the_row_takes_the_suppliers_model_name_and_an_allowed_alias_of
 
 // E A-110: the shipped registry document resolves only from the source checkout; copied verbatim to an installed location none of its four assets is found, so an installed binary serves no registered model without a hand-rewritten registry.
 #[test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 21"]
 fn poc_c5_e_the_shipped_registry_document_resolves_only_from_the_source_checkout() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../recount/tokenizers.toml");
     let text = std::fs::read_to_string(&source).expect("registry document");
