@@ -745,6 +745,7 @@ async fn poc_c5_a099_a_stream_flag_the_gateway_cannot_read_but_the_upstream_can_
 
 // A A-100: text a caller can read in response fields the meter never reads — legacy function_call, refusal, unstreamed reasoning_content, content parts, an audio transcript — is served and counted as zero completion tokens.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_a100_text_in_function_call_refusal_reasoning_content_parts_or_audio_is_served_and_counted_as_zero()
  {
     const TEXT: &str = "alpha beta gamma delta";
