@@ -98,6 +98,8 @@ impl AppState {
     /// Assembles state (one engine + client per process).
     pub fn new(db: Db, http: reqwest::Client, config: Config) -> anyhow::Result<Self> {
         let geo = crate::geo::build_geo_resolver(config.geoip_db_path.as_deref());
+        let recount = tributary_recount::TokenizerRegistry::open_default()?;
+        tracing::info!(tokenizer_registry = %recount.sha256(), "tokenizer registry loaded");
         Ok(Self {
             org_settings: OrgSettingsCache::default(),
             classifier_backoff: ClassifierBackoff::default(),
@@ -105,7 +107,7 @@ impl AppState {
             http,
             config: Arc::new(config),
             quota: QuotaEngine::new(),
-            recount: tributary_recount::TokenizerRegistry::open_default()?,
+            recount,
             geo,
         })
     }

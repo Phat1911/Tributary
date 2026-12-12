@@ -127,6 +127,11 @@ pub struct UsageRecount {
     pub gateway_prompt_tokens: Option<i64>,
     pub gateway_completion_tokens: Option<i64>,
     pub declared_reasoning_tokens: Option<i64>,
+    pub trusted_reasoning_tokens: Option<i64>,
+    pub supplier_model: Option<String>,
+    pub recount_flags_json: String,
+    pub billed_prompt_tokens: Option<i64>,
+    pub billed_completion_tokens: Option<i64>,
 }
 
 impl Default for UsageRecount {
@@ -137,6 +142,11 @@ impl Default for UsageRecount {
             gateway_prompt_tokens: None,
             gateway_completion_tokens: None,
             declared_reasoning_tokens: None,
+            trusted_reasoning_tokens: None,
+            supplier_model: None,
+            recount_flags_json: "[]".to_string(),
+            billed_prompt_tokens: None,
+            billed_completion_tokens: None,
         }
     }
 }
@@ -175,8 +185,10 @@ pub async fn insert_usage_event_with_recount(
          (id, ts, pool_key_id, user_id, pool_id, provider_key_id, model, \
           prompt_tokens, completion_tokens, cost_micros, latency_ms, status, \
           depositor_id, bucket_provider, bucket_model_family, count_source, tokenizer_id, \
-          gateway_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          gateway_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens, \
+          trusted_reasoning_tokens, supplier_model, recount_flags_json, \
+          billed_prompt_tokens, billed_completion_tokens) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&event.id)
@@ -199,6 +211,11 @@ pub async fn insert_usage_event_with_recount(
         .bind(recount.gateway_prompt_tokens)
         .bind(recount.gateway_completion_tokens)
         .bind(recount.declared_reasoning_tokens)
+        .bind(recount.trusted_reasoning_tokens)
+        .bind(recount.supplier_model.as_deref())
+        .bind(&recount.recount_flags_json)
+        .bind(recount.billed_prompt_tokens)
+        .bind(recount.billed_completion_tokens)
         .execute(db.pool())
         .await?;
     Ok(())
@@ -391,14 +408,16 @@ pub async fn reserve_bucket(
          WHERE subject_kind = ? AND subject_id = ? AND period = ? \
            AND window_start = ? \
            AND (? IS NULL OR reserved_tokens + ? + \
-                (SELECT CAST(COALESCE(SUM(COALESCE(gateway_prompt_tokens, prompt_tokens) + CASE WHEN gateway_completion_tokens IS NULL THEN completion_tokens WHEN declared_reasoning_tokens IS NULL THEN gateway_completion_tokens WHEN ABS(completion_tokens - (gateway_completion_tokens + declared_reasoning_tokens)) > (gateway_completion_tokens + declared_reasoning_tokens) / 50 THEN gateway_completion_tokens + declared_reasoning_tokens ELSE completion_tokens END), 0) AS BIGINT) \
+                (SELECT CAST(COALESCE(SUM({} + {}), 0) AS BIGINT) \
                  FROM usage_events \
                  WHERE {col} = quota_buckets.subject_id \
                    AND ts >= quota_buckets.window_start) <= ?) \
            AND (? IS NULL OR reserved_requests + ? + \
                 (SELECT COUNT(*) FROM usage_events \
                  WHERE {col} = quota_buckets.subject_id \
-                   AND ts >= quota_buckets.window_start) <= ?)"
+                   AND ts >= quota_buckets.window_start) <= ?)",
+        tributary_common::db::BILLED_PROMPT_TOKENS_SQL,
+        tributary_common::db::BILLED_COMPLETION_TOKENS_SQL,
     ));
     let result = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(bucket.est_tokens)

@@ -38,6 +38,9 @@ use tributary_control::ControlState;
 
 /// Builds the data-plane router over shared state.
 pub fn build_app(state: AppState) -> Router {
+    state
+        .db
+        .set_tokenizer_registry_sha256(state.recount.sha256());
     // A-019 client-IP sanitization: capture the trusted list before
     // with_state moves the AppState; raw XFF dies at this layer.
     let trusted = state.config.trusted_proxies.clone();

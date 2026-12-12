@@ -430,8 +430,10 @@ async fn usage_count(db: &Db, kind: &str, id: &str, since_ms: i64) -> sqlx::Resu
 async fn usage_tokens(db: &Db, kind: &str, id: &str, since_ms: i64) -> sqlx::Result<i64> {
     use sqlx::Row;
     let sql = db.sql(&format!(
-        "SELECT CAST(COALESCE(SUM(COALESCE(gateway_prompt_tokens, prompt_tokens) + CASE WHEN gateway_completion_tokens IS NULL THEN completion_tokens WHEN declared_reasoning_tokens IS NULL THEN gateway_completion_tokens WHEN ABS(completion_tokens - (gateway_completion_tokens + declared_reasoning_tokens)) > (gateway_completion_tokens + declared_reasoning_tokens) / 50 THEN gateway_completion_tokens + declared_reasoning_tokens ELSE completion_tokens END), 0) AS BIGINT) AS t \
+        "SELECT CAST(COALESCE(SUM({} + {}), 0) AS BIGINT) AS t \
          FROM usage_events WHERE {} = ? AND ts >= ?",
+        tributary_common::db::BILLED_PROMPT_TOKENS_SQL,
+        tributary_common::db::BILLED_COMPLETION_TOKENS_SQL,
         usage_column(kind)
     ));
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))

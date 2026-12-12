@@ -39,8 +39,8 @@ struct Admission {
     requested_model: String,
     prompt_body: Value,
     tokenizer: Option<tributary_recount::PreparedTokenizer>,
-    is_stream: bool,
     strip_injected_usage: bool,
+    estimate_tokens: i64,
     provider_key_id: String,
     /// M9 depositor mode (root pools only): the resolved bucket, the
     /// depositor whose key serves it, and the priced estimate reserved
@@ -527,14 +527,24 @@ pub async fn chat_completions(
         requested_model,
         prompt_body: request_body.clone(),
         tokenizer,
-        is_stream,
         strip_injected_usage,
+        estimate_tokens: estimate,
         provider_key_id: selected.id,
         root,
     };
 
     let status = response.status();
-    if !admission.is_stream || !status.is_success() {
+    let response_is_stream = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .split(';')
+                .next()
+                .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
+        });
+    if !status.is_success() || !response_is_stream {
         // Buffered path: non-streaming responses and upstream errors.
         buffered_response(state, auth, admission, response, started, reservation_guard).await
     } else {
@@ -737,16 +747,13 @@ async fn buffered_response(
             )));
         }
     };
-    let (outcome, completion_text, declared_reasoning_tokens) = parse_nonstream_usage(&bytes);
-    let model = outcome
-        .model
-        .clone()
-        .unwrap_or_else(|| admission.requested_model.clone());
+    let (mut outcome, completion_text, declared_reasoning_tokens) = parse_nonstream_usage(&bytes);
+    let model = admission.requested_model.clone();
     let latency_ms = started.elapsed().as_millis().min(i64::MAX as u128) as i64;
     let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(1);
     tokio::spawn(async move {
         let _ = tx.send(Ok(bytes)).await;
-        let recount = match recount_usage(
+        let mut recount = match recount_usage(
             admission.tokenizer.as_ref(),
             &admission.prompt_body,
             &completion_text,
@@ -759,7 +766,14 @@ async fn buffered_response(
                 return;
             }
         };
-        let cost_micros = usage_cost(admission.root.as_ref(), &outcome, &recount);
+        reconcile_usage(
+            &mut outcome,
+            &mut recount,
+            &admission.prompt_body,
+            admission.estimate_tokens,
+            status.is_success(),
+        );
+        let cost_micros = usage_cost(admission.root.as_ref(), &recount);
         let event = UsageEvent {
             id: db::new_id(),
             ts: db::now_ms(),
@@ -826,6 +840,7 @@ async fn streaming_response(
     let provider_key_id = admission.provider_key_id.clone();
     let requested_model = admission.requested_model;
     let prompt_body = admission.prompt_body;
+    let estimate_tokens = admission.estimate_tokens;
     let tokenizer = admission.tokenizer;
     let strip = admission.strip_injected_usage;
     // M9: the root-pool routing context rides into the task so the
@@ -851,8 +866,8 @@ async fn streaming_response(
         }
         drop(tx);
 
-        let outcome: UsageOutcome = meter.outcome();
-        let recount = match recount_usage(
+        let mut outcome: UsageOutcome = meter.outcome();
+        let mut recount = match recount_usage(
             tokenizer.as_ref(),
             &prompt_body,
             &meter.counted_completion_text(),
@@ -865,7 +880,14 @@ async fn streaming_response(
                 return;
             }
         };
-        let cost_micros = usage_cost(root.as_ref(), &outcome, &recount);
+        reconcile_usage(
+            &mut outcome,
+            &mut recount,
+            &prompt_body,
+            estimate_tokens,
+            true,
+        );
+        let cost_micros = usage_cost(root.as_ref(), &recount);
         let event = UsageEvent {
             id: db::new_id(),
             ts: db::now_ms(),
@@ -873,7 +895,7 @@ async fn streaming_response(
             user_id,
             pool_id: Some(pool_id),
             provider_key_id: Some(provider_key_id.clone()),
-            model: outcome.model.clone().unwrap_or(requested_model),
+            model: requested_model,
             prompt_tokens: outcome.prompt_tokens,
             completion_tokens: outcome.completion_tokens,
             cost_micros,
@@ -924,39 +946,55 @@ fn recount_usage(
         gateway_prompt_tokens: Some(i64::try_from(gateway_prompt).unwrap_or(i64::MAX)),
         gateway_completion_tokens: Some(i64::try_from(gateway_completion).unwrap_or(i64::MAX)),
         declared_reasoning_tokens,
+        ..db::UsageRecount::default()
     })
 }
 
-fn usage_cost(
-    root: Option<&RootRouting>,
-    outcome: &UsageOutcome,
-    recount: &db::UsageRecount,
-) -> i64 {
-    let Some(ctx) = root else {
-        return 0;
-    };
-    let prompt = recount
-        .gateway_prompt_tokens
-        .unwrap_or(outcome.prompt_tokens);
-    let completion = tributary_recount::effective_completion_tokens(
+fn reconcile_usage(
+    outcome: &mut UsageOutcome,
+    recount: &mut db::UsageRecount,
+    prompt_body: &Value,
+    estimate_tokens: i64,
+    success: bool,
+) {
+    let completion_limit = prompt_body
+        .get("max_completion_tokens")
+        .or_else(|| prompt_body.get("max_tokens"))
+        .and_then(Value::as_i64);
+    let reconciled = tributary_recount::reconcile_counts(
+        outcome.prompt_tokens,
         outcome.completion_tokens,
+        recount.gateway_prompt_tokens,
         recount.gateway_completion_tokens,
         recount.declared_reasoning_tokens,
+        completion_limit,
+        estimate_tokens,
+        success,
     );
-    let metered = crate::depositor_mode::price_tokens(prompt, completion).micros();
-    if recount.gateway_prompt_tokens.is_none()
-        && recount.gateway_completion_tokens.is_none()
-        && prompt <= 0
-        && completion <= 0
-    {
-        ctx.estimate.micros().max(metered)
-    } else {
-        metered
-    }
+    outcome.prompt_tokens = reconciled.supplier_prompt_tokens;
+    outcome.completion_tokens = reconciled.supplier_completion_tokens;
+    recount.trusted_reasoning_tokens = reconciled.trusted_reasoning_tokens;
+    recount.supplier_model = outcome.model.clone();
+    recount.recount_flags_json =
+        serde_json::to_string(&reconciled.flags).unwrap_or_else(|_| "[]".to_string());
+    recount.billed_prompt_tokens = Some(reconciled.billed_prompt_tokens);
+    recount.billed_completion_tokens = Some(reconciled.billed_completion_tokens);
+}
+
+fn usage_cost(root: Option<&RootRouting>, recount: &db::UsageRecount) -> i64 {
+    let Some(_ctx) = root else {
+        return 0;
+    };
+    crate::depositor_mode::price_tokens(
+        recount.billed_prompt_tokens.unwrap_or(0),
+        recount.billed_completion_tokens.unwrap_or(0),
+    )
+    .micros()
 }
 
 fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>) {
-    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+    let text = String::from_utf8_lossy(bytes);
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
         return (
             UsageOutcome {
                 prompt_tokens: 0,
@@ -968,33 +1006,19 @@ fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>) {
             None,
         );
     };
-    let mut completion_text = String::new();
+    let mut extractor = tributary_recount::CompletionExtractor::default();
     for choice in value
         .get("choices")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
     {
-        if let Some(content) = choice.pointer("/message/content").and_then(Value::as_str) {
-            tributary_recount::append_counted_text(&mut completion_text, content);
-        }
-        if let Some(tool_calls) = choice
-            .pointer("/message/tool_calls")
-            .and_then(Value::as_array)
-        {
-            for tool_call in tool_calls {
-                let name = tool_call
-                    .pointer("/function/name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let arguments = tool_call
-                    .pointer("/function/arguments")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                tributary_recount::append_tool_call_text(&mut completion_text, name, arguments);
-            }
+        let choice_index = choice.get("index").and_then(Value::as_i64).unwrap_or(0);
+        if let Some(message) = choice.get("message") {
+            extractor.ingest(choice_index, message);
         }
     }
+    let completion_text = extractor.text();
     let declared_reasoning_tokens = value
         .get("usage")
         .and_then(tributary_recount::declared_reasoning_tokens);

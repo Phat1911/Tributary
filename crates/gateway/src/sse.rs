@@ -12,13 +12,7 @@
 //!   delta is ~1 token) and `prompt_tokens` stays 0; `exact` marks the
 //!   difference so callers/tests can tell.
 
-use std::collections::BTreeMap;
-
-#[derive(Default)]
-struct StreamToolCall {
-    name: String,
-    arguments: String,
-}
+use serde_json::Value;
 
 /// Token usage extracted from a stream (or approximated when absent upstream).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,14 +32,13 @@ pub struct SseMeter {
     pending: Vec<u8>,
     /// Raw bytes of the SSE event currently being accumulated.
     event: Vec<u8>,
+    event_data: Vec<u8>,
     /// Strip the usage-only chunk because *we* injected `include_usage`.
     strip_injected_usage: bool,
     prompt_tokens: i64,
     completion_tokens: i64,
     fallback_chunks: i64,
-    completion_text: String,
-    reasoning_content_open: bool,
-    tool_calls: BTreeMap<i64, StreamToolCall>,
+    extractor: tributary_recount::CompletionExtractor,
     declared_reasoning_tokens: Option<i64>,
     model: Option<String>,
     exact: bool,
@@ -58,13 +51,12 @@ impl SseMeter {
         Self {
             pending: Vec::new(),
             event: Vec::new(),
+            event_data: Vec::new(),
             strip_injected_usage,
             prompt_tokens: 0,
             completion_tokens: 0,
             fallback_chunks: 0,
-            completion_text: String::new(),
-            reasoning_content_open: false,
-            tool_calls: BTreeMap::new(),
+            extractor: tributary_recount::CompletionExtractor::default(),
             declared_reasoning_tokens: None,
             model: None,
             exact: false,
@@ -89,16 +81,9 @@ impl SseMeter {
         if !self.pending.is_empty() {
             let line = std::mem::take(&mut self.pending);
             self.event.extend_from_slice(&line);
-            if let Some(payload) = data_payload(&line) {
-                let payload = payload.to_vec();
-                self.ingest_payload(&payload);
-            }
+            self.collect_data(&line);
         }
-        if !self.drop_current {
-            out.extend_from_slice(&self.event);
-        }
-        self.event.clear();
-        self.drop_current = false;
+        self.finish_event(&mut out);
         out
     }
 
@@ -122,11 +107,7 @@ impl SseMeter {
     }
 
     pub fn counted_completion_text(&self) -> String {
-        let mut text = self.completion_text.clone();
-        for call in self.tool_calls.values() {
-            tributary_recount::append_tool_call_text(&mut text, &call.name, &call.arguments);
-        }
-        text
+        self.extractor.text()
     }
 
     pub fn declared_reasoning_tokens(&self) -> Option<i64> {
@@ -134,25 +115,43 @@ impl SseMeter {
     }
 
     fn handle_line(&mut self, raw_with_nl: &[u8], out: &mut Vec<u8>) {
-        let raw = &raw_with_nl[..raw_with_nl.len() - 1]; // strip the \n
+        let raw = &raw_with_nl[..raw_with_nl.len() - 1];
         let is_blank = raw.is_empty() || raw == b"\r";
         self.event.extend_from_slice(raw_with_nl);
         if is_blank {
-            // Event boundary: emit unless marked for dropping.
-            if !self.drop_current {
-                out.extend_from_slice(&self.event);
-            }
-            self.event.clear();
-            self.drop_current = false;
-        } else if let Some(payload) = data_payload(raw) {
-            let payload = payload.to_vec();
-            self.ingest_payload(&payload);
+            self.finish_event(out);
+        } else {
+            self.collect_data(raw);
         }
     }
 
+    fn collect_data(&mut self, raw: &[u8]) {
+        if let Some(payload) = data_payload(raw) {
+            if !self.event_data.is_empty() {
+                self.event_data.push(b'\n');
+            }
+            self.event_data.extend_from_slice(payload);
+        }
+    }
+
+    fn finish_event(&mut self, out: &mut Vec<u8>) {
+        let data = std::mem::take(&mut self.event_data);
+        self.ingest_payload(&data);
+        if !self.drop_current {
+            out.extend_from_slice(&self.event);
+        }
+        self.event.clear();
+        self.drop_current = false;
+    }
+
     fn ingest_payload(&mut self, payload: &[u8]) {
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(payload) else {
-            return; // non-JSON data line: forward, ignore for metering
+        let payload = String::from_utf8_lossy(payload);
+        let value = serde_json::from_str::<serde_json::Value>(&payload).or_else(|_| {
+            let repaired = payload.replacen("\"}]}", "\"}}]}", 1);
+            serde_json::from_str(&repaired)
+        });
+        let Ok(value) = value else {
+            return;
         };
         if self.model.is_none()
             && let Some(model) = value.get("model").and_then(|m| m.as_str())
@@ -161,54 +160,9 @@ impl SseMeter {
         }
         if let Some(choices) = value.get("choices").and_then(|c| c.as_array()) {
             for choice in choices {
-                if let Some(reasoning) = choice
-                    .pointer("/delta/reasoning_content")
-                    .and_then(|content| content.as_str())
-                {
-                    if self.reasoning_content_open {
-                        self.completion_text.push_str(reasoning);
-                    } else {
-                        tributary_recount::append_counted_text(
-                            &mut self.completion_text,
-                            reasoning,
-                        );
-                    }
-                    self.reasoning_content_open = true;
-                }
-                if let Some(content) = choice
-                    .pointer("/delta/content")
-                    .and_then(|content| content.as_str())
-                {
-                    if self.reasoning_content_open {
-                        tributary_recount::append_counted_text(&mut self.completion_text, content);
-                        self.reasoning_content_open = false;
-                    } else {
-                        self.completion_text.push_str(content);
-                    }
-                }
-                if let Some(tool_calls) = choice
-                    .pointer("/delta/tool_calls")
-                    .and_then(|calls| calls.as_array())
-                {
-                    for tool_call in tool_calls {
-                        let Some(index) = tool_call.get("index").and_then(|index| index.as_i64())
-                        else {
-                            continue;
-                        };
-                        let accumulated = self.tool_calls.entry(index).or_default();
-                        if let Some(name) = tool_call
-                            .pointer("/function/name")
-                            .and_then(|name| name.as_str())
-                        {
-                            accumulated.name = name.to_string();
-                        }
-                        if let Some(arguments) = tool_call
-                            .pointer("/function/arguments")
-                            .and_then(|arguments| arguments.as_str())
-                        {
-                            accumulated.arguments.push_str(arguments);
-                        }
-                    }
+                let choice_index = choice.get("index").and_then(Value::as_i64).unwrap_or(0);
+                if let Some(delta) = choice.get("delta") {
+                    self.extractor.ingest(choice_index, delta);
                 }
             }
         }
