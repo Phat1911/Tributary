@@ -1593,6 +1593,7 @@ async fn poc_c5_f_the_recount_summary_reads_every_row_of_the_pool_on_every_call(
 
 // A A-113 (A-062 after M16): an HTTP-error answer lands a row that bills the gateway's own prompt count, so a failed call consumes the caller's token window.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 20"]
 async fn poc_c5_a_an_upstream_http_error_bills_the_gateways_prompt_count_to_the_caller() {
     for td in test_dbs().await {
         let mock = spawn_raw(vec![
