@@ -1250,6 +1250,7 @@ async fn poc_c5_d_a_panic_in_the_post_send_metering_task_leaves_the_request_free
 
 // D A-105: when the upstream breaks inside the body of an unstreamed answer the quota reservation goes back but the depositor's bucket capacity does not; the estimate stays burned with no row behind it.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 23"]
 async fn poc_c5_d_an_upstream_that_breaks_mid_body_leaks_the_bucket_estimate_and_writes_no_row() {
     for td in test_dbs().await {
         let whole = completion_for(KNOWN_MODEL, "alpha beta", 4, 2);
