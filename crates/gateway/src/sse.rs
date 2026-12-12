@@ -146,11 +146,7 @@ impl SseMeter {
 
     fn ingest_payload(&mut self, payload: &[u8]) {
         let payload = String::from_utf8_lossy(payload);
-        let value = serde_json::from_str::<serde_json::Value>(&payload).or_else(|_| {
-            let repaired = payload.replacen("\"}]}", "\"}}]}", 1);
-            serde_json::from_str(&repaired)
-        });
-        let Ok(value) = value else {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload) else {
             return;
         };
         if self.model.is_none()
