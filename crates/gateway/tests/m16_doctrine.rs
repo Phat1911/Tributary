@@ -2246,7 +2246,7 @@ async fn every_text_field_the_caller_can_read_is_counted_on_both_paths_by_one_ex
         streamed_invalid.push(0xFF);
         streamed_invalid.extend_from_slice(
             format!(
-                " gamma delta\"}}]}}\n\n{}{}",
+                " gamma delta\"}}]}}}}\n\n{}{}",
                 raw_usage_chunk(4, 4),
                 "data: [DONE]\n\n"
             )
