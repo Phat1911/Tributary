@@ -1386,6 +1386,7 @@ async fn poc_c5_g_a_negative_supplier_count_is_a_quota_credit_the_window_total_d
 
 // G A-109: `tools`, `name` and image parts are request text the supplier tokenizes and the gateway does not; a 1,200-token prompt is billed as 8 with no flag anywhere, so the check is one-sided in the buyer's favour.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 17"]
 async fn poc_c5_g_prompt_text_outside_message_content_is_never_counted_and_the_undercount_carries_no_flag()
  {
     for td in test_dbs().await {
