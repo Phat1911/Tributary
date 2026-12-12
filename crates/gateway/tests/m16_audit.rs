@@ -628,6 +628,7 @@ async fn poc_c5_a097_an_sse_event_split_over_two_data_lines_is_served_and_counte
 
 // A A-098: one invalid UTF-8 byte inside a JSON string hides the whole chunk from the meter but not from a lenient client decoder; streamed and unstreamed answers are both served and counted as zero completion tokens.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_a098_an_invalid_utf8_byte_inside_a_json_string_hides_the_whole_answer_from_the_count()
  {
     for td in test_dbs().await {
