@@ -828,6 +828,7 @@ async fn poc_c5_a100_text_in_function_call_refusal_reasoning_content_parts_or_au
 
 // A A-101 sentence 8: the same visible answer with reasoning_content counts 6 streamed and 2 unstreamed; the unstreamed leg flags an honest supplier and bills the lower number.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_a101_reasoning_content_is_counted_streamed_and_dropped_unstreamed_so_two_copies_of_one_answer_disagree()
  {
     for td in test_dbs().await {
