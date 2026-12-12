@@ -846,6 +846,9 @@ pub struct UsageEventPublic {
     pub supplier_completion_tokens: i64,
     pub gateway_prompt_tokens: Option<i64>,
     pub gateway_completion_tokens: Option<i64>,
+    pub declared_reasoning_tokens: Option<i64>,
+    pub trusted_reasoning_tokens: Option<i64>,
+    pub supplier_model: Option<String>,
     pub count_source: String,
     pub tokenizer_id: String,
     pub recount_flags: Vec<String>,
@@ -875,7 +878,9 @@ pub async fn usage_events(
         "SELECT e.id, e.ts, e.pool_id, p.name AS pool_name, e.pool_key_id, k.key_prefix, \
           e.user_id, e.model, e.prompt_tokens, e.completion_tokens, e.cost_micros, \
           e.latency_ms, e.status, e.gateway_prompt_tokens, e.gateway_completion_tokens, \
-          e.count_source, e.tokenizer_id, e.declared_reasoning_tokens \
+          e.count_source, e.tokenizer_id, e.declared_reasoning_tokens, \
+          e.trusted_reasoning_tokens, e.supplier_model, e.recount_flags_json, \
+          e.billed_prompt_tokens, e.billed_completion_tokens \
          FROM usage_events e \
          JOIN pool_keys k ON e.pool_key_id = k.id \
          LEFT JOIN pools p ON e.pool_id = p.id",
@@ -912,6 +917,19 @@ pub async fn usage_events(
             let gateway_prompt_tokens: Option<i64> = row.get("gateway_prompt_tokens");
             let gateway_completion_tokens: Option<i64> = row.get("gateway_completion_tokens");
             let declared_reasoning_tokens: Option<i64> = row.get("declared_reasoning_tokens");
+            let trusted_reasoning_tokens: Option<i64> = row.get("trusted_reasoning_tokens");
+            let billed_prompt_tokens: Option<i64> = row.get("billed_prompt_tokens");
+            let billed_completion_tokens: Option<i64> = row.get("billed_completion_tokens");
+            let flags_json: Option<String> = row.get("recount_flags_json");
+            let legacy_flags = || {
+                tributary_recount::recount_flags_with_reasoning(
+                    supplier_prompt_tokens,
+                    supplier_completion_tokens,
+                    gateway_prompt_tokens,
+                    gateway_completion_tokens,
+                    trusted_reasoning_tokens.or(declared_reasoning_tokens),
+                )
+            };
             UsageEventPublic {
                 id: row.get("id"),
                 ts: row.get("ts"),
@@ -921,25 +939,27 @@ pub async fn usage_events(
                 key_prefix: row.get("key_prefix"),
                 user_id: row.get("user_id"),
                 model: row.get("model"),
-                prompt_tokens: gateway_prompt_tokens.unwrap_or(supplier_prompt_tokens),
-                completion_tokens: tributary_recount::effective_completion_tokens(
-                    supplier_completion_tokens,
-                    gateway_completion_tokens,
-                    declared_reasoning_tokens,
-                ),
+                prompt_tokens: billed_prompt_tokens
+                    .unwrap_or_else(|| gateway_prompt_tokens.unwrap_or(supplier_prompt_tokens)),
+                completion_tokens: billed_completion_tokens.unwrap_or_else(|| {
+                    tributary_recount::effective_completion_tokens(
+                        supplier_completion_tokens,
+                        gateway_completion_tokens,
+                        trusted_reasoning_tokens.or(declared_reasoning_tokens),
+                    )
+                }),
                 supplier_prompt_tokens,
                 supplier_completion_tokens,
                 gateway_prompt_tokens,
                 gateway_completion_tokens,
+                declared_reasoning_tokens,
+                trusted_reasoning_tokens,
+                supplier_model: row.get("supplier_model"),
                 count_source: row.get("count_source"),
                 tokenizer_id: row.get("tokenizer_id"),
-                recount_flags: tributary_recount::recount_flags_with_reasoning(
-                    supplier_prompt_tokens,
-                    supplier_completion_tokens,
-                    gateway_prompt_tokens,
-                    gateway_completion_tokens,
-                    declared_reasoning_tokens,
-                ),
+                recount_flags: flags_json
+                    .and_then(|json| serde_json::from_str(&json).ok())
+                    .unwrap_or_else(legacy_flags),
                 cost_micros: row.get("cost_micros"),
                 latency_ms: row.get("latency_ms"),
                 status: row.get("status"),
@@ -967,10 +987,12 @@ pub async fn usage_daily(
     filter: &UsageFilter<'_>,
     since_ms: i64,
 ) -> sqlx::Result<Vec<DailyUsage>> {
-    let mut sql = String::from(
+    let mut sql = format!(
         "SELECT CAST(ts / 86400000 AS BIGINT) AS day_idx, COUNT(*) AS requests, \
-          CAST(COALESCE(SUM(COALESCE(gateway_prompt_tokens, prompt_tokens) + CASE WHEN gateway_completion_tokens IS NULL THEN completion_tokens WHEN declared_reasoning_tokens IS NULL THEN gateway_completion_tokens WHEN ABS(completion_tokens - (gateway_completion_tokens + declared_reasoning_tokens)) > (gateway_completion_tokens + declared_reasoning_tokens) / 50 THEN gateway_completion_tokens + declared_reasoning_tokens ELSE completion_tokens END), 0) AS BIGINT) AS tokens \
+          CAST(COALESCE(SUM({} + {}), 0) AS BIGINT) AS tokens \
          FROM usage_events",
+        tributary_common::db::BILLED_PROMPT_TOKENS_SQL,
+        tributary_common::db::BILLED_COMPLETION_TOKENS_SQL,
     );
     let mut clauses: Vec<&'static str> = Vec::new();
     if filter.pool_id.is_some() {
@@ -1021,11 +1043,13 @@ pub struct RecountSummaryRow {
 pub async fn recount_summary(db: &Db, pool_id: &str) -> sqlx::Result<Vec<RecountSummaryRow>> {
     let sql = db.sql(
         "SELECT pool_key_id, model, prompt_tokens, completion_tokens, \
-          gateway_prompt_tokens, gateway_completion_tokens, count_source, declared_reasoning_tokens \
-         FROM usage_events WHERE pool_id = ?",
+          gateway_prompt_tokens, gateway_completion_tokens, count_source, declared_reasoning_tokens, \
+          trusted_reasoning_tokens, recount_flags_json \
+         FROM usage_events WHERE pool_id = ? AND ts >= ?",
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(pool_id)
+        .bind(tributary_common::db::now_ms() - 30 * 86_400_000)
         .fetch_all(db.pool())
         .await?;
     let mut groups = std::collections::HashMap::new();
@@ -1037,16 +1061,22 @@ pub async fn recount_summary(db: &Db, pool_id: &str) -> sqlx::Result<Vec<Recount
         let gateway_prompt = row.get("gateway_prompt_tokens");
         let gateway_completion = row.get("gateway_completion_tokens");
         let declared_reasoning = row.get("declared_reasoning_tokens");
+        let trusted_reasoning: Option<i64> = row.get("trusted_reasoning_tokens");
         let count_source: String = row.get("count_source");
-        let flagged = tributary_recount::recount_flags_with_reasoning(
-            supplier_prompt,
-            supplier_completion,
-            gateway_prompt,
-            gateway_completion,
-            declared_reasoning,
-        )
-        .iter()
-        .any(|flag| flag != "reasoning_declared");
+        let stored_flags: Option<String> = row.get("recount_flags_json");
+        let flagged = stored_flags
+            .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+            .map(|flags| !flags.is_empty())
+            .unwrap_or_else(|| {
+                !tributary_recount::recount_flags_with_reasoning(
+                    supplier_prompt,
+                    supplier_completion,
+                    gateway_prompt,
+                    gateway_completion,
+                    trusted_reasoning.or(declared_reasoning),
+                )
+                .is_empty()
+            });
         let summary = groups
             .entry((pool_key_id.clone(), model.clone()))
             .or_insert_with(|| RecountSummaryRow {
@@ -1161,8 +1191,10 @@ fn usage_column(kind: &str) -> &'static str {
 /// where SUM promotes to NUMERIC — the M2 lesson, recorded in PLAN).
 async fn tokens_used_since(db: &Db, kind: &str, id: &str, since_ms: i64) -> sqlx::Result<i64> {
     let sql = db.sql(&format!(
-        "SELECT CAST(COALESCE(SUM(COALESCE(gateway_prompt_tokens, prompt_tokens) + CASE WHEN gateway_completion_tokens IS NULL THEN completion_tokens WHEN declared_reasoning_tokens IS NULL THEN gateway_completion_tokens WHEN ABS(completion_tokens - (gateway_completion_tokens + declared_reasoning_tokens)) > (gateway_completion_tokens + declared_reasoning_tokens) / 50 THEN gateway_completion_tokens + declared_reasoning_tokens ELSE completion_tokens END), 0) AS BIGINT) AS t \
+        "SELECT CAST(COALESCE(SUM({} + {}), 0) AS BIGINT) AS t \
          FROM usage_events WHERE {} = ? AND ts >= ?",
+        tributary_common::db::BILLED_PROMPT_TOKENS_SQL,
+        tributary_common::db::BILLED_COMPLETION_TOKENS_SQL,
         usage_column(kind)
     ));
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))

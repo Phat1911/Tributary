@@ -134,6 +134,8 @@ pub struct SettleResponse {
     pub fee_micros: i64,
     pub undistributed_micros: i64,
     pub payouts: Vec<SettlePayout>,
+    #[serde(default)]
+    pub tokenizer_registry_sha256: String,
 }
 
 /// One payout row: depositor × bucket × amount (M11 Merkle leaves).
@@ -504,6 +506,7 @@ pub async fn settle_pool(
                 amount_micros: p.amount.micros(),
             })
             .collect(),
+        tokenizer_registry_sha256: state.db.tokenizer_registry_sha256(),
     };
     let response_json =
         serde_json::to_string(&response).map_err(|e| ControlError::Internal(e.into()))?;

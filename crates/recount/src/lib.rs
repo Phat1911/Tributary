@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::{Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 pub const DEFAULT_COMPLETION_MISMATCH_TOLERANCE_PERCENT: i64 = 2;
 
 pub trait Tokenizer: Send + Sync {
-    fn count(&self, text: &str) -> u64;
+    fn try_count(&self, text: &str) -> Result<u64, TokenizerError>;
 }
 
 pub struct HuggingFaceTokenizer {
@@ -27,12 +27,12 @@ impl HuggingFaceTokenizer {
 }
 
 impl Tokenizer for HuggingFaceTokenizer {
-    fn count(&self, text: &str) -> u64 {
+    fn try_count(&self, text: &str) -> Result<u64, TokenizerError> {
         let encoding = self
             .inner
             .encode(text, false)
-            .expect("verified tokenizer failed to encode text");
-        u64::try_from(encoding.get_ids().len()).unwrap_or(u64::MAX)
+            .map_err(|err| TokenizerError(format!("tokenizer encode failed: {err}")))?;
+        Ok(u64::try_from(encoding.get_ids().len()).unwrap_or(u64::MAX))
     }
 }
 
@@ -69,6 +69,7 @@ struct RegisteredModel {
 
 struct RegistryInner {
     models: HashMap<String, RegisteredModel>,
+    sha256: String,
 }
 
 #[derive(Clone)]
@@ -104,7 +105,10 @@ impl TokenizerRegistry {
             }
         }
         Ok(Self {
-            inner: Arc::new(RegistryInner { models }),
+            inner: Arc::new(RegistryInner {
+                models,
+                sha256: format!("{:x}", Sha256::digest(text.as_bytes())),
+            }),
         })
     }
 
@@ -116,6 +120,10 @@ impl TokenizerRegistry {
             include_str!("../tokenizers.toml"),
             Path::new(env!("CARGO_MANIFEST_DIR")),
         )
+    }
+
+    pub fn sha256(&self) -> &str {
+        &self.inner.sha256
     }
 
     pub fn prepare(&self, model_id: &str) -> Result<Option<PreparedTokenizer>, TokenizerError> {
@@ -160,26 +168,152 @@ impl PreparedTokenizer {
         &self.tokenizer_id
     }
 
+    pub fn try_count(&self, text: &str) -> Result<u64, TokenizerError> {
+        self.tokenizer.try_count(text)
+    }
+
     pub fn count(&self, text: &str) -> u64 {
-        self.tokenizer.count(text)
+        self.try_count(text)
+            .expect("verified tokenizer failed to encode text")
     }
 }
 
-pub fn count_prompt(tokenizer: &PreparedTokenizer, body: &Value) -> u64 {
+pub fn try_count_prompt(
+    tokenizer: &PreparedTokenizer,
+    body: &Value,
+) -> Result<u64, TokenizerError> {
     body.get("messages")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|message| match message.get("content") {
-            Some(Value::String(text)) => tokenizer.count(text),
-            Some(Value::Array(parts)) => parts
-                .iter()
-                .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .fold(0_u64, |sum, text| sum.saturating_add(tokenizer.count(text))),
-            _ => 0,
+        .try_fold(0_u64, |total, message| {
+            let count = match message.get("content") {
+                Some(Value::String(text)) => tokenizer.try_count(text)?,
+                Some(Value::Array(parts)) => parts
+                    .iter()
+                    .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+                    .filter_map(|part| part.get("text").and_then(Value::as_str))
+                    .try_fold(0_u64, |sum, text| {
+                        Ok(sum.saturating_add(tokenizer.try_count(text)?))
+                    })?,
+                _ => 0,
+            };
+            Ok(total.saturating_add(count))
         })
-        .fold(0_u64, |sum, count| sum.saturating_add(count))
+}
+
+#[derive(Default)]
+struct ChoiceText {
+    text: String,
+    open_field: Option<&'static str>,
+}
+
+#[derive(Default)]
+struct CallText {
+    name: String,
+    arguments: String,
+}
+
+// A-097 A-098 A-100 A-101 A-111
+#[derive(Default)]
+pub struct CompletionExtractor {
+    choices: BTreeMap<i64, ChoiceText>,
+    calls: BTreeMap<(i64, i64), CallText>,
+}
+
+impl CompletionExtractor {
+    pub fn ingest(&mut self, choice_index: i64, message: &Value) {
+        if let Some(content) = message.get("content") {
+            match content {
+                Value::String(text) => self.append(choice_index, "content", text),
+                Value::Array(parts) => {
+                    for part in parts
+                        .iter()
+                        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+                        .filter_map(|part| part.get("text").and_then(Value::as_str))
+                    {
+                        let choice = self.choices.entry(choice_index).or_default();
+                        append_counted_text(&mut choice.text, part);
+                        choice.open_field = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (field, value) in [
+            ("reasoning_content", message.get("reasoning_content")),
+            ("refusal", message.get("refusal")),
+            ("audio_transcript", message.pointer("/audio/transcript")),
+        ] {
+            if let Some(text) = value.and_then(Value::as_str) {
+                self.append(choice_index, field, text);
+            }
+        }
+        if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
+            for (position, call) in calls.iter().enumerate() {
+                let index = call_index(call.get("index")).unwrap_or(position as i64);
+                self.ingest_call(choice_index, index, call);
+            }
+        }
+        if let Some(call) = message.get("function_call") {
+            self.ingest_call(choice_index, -1, call);
+        }
+    }
+
+    pub fn text(&self) -> String {
+        let mut text = String::new();
+        for choice in self.choices.values() {
+            append_counted_text(&mut text, &choice.text);
+        }
+        for call in self.calls.values() {
+            append_tool_call_text(&mut text, &call.name, &call.arguments);
+        }
+        text
+    }
+
+    fn append(&mut self, choice_index: i64, field: &'static str, fragment: &str) {
+        let fragment = fragment.replace('\u{fffd}', "");
+        let choice = self.choices.entry(choice_index).or_default();
+        if choice.open_field == Some(field) {
+            choice.text.push_str(&fragment);
+        } else {
+            append_counted_text(&mut choice.text, &fragment);
+        }
+        choice.open_field = Some(field);
+    }
+
+    fn ingest_call(&mut self, choice_index: i64, index: i64, call: &Value) {
+        let accumulated = self.calls.entry((choice_index, index)).or_default();
+        if let Some(name) = call
+            .pointer("/function/name")
+            .or_else(|| call.get("name"))
+            .and_then(Value::as_str)
+        {
+            accumulated.name = name.to_string();
+        }
+        if let Some(arguments) = call
+            .pointer("/function/arguments")
+            .or_else(|| call.get("arguments"))
+            .and_then(Value::as_str)
+        {
+            accumulated.arguments.push_str(arguments);
+        }
+    }
+}
+
+fn call_index(index: Option<&Value>) -> Option<i64> {
+    match index {
+        Some(Value::Number(number)) => number.as_i64().or_else(|| {
+            number.as_f64().and_then(|index| {
+                (index.is_finite()
+                    && index.fract() == 0.0
+                    && index >= i64::MIN as f64
+                    && index <= i64::MAX as f64)
+                    .then_some(index as i64)
+            })
+        }),
+        _ => None,
+    }
 }
 
 pub fn completion_is_outside_tolerance(gateway: i64, supplier: i64) -> bool {
@@ -204,7 +338,6 @@ pub fn declared_reasoning_tokens(usage: &Value) -> Option<i64> {
     usage
         .pointer("/completion_tokens_details/reasoning_tokens")
         .and_then(Value::as_i64)
-        .map(|tokens| tokens.max(0))
 }
 
 pub fn effective_completion_tokens(
@@ -220,6 +353,123 @@ pub fn effective_completion_tokens(
         supplier
     } else {
         expected
+    }
+}
+
+pub struct ReconciledCounts {
+    pub supplier_prompt_tokens: i64,
+    pub supplier_completion_tokens: i64,
+    pub trusted_reasoning_tokens: Option<i64>,
+    pub billed_prompt_tokens: i64,
+    pub billed_completion_tokens: i64,
+    pub flags: Vec<String>,
+}
+
+pub struct RecountInput {
+    pub supplier_prompt: i64,
+    pub supplier_completion: i64,
+    pub gateway_prompt: Option<i64>,
+    pub gateway_completion: Option<i64>,
+    pub declared_reasoning: Option<i64>,
+    pub completion_limit: Option<i64>,
+    pub estimate_tokens: i64,
+    pub success: bool,
+}
+
+// R18 R19 A-102 A-106 A-107 A-109
+pub fn reconcile_counts(input: RecountInput) -> ReconciledCounts {
+    let RecountInput {
+        supplier_prompt,
+        supplier_completion,
+        gateway_prompt,
+        gateway_completion,
+        declared_reasoning,
+        completion_limit,
+        estimate_tokens,
+        success,
+    } = input;
+    const MAX_SUPPLIER_COUNT: i64 = 1_000_000_000;
+    let prompt_valid = (0..=MAX_SUPPLIER_COUNT).contains(&supplier_prompt);
+    let completion_valid = (0..=MAX_SUPPLIER_COUNT).contains(&supplier_completion);
+    let supplier_prompt = if prompt_valid { supplier_prompt } else { 0 };
+    let supplier_completion = if completion_valid {
+        supplier_completion
+    } else {
+        0
+    };
+    let visible = gateway_completion.unwrap_or(0);
+    let reasoning_bound = match completion_limit {
+        Some(limit) => limit.max(0).saturating_sub(visible.max(0)),
+        None => 4_096,
+    };
+    let trusted_reasoning = declared_reasoning.map(|declared| declared.clamp(0, reasoning_bound));
+    let mut billed_prompt =
+        gateway_prompt.map_or(supplier_prompt, |gateway| supplier_prompt.max(gateway));
+    let mut billed_completion = match gateway_completion {
+        Some(gateway) => {
+            effective_completion_tokens(supplier_completion, Some(gateway), trusted_reasoning)
+        }
+        None => supplier_completion,
+    };
+    if gateway_prompt.is_none() && gateway_completion.is_none() {
+        match (prompt_valid, completion_valid) {
+            (false, false) => {
+                billed_prompt = 0;
+                billed_completion = estimate_tokens.max(0);
+            }
+            (false, true) => {
+                billed_prompt = estimate_tokens.max(0).saturating_sub(billed_completion);
+            }
+            (true, false) => {
+                billed_completion = estimate_tokens.max(0).saturating_sub(billed_prompt);
+            }
+            (true, true) => {}
+        }
+    }
+    let mut flags = Vec::new();
+    if !prompt_valid {
+        flags.push("supplier_prompt_invalid".to_string());
+    }
+    if !completion_valid {
+        flags.push("supplier_completion_invalid".to_string());
+    }
+    if gateway_prompt.is_some_and(|gateway| supplier_prompt < gateway) {
+        flags.push("supplier_prompt_undercount".to_string());
+    }
+    let expected =
+        gateway_completion.map(|gateway| gateway.saturating_add(trusted_reasoning.unwrap_or(0)));
+    if expected
+        .is_some_and(|expected| completion_is_outside_tolerance(expected, supplier_completion))
+    {
+        flags.push("supplier_completion_mismatch".to_string());
+    }
+    if declared_reasoning.is_some() {
+        flags.push("reasoning_declared".to_string());
+    }
+    if declared_reasoning
+        .zip(trusted_reasoning)
+        .is_some_and(|(declared, trusted)| declared > trusted)
+    {
+        flags.push("reasoning_declared_over_limit".to_string());
+    }
+    if success
+        && gateway_prompt.is_none()
+        && gateway_completion.is_none()
+        && billed_prompt.saturating_add(billed_completion) == 0
+    {
+        billed_completion = estimate_tokens.max(0);
+    }
+    if !success {
+        billed_prompt = 0;
+        billed_completion = 0;
+    }
+    ReconciledCounts {
+        supplier_prompt_tokens: supplier_prompt,
+        supplier_completion_tokens: supplier_completion,
+        trusted_reasoning_tokens: trusted_reasoning,
+        billed_prompt_tokens: billed_prompt,
+        billed_completion_tokens: billed_completion,
+        flags,
     }
 }
 

@@ -595,6 +595,7 @@ async fn normal_balance(ledger: &SqlLedger, code: AccountCode, owner: &str) -> i
 
 // A A-097: an SSE event whose JSON is split over two `data:` lines is one chunk to every standard decoder; the meter parses each line alone, so text and usage are served, the completion counts as zero, and the row blames the supplier for the prompt.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_a097_an_sse_event_split_over_two_data_lines_is_served_and_counted_as_zero_completion_tokens()
  {
     for td in test_dbs().await {
@@ -627,6 +628,7 @@ async fn poc_c5_a097_an_sse_event_split_over_two_data_lines_is_served_and_counte
 
 // A A-098: one invalid UTF-8 byte inside a JSON string hides the whole chunk from the meter but not from a lenient client decoder; streamed and unstreamed answers are both served and counted as zero completion tokens.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_a098_an_invalid_utf8_byte_inside_a_json_string_hides_the_whole_answer_from_the_count()
  {
     for td in test_dbs().await {
@@ -681,6 +683,7 @@ async fn poc_c5_a098_an_invalid_utf8_byte_inside_a_json_string_hides_the_whole_a
 
 // A A-099: the wire format is inferred from the request's `stream` field alone; a string or integer flag that lenient upstreams honor, or an upstream that ignores the flag, puts a whole answer on the path where nothing is counted.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_a099_a_stream_flag_the_gateway_cannot_read_but_the_upstream_can_puts_the_answer_on_an_uncounted_path()
  {
     for td in test_dbs().await {
@@ -742,6 +745,7 @@ async fn poc_c5_a099_a_stream_flag_the_gateway_cannot_read_but_the_upstream_can_
 
 // A A-100: text a caller can read in response fields the meter never reads — legacy function_call, refusal, unstreamed reasoning_content, content parts, an audio transcript — is served and counted as zero completion tokens.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_a100_text_in_function_call_refusal_reasoning_content_parts_or_audio_is_served_and_counted_as_zero()
  {
     const TEXT: &str = "alpha beta gamma delta";
@@ -824,6 +828,7 @@ async fn poc_c5_a100_text_in_function_call_refusal_reasoning_content_parts_or_au
 
 // A A-101 sentence 8: the same visible answer with reasoning_content counts 6 streamed and 2 unstreamed; the unstreamed leg flags an honest supplier and bills the lower number.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_a101_reasoning_content_is_counted_streamed_and_dropped_unstreamed_so_two_copies_of_one_answer_disagree()
  {
     for td in test_dbs().await {
@@ -887,6 +892,7 @@ async fn poc_c5_a101_reasoning_content_is_counted_streamed_and_dropped_unstreame
 
 // C A-111: streamed tool calls are keyed by the tool index alone, so two choices' calls collide (2 tokens streamed against 4 unstreamed), a float or missing index drops the call, and choices' text merges across the boundary.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_c_streamed_tool_calls_collide_across_choices_and_vanish_behind_a_float_or_missing_index()
  {
     for td in test_dbs().await {
@@ -1017,6 +1023,7 @@ async fn poc_c5_c_streamed_tool_calls_collide_across_choices_and_vanish_behind_a
 
 // B A-102: declared reasoning is an unbounded payment-bearing number the payee writes; the mark changes no money and is not a flag in the summary, the row never shows the number that was trusted, and the payout follows it.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 18"]
 async fn poc_c5_b_declared_reasoning_bills_any_number_the_payee_writes_flagged_or_not_and_pays_out_on_it()
  {
     for td in test_dbs().await {
@@ -1109,6 +1116,7 @@ async fn poc_c5_b_declared_reasoning_bills_any_number_the_payee_writes_flagged_o
 
 // D A-103: `stream:true` with a non-object `stream_options` panics the handler after both reserves; each panic pins one estimate of quota and of bucket capacity, and two panics close the pool with no upstream call.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 23"]
 async fn poc_c5_d_a_stream_options_panic_after_reserve_leaks_both_counters_and_two_panics_close_the_pool()
  {
     for td in test_dbs().await {
@@ -1173,6 +1181,7 @@ async fn poc_c5_d_a_stream_options_panic_after_reserve_leaks_both_counters_and_t
 
 // D A-104: a registered tokenizer that loads but cannot encode the caller's text panics the post-send metering task; the answer is delivered, no row lands, and the quota reservation and the bucket capacity stay taken for good.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 23"]
 async fn poc_c5_d_a_panic_in_the_post_send_metering_task_leaves_the_request_free_and_leaks_the_reservation_and_the_bucket()
  {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1241,6 +1250,7 @@ async fn poc_c5_d_a_panic_in_the_post_send_metering_task_leaves_the_request_free
 
 // D A-105: when the upstream breaks inside the body of an unstreamed answer the quota reservation goes back but the depositor's bucket capacity does not; the estimate stays burned with no row behind it.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 23"]
 async fn poc_c5_d_an_upstream_that_breaks_mid_body_leaks_the_bucket_estimate_and_writes_no_row() {
     for td in test_dbs().await {
         let whole = completion_for(KNOWN_MODEL, "alpha beta", 4, 2);
@@ -1270,6 +1280,7 @@ async fn poc_c5_d_an_upstream_that_breaks_mid_body_leaks_the_bucket_estimate_and
 
 // G A-106: one absurd supplier count on a supplier-counted model is stored and priced at i64::MAX and poisons every later aggregate over the window: Postgres overflows to a 500, SQLite floats to i64::MAX and locks the key out for the day.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 19"]
 async fn poc_c5_g_one_absurd_supplier_count_is_stored_and_poisons_every_later_aggregate_of_the_window()
  {
     for td in test_dbs().await {
@@ -1332,6 +1343,7 @@ async fn poc_c5_g_one_absurd_supplier_count_is_stored_and_poisons_every_later_ag
 
 // G A-107: on a supplier-counted model a negative supplier count is stored and summed as-is: 110 honest tokens less one "-150" answer leave the window at -40, so a supplier can hand any key back its quota.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 19"]
 async fn poc_c5_g_a_negative_supplier_count_is_a_quota_credit_the_window_total_drops_below_zero() {
     for td in test_dbs().await {
         let mock = spawn_raw(vec![
@@ -1374,6 +1386,7 @@ async fn poc_c5_g_a_negative_supplier_count_is_a_quota_credit_the_window_total_d
 
 // G A-109: `tools`, `name` and image parts are request text the supplier tokenizes and the gateway does not; a 1,200-token prompt is billed as 8 with no flag anywhere, so the check is one-sided in the buyer's favour.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 17"]
 async fn poc_c5_g_prompt_text_outside_message_content_is_never_counted_and_the_undercount_carries_no_flag()
  {
     for td in test_dbs().await {
@@ -1424,6 +1437,7 @@ async fn poc_c5_g_prompt_text_outside_message_content_is_never_counted_and_the_u
 
 // E A-108: the row's model is whatever name the supplier writes in its answer, so a claimed foreign model is credited with a gateway count its tokenizer never made; and the registry is keyed by exact request string, so an allowed alias of a registered model is billed on the supplier's word.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 24"]
 async fn poc_c5_e_the_row_takes_the_suppliers_model_name_and_an_allowed_alias_of_a_registered_model_is_counted_by_the_supplier()
  {
     for td in test_dbs().await {
@@ -1496,6 +1510,7 @@ async fn poc_c5_e_the_row_takes_the_suppliers_model_name_and_an_allowed_alias_of
 
 // E A-110: the shipped registry document resolves only from the source checkout; copied verbatim to an installed location none of its four assets is found, so an installed binary serves no registered model without a hand-rewritten registry.
 #[test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 21"]
 fn poc_c5_e_the_shipped_registry_document_resolves_only_from_the_source_checkout() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../recount/tokenizers.toml");
     let text = std::fs::read_to_string(&source).expect("registry document");
@@ -1578,6 +1593,7 @@ async fn poc_c5_f_the_recount_summary_reads_every_row_of_the_pool_on_every_call(
 
 // A A-113 (A-062 after M16): an HTTP-error answer lands a row that bills the gateway's own prompt count, so a failed call consumes the caller's token window.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 20"]
 async fn poc_c5_a_an_upstream_http_error_bills_the_gateways_prompt_count_to_the_caller() {
     for td in test_dbs().await {
         let mock = spawn_raw(vec![
