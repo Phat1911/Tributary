@@ -1181,6 +1181,7 @@ async fn poc_c5_d_a_stream_options_panic_after_reserve_leaks_both_counters_and_t
 
 // D A-104: a registered tokenizer that loads but cannot encode the caller's text panics the post-send metering task; the answer is delivered, no row lands, and the quota reservation and the bucket capacity stay taken for good.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 23"]
 async fn poc_c5_d_a_panic_in_the_post_send_metering_task_leaves_the_request_free_and_leaks_the_reservation_and_the_bucket()
  {
     let dir = tempfile::tempdir().expect("tempdir");
