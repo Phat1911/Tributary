@@ -500,11 +500,12 @@ Stated limits, as of this writing:
 - **The program is on devnet only.** It has no on-chain `security.txt` and
   no verified build yet.
 - **The challenge window is a fixed 100-slot constant,** sized for a demo.
-- **Only models with a registered tokenizer are recounted;** other rows keep the supplier's counts and say `tokenizer_id=none`.
-  **The prompt check is one-sided:** only a supplier prompt count below the gateway's content-only count is flagged.
-  **The prompt count is content-only:** roles, chat templates, image parts and provider-side hidden tokens add nothing.
-  **Tool calls are counted as returned:** each function name, one space and its exact arguments string; multiple calls join with one space.
-  **Reasoning the caller never saw is taken on the supplier's word and marked `reasoning_declared`:** the gateway compares and bills visible tokens plus the declared count, but does not claim to have seen those tokens.
+- **Only models with a registered tokenizer are recounted;** other rows say `tokenizer_id=none`.
+  **The gateway's content-only prompt count is a floor, not a replacement:** a higher supplier count remains the billed count, including tools, roles, chat templates and image tokens the gateway does not count; a lower count is flagged and raised to the floor.
+  **Every readable answer field uses one extractor on buffered and streamed paths:** string and text-part content, tool and legacy function calls, refusals, shown reasoning and audio transcripts. Streamed calls are assembled by choice and tool index; SSE `data:` lines are joined and invalid UTF-8 is decoded lossily.
+  **Reasoning the caller never saw is bounded trust, not observation:** the raw declaration and the amount trusted are on the row. Trust is capped at the caller's completion limit minus visible tokens, or 4,096 without a limit; excess is cut and flagged, and declared rows count in the flag summary.
+  **Negative or above-one-billion supplier counts are refused as evidence:** they become zero plus an invalid-count flag, and billing falls back to the gateway count or reserve estimate so they cannot poison an aggregate.
+  **An upstream HTTP-error answer burns nothing:** its row keeps the status with zero billed tokens and zero cost. Both quota and bucket reservations release on errors, cancellation, panics and tokenizer failures. The shipped image carries the registry and its hash-pinned tokenizer assets, verifies them at build, and logs the registry hash at startup and with each settled root.
 
 Non-negotiables, from [`SPEC.md`](SPEC.md): deposits are keys and credits
 only, never subscription logins or browser automation of consumer plans;
@@ -562,14 +563,17 @@ that need capped capacity, then a supplier who sees that volume and quotes a
 prepaid rate below list. Status: user one is still our own team.
 
 **How can the program prove the provider did not lie about usage?**
-For a model with a registered tokenizer, the gateway now recounts the exact
-answer and the content of the messages it forwarded. The gateway's count is
-the effective, billed and settled count; the supplier's figures remain beside
-it for reconciliation, with a two-percent completion tolerance and a flag for
-a supplier prompt undercount. Every usage row names its count source and
-tokenizer. The public journey proves that a supplier's thirty-percent
-completion over-report and an answer with no supplier usage both settle on
-the gateway's count.
+For a model with a registered tokenizer, the gateway recounts every readable
+answer field and the content of the messages it forwarded. Its visible
+completion count is billed, with bounded supplier-declared reasoning added;
+its content-only prompt count is a floor, so a higher supplier prompt count
+still stands and a lower one is flagged and raised. Supplier figures remain
+on the row for reconciliation, with a two-percent completion tolerance.
+Negative or absurd figures are zeroed and flagged, an upstream error bills
+zero, and every row names the requested model, the supplier's claimed model,
+its count source and tokenizer. The public doctrine journey covers over- and
+under-reports, missing usage, both response formats, reservation cleanup and
+the settled amounts.
 
 This does not prove which model answered: that remains the operator's claim.
 The gateway is still the operator's, and an unregistered model has no public
