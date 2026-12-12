@@ -595,6 +595,7 @@ async fn normal_balance(ledger: &SqlLedger, code: AccountCode, owner: &str) -> i
 
 // A A-097: an SSE event whose JSON is split over two `data:` lines is one chunk to every standard decoder; the meter parses each line alone, so text and usage are served, the completion counts as zero, and the row blames the supplier for the prompt.
 #[tokio::test]
+#[ignore = "fixed at a06b8c8..f80f267; encoded as doctrine sentence 22"]
 async fn poc_c5_a097_an_sse_event_split_over_two_data_lines_is_served_and_counted_as_zero_completion_tokens()
  {
     for td in test_dbs().await {
