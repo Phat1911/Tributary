@@ -37,7 +37,9 @@ fi
 : "${TRIBUTARY_BIND:=0.0.0.0:8080}"
 # The dashboard static export baked into the image (empty in dev images).
 : "${TRIBUTARY_STATIC_DIR:=/usr/share/tributary/dashboard}"
+: "${TRIBUTARY_TOKENIZER_REGISTRY:=/usr/share/tributary/tokenizers/tokenizers.toml}"
 export TRIBUTARY_DATABASE_URL TRIBUTARY_BIND TRIBUTARY_STATIC_DIR
+export TRIBUTARY_TOKENIZER_REGISTRY
 
 # --- Trusted proxies (optional): comma-separated CIDRs whose X-Forwarded-For
 # headers are honored. When UNSET, client IP = raw socket address and
