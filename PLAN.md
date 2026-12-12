@@ -80,6 +80,11 @@
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
 
+### 2026-12-12 — Session M16-D2: remove the needless JSON repair
+Removed the SSE string-substitution repair; malformed JSON is forwarded but not metered.
+Corrected the streamed lossy-UTF-8 fixture's missing brace with the founder's approval of 2026-12-12; the final test diff is one line.
+Pushed correction head `57fd4ee25bae72f9fa639cd351edcd15389be7f3`; CI [run 48973900699](https://github.com/Phat1911/Tributary/actions/runs/48973900699) is GREEN on all six jobs; `m16/fix-2` was added to the push trigger.
+
 ### 2026-12-12 — Session M16-D: the audit findings fixed to green (doctrine-suite step 14; model Kimi K3.1-Pro)
 
 **Scope and branch.** `m16/fix` was cut from `origin/m16/suite-3` `a06b8c8`. No doctrine test, fixture or assertion changed; the only test-file edits are the sixteen separately committed `#[ignore]` retirements below. `DIRECTOR.md` is untouched. Founder rulings R17–R21 and D52 are implemented as the already-approved sentences, without a new SPEC edit.
