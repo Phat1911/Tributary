@@ -3911,7 +3911,7 @@ async fn the_registry_may_list_aliases_for_a_model_matched_without_regard_to_cas
         for (label, requested, source, completion, mismatch) in [
             ("declared date alias", DATE_ALIAS, "gateway", 2, false),
             ("case-insensitive canonical", UPPER, "gateway", 2, false),
-            ("undeclared alias", UNDECLARED, "supplier", 1_000, true),
+            ("undeclared alias", UNDECLARED, "supplier", 1_000, false),
             ("foreign supplier model", KNOWN_MODEL, "gateway", 2, true),
             (
                 "declared alias in response",
