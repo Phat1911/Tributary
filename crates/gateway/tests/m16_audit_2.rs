@@ -1471,6 +1471,7 @@ async fn poc_c6_a123_pre_0020_rows_disagree_across_usage_list_summary_and_stored
 }
 
 // C Suite A-124: four mutants of sentences 18, 19, 21, and 26 (M06 prompt_valid, M07 missing asset, M11 max_completion_tokens, M12 member-cap SQL) survive all 25 doctrine tests.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 37"]
 #[test]
 fn poc_c6_a124_doctrine_suite_misses_prompt_invalid_missing_asset_max_completion_tokens_and_member_cap_sql()
  {
