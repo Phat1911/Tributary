@@ -12,7 +12,7 @@ Status on 13 December 2026:
 
 *Why read a document about a system with open audit findings?* Because the order is the claim. The count is built and attacked; its remaining flaws are ruled, and no stranger's money goes behind it until the round closes. Receipts and row commitments come next, then the buyer's payment door. This document says which layer is where.
 
-*The actors.* A **buyer** pays for AI answers. A **supplier** serves them, with its own keys or its own machines. The **operator** runs the gateway that sits between them and meters every request. The **escrow program** on Solana holds the buyer's prepayment and pays the supplier by rule. In the first trade the founder is the supplier *and* the operator; the whole design is about the day he is not.
+*The actors.* A **buyer** pays for AI answers. A **supplier** serves them, with its own keys or its own machines. The **operator** runs the gateway that sits between them and meters every request. The **escrow program** on Solana holds the buyer's prepayment and pays the supplier by rule. So far the founder has been all three: supplier, operator and buyer. Nobody outside him has prepaid or been served, and the whole design is about the day that changes.
 
 *A note on names.* The R-numbers here are the items of our oracle track (R1 usage rows committed with the root, R2 signed receipts, R4a, R4b, R5, R7 the buyer's own recount, R8 an on-chain recount). They are not the audit rulings of the same number in `AUDIT.md`.
 
@@ -152,7 +152,7 @@ Before asking for an attestation, the verifier hands out a random number `N`. Th
 **A. Make the source a public fact**
 1. Tag the release on GitHub: commit `C` (the tree under `crates/gateway` and the `deploy/` image recipe).
 2. Build twice, independently: our CI, and a second builder on another machine, run the same pinned, deterministic build (fixed toolchain, `SOURCE_DATE_EPOCH`, no timestamps or paths). Both produce an image with the same hash.
-3. Package it as an enclave image. The tool prints the measurement `X`: the hash the chip will compute at boot. Both builders get the same `X`.
+3. Package it as an enclave image, with the tokenizer registry and its files baked in. The tool prints the measurement `X`: the hash the chip will compute at boot. Both builders get the same `X`. (Baking the registry in is what makes "which tokenizer counts" part of the claim: a registry loaded from a file on the host could be swapped without changing `X`.)
 
 → *Fact established:* "the official image is the one with hash `X`, built from commit `C`", and anyone can re-derive it.
 
@@ -178,7 +178,7 @@ Before asking for an attestation, the verifier hands out a random number `N`. Th
 → *Fact established:* "`pk` is the key of the official gateway, until `T`", in a place anyone can read.
 
 **F. Serve, and sign every receipt**
-10. A buyer's request arrives at the gateway. The gateway meters it (counting tokens itself with the public tokenizer), streams the answer, and returns a receipt `r = (request id, prompt hash, answer hash, counts, price, model id, tokenizer id, time)` with `σ = Sign_sk(H(r))`. *(This is R2, signed receipts: the next milestone after the recount's audit closes, and before the buyer's wallet door.)*
+10. A buyer's request arrives at the gateway. The gateway meters it (counting tokens itself with the public tokenizer), streams the answer, and returns a receipt `r = (request id, prompt hash, answer hash, counts, price, model id, tokenizer id, registry hash, time)` with `σ = Sign_sk(H(r))`. *(This is R2, signed receipts: the next milestone after the recount's audit closes, and before the buyer's wallet door.)*
 
 **G. The buyer's check, with no trust in our word**
 11. From the chain: read `pk` and `V`'s statement `S`. Check `V`'s signature; check `X` equals the pin; check the time is within validity.
