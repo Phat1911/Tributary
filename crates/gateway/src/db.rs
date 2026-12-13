@@ -471,6 +471,15 @@ pub async fn reserve_bucket(
 /// double-release harmless (bounded at zero, never negative).
 pub async fn release_bucket(db: &Db, bucket: &ReservedBucket) -> sqlx::Result<u64> {
     let mut transaction = db.pool().begin().await?;
+    let lease = db.sql("DELETE FROM quota_reservation_leases WHERE id = ? AND owner = ?");
+    let deleted = sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
+        .bind(&bucket.lease_id)
+        .bind(&bucket.owner)
+        .execute(&mut *transaction)
+        .await?;
+    if deleted.rows_affected() == 0 {
+        return Ok(0);
+    }
     let sql = db.sql(
         "UPDATE quota_buckets SET \
             reserved_tokens = reserved_tokens - ?, \
@@ -488,12 +497,6 @@ pub async fn release_bucket(db: &Db, bucket: &ReservedBucket) -> sqlx::Result<u6
         .bind(bucket.window_start)
         .bind(bucket.est_tokens)
         .bind(bucket.est_requests)
-        .execute(&mut *transaction)
-        .await?;
-    let lease = db.sql("DELETE FROM quota_reservation_leases WHERE id = ? AND owner = ?");
-    sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
-        .bind(&bucket.lease_id)
-        .bind(&bucket.owner)
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await?;

@@ -151,6 +151,15 @@ impl Drop for ReservationGuard {
         let reservation = self.reservation.take();
         let root = self.root.take();
         if reservation.is_some() || root.is_some() {
+            let postgres = state.db.postgres();
+            if postgres && let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(finish_reservations(
+                    state.clone(),
+                    reservation.clone(),
+                    root.clone(),
+                    None,
+                ));
+            }
             // A-117: dropped guards finish on a runtime that outlives the request runtime.
             let cleanup = std::thread::spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread()
@@ -160,7 +169,9 @@ impl Drop for ReservationGuard {
                     runtime.block_on(finish_reservations(state, reservation, root, None));
                 }
             });
-            if cleanup.join().is_err() {
+            if postgres {
+                drop(cleanup);
+            } else if cleanup.join().is_err() {
                 tracing::error!("reservation cleanup thread panicked");
             }
         }
@@ -872,6 +883,7 @@ async fn streaming_response(
     let mut initial = Vec::new();
     let mut received_bytes = false;
     let mut failed_before_token = false;
+    let mut ended_clean = false;
     loop {
         let next = if received_bytes {
             match tokio::time::timeout(STREAM_IDLE_TIMEOUT, upstream.next()).await {
@@ -895,8 +907,12 @@ async fn streaming_response(
                     break;
                 }
             }
-            Some(Err(_)) | None => {
+            Some(Err(_)) => {
                 failed_before_token = true;
+                break;
+            }
+            None => {
+                ended_clean = true;
                 break;
             }
         }
@@ -943,7 +959,11 @@ async fn streaming_response(
                     tracing::warn!("upstream stream aborted");
                     break;
                 }
-                Ok(None) | Err(_) => break,
+                Ok(None) => {
+                    ended_clean = true;
+                    break;
+                }
+                Err(_) => break,
             };
             let forward = meter.feed(&bytes);
             if !forward.is_empty() && tx.send(Ok(Bytes::from(forward))).await.is_err() {
@@ -956,7 +976,10 @@ async fn streaming_response(
         }
         drop(tx);
 
-        if meter.counted_completion_text().is_empty() && !meter.outcome().exact {
+        if meter.counted_completion_text().is_empty()
+            && !meter.outcome().exact
+            && (!received_bytes || !ended_clean)
+        {
             let guard = task_guard.lock().expect("reservation guard lock").take();
             guard.release().await;
             return;

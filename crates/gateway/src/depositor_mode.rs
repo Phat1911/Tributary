@@ -657,6 +657,15 @@ async fn finish_capacity_reservation(
         actual.micros() - reservation.estimate.micros()
     });
     let mut transaction = db.pool().begin().await?;
+    let lease = db.sql("DELETE FROM depositor_reservation_leases WHERE id = ? AND owner = ?");
+    let deleted = sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
+        .bind(&reservation.lease_id)
+        .bind(&reservation.owner)
+        .execute(&mut *transaction)
+        .await?;
+    if deleted.rows_affected() == 0 {
+        return Ok(());
+    }
     let sql = db.sql(
         "UPDATE depositor_bucket_positions \
          SET burned_micros = CASE \
@@ -678,12 +687,6 @@ async fn finish_capacity_reservation(
         .bind(&reservation.depositor_id)
         .bind(&reservation.provider)
         .bind(&reservation.model_family)
-        .execute(&mut *transaction)
-        .await?;
-    let lease = db.sql("DELETE FROM depositor_reservation_leases WHERE id = ? AND owner = ?");
-    sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
-        .bind(&reservation.lease_id)
-        .bind(&reservation.owner)
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await
