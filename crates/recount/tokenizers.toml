@@ -3,6 +3,15 @@ model_id = "m16-word"
 tokenizer_id = "m16-word-v1"
 asset_path = "../gateway/tests/fixtures/m16_word_tokenizer.json"
 asset_sha256 = "de42809321bc6c528df5b325420c9daad13c578addd946c19bc0de5e44e2f9db"
+reasoning = true
+aliases = ["m16-word-2026-12-11"]
+
+[[models]]
+model_id = "m16-word-nonreasoning"
+tokenizer_id = "m16-word-v1"
+asset_path = "../gateway/tests/fixtures/m16_word_tokenizer.json"
+asset_sha256 = "de42809321bc6c528df5b325420c9daad13c578addd946c19bc0de5e44e2f9db"
+reasoning = false
 
 [[models]]
 model_id = "m16-corrupt"

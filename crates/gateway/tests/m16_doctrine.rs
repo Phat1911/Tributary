@@ -10,10 +10,12 @@ use sha2::{Digest, Sha256};
 use sqlx::Row;
 use std::collections::{HashSet, VecDeque};
 use std::convert::Infallible;
+use std::future::IntoFuture;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::sync::Notify;
 use tower::ServiceExt;
 use tributary_gateway::db::{self, Db};
 use tributary_ledger::chart::{AccountCode, OwnerKind};
@@ -23,6 +25,7 @@ use tributary_ledger::{Ledger, SqlLedger};
 const DEFAULT_COMPLETION_MISMATCH_TOLERANCE_PERCENT: i64 = 2;
 const WORD_TOKENIZER_ID: &str = "m16-word-v1";
 const KNOWN_MODEL: &str = "m16-word";
+const NON_REASONING_MODEL: &str = "m16-word-nonreasoning";
 const UNKNOWN_MODEL: &str = "m16-unregistered";
 const CORRUPT_MODEL: &str = "m16-corrupt";
 const MISSING_MODEL: &str = "m16-missing";
@@ -401,6 +404,16 @@ async fn provision_root(
     mock: &MockUpstream,
     models: &[&str],
 ) -> Stack {
+    provision_root_with_contribution(app, token, mock, models, 1_000_000_000_i64).await
+}
+
+async fn provision_root_with_contribution(
+    app: &axum::Router,
+    token: &str,
+    mock: &MockUpstream,
+    models: &[&str],
+    contributed_micros: i64,
+) -> Stack {
     let (status, org) = call(
         app,
         api(
@@ -441,7 +454,7 @@ async fn provision_root(
                 "key": TEST_UPSTREAM_KEY,
                 "base_url": mock.base_url,
                 "model_families": models,
-                "contributed_micros": 1_000_000_000_i64
+                "contributed_micros": contributed_micros
             })),
         ),
     )
@@ -519,7 +532,19 @@ async fn wait_new_event(
     stack: &Stack,
     before: &HashSet<String>,
 ) -> Value {
-    for _ in 0..100 {
+    wait_new_event_opt(app, token, stack, before, 100)
+        .await
+        .expect("new usage event did not land")
+}
+
+async fn wait_new_event_opt(
+    app: &axum::Router,
+    token: &str,
+    stack: &Stack,
+    before: &HashSet<String>,
+    attempts: usize,
+) -> Option<Value> {
+    for _ in 0..attempts {
         if let Some(event) = usage_events(app, token, &stack.pool_id)
             .await
             .into_iter()
@@ -528,11 +553,11 @@ async fn wait_new_event(
                     && !before.contains(event["id"].as_str().unwrap_or_default())
             })
         {
-            return event;
+            return Some(event);
         }
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
-    panic!("new usage event did not land")
+    None
 }
 
 fn has_flag(event: &Value, flag: &str) -> bool {
@@ -667,6 +692,8 @@ struct RawAnswer {
     content_type: &'static str,
     body: Vec<u8>,
     abort: bool,
+    stall: Option<Arc<Notify>>,
+    chunks: Vec<Vec<u8>>,
 }
 
 impl RawAnswer {
@@ -676,6 +703,8 @@ impl RawAnswer {
             content_type: "application/json",
             body,
             abort: false,
+            stall: None,
+            chunks: Vec::new(),
         }
     }
 
@@ -685,6 +714,8 @@ impl RawAnswer {
             content_type: "text/event-stream",
             body,
             abort: false,
+            stall: None,
+            chunks: Vec::new(),
         }
     }
 
@@ -695,6 +726,33 @@ impl RawAnswer {
 
     fn aborted(mut self) -> Self {
         self.abort = true;
+        self
+    }
+
+    fn stalled_sse(gate: Arc<Notify>) -> Self {
+        Self {
+            status: StatusCode::OK,
+            content_type: "text/event-stream",
+            body: Vec::new(),
+            abort: false,
+            stall: Some(gate),
+            chunks: Vec::new(),
+        }
+    }
+
+    fn chunked_sse(chunks: Vec<Vec<u8>>) -> Self {
+        Self {
+            status: StatusCode::OK,
+            content_type: "text/event-stream",
+            body: Vec::new(),
+            abort: false,
+            stall: None,
+            chunks,
+        }
+    }
+
+    fn with_content_type(mut self, content_type: &'static str) -> Self {
+        self.content_type = content_type;
         self
     }
 }
@@ -721,28 +779,51 @@ async fn spawn_raw(answers: Vec<RawAnswer>) -> MockUpstream {
                         RawAnswer::json(b"{}".to_vec())
                             .with_status(StatusCode::INTERNAL_SERVER_ERROR)
                     });
-                let body = Body::from_stream(futures_util::stream::unfold(
-                    (answer.body, answer.abort, 0_u8),
-                    |(body, abort, step)| async move {
-                        match step {
-                            0 if !body.is_empty() => Some((
-                                Ok::<Bytes, std::io::Error>(Bytes::from(body)),
-                                (Vec::new(), abort, 1),
-                            )),
-                            1 if abort => {
-                                tokio::time::sleep(Duration::from_millis(100)).await;
-                                Some((
-                                    Err(std::io::Error::new(
-                                        std::io::ErrorKind::ConnectionAborted,
-                                        "upstream hung up mid-body",
-                                    )),
-                                    (body, abort, 2),
-                                ))
+                let body = if answer.abort {
+                    Body::from_stream(futures_util::stream::unfold(
+                        (answer.body, 0_u8),
+                        |(body, step)| async move {
+                            match step {
+                                0 if !body.is_empty() => Some((
+                                    Ok::<Bytes, std::io::Error>(Bytes::from(body)),
+                                    (Vec::new(), 1),
+                                )),
+                                1 => {
+                                    tokio::time::sleep(Duration::from_millis(100)).await;
+                                    Some((
+                                        Err(std::io::Error::new(
+                                            std::io::ErrorKind::ConnectionAborted,
+                                            "upstream hung up mid-body",
+                                        )),
+                                        (body, 2),
+                                    ))
+                                }
+                                _ => None,
                             }
-                            _ => None,
-                        }
-                    },
-                ));
+                        },
+                    ))
+                } else if let Some(gate) = answer.stall {
+                    Body::from_stream(futures_util::stream::unfold(
+                        Some(gate),
+                        |gate| async move {
+                            let gate = gate?;
+                            gate.notified().await;
+                            None::<(Result<Bytes, std::io::Error>, Option<Arc<Notify>>)>
+                        },
+                    ))
+                } else if !answer.chunks.is_empty() {
+                    let chunks = VecDeque::from(answer.chunks);
+                    Body::from_stream(futures_util::stream::unfold(
+                        chunks,
+                        |mut chunks| async move {
+                            let next = chunks.pop_front()?;
+                            tokio::time::sleep(Duration::from_millis(25)).await;
+                            Some((Ok::<Bytes, std::io::Error>(Bytes::from(next)), chunks))
+                        },
+                    ))
+                } else {
+                    Body::from(answer.body)
+                };
                 Response::builder()
                     .status(answer.status)
                     .header(header::CONTENT_TYPE, answer.content_type)
@@ -773,6 +854,69 @@ async fn call_bytes(app: &axum::Router, req: Request<Body>) -> (StatusCode, Vec<
     (status, bytes.to_vec())
 }
 
+async fn spawn_gateway(app: &axum::Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("gateway bind");
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().expect("gateway address")
+    );
+    tokio::spawn(axum::serve(listener, app.clone()).into_future());
+    url
+}
+
+async fn call_wire(url: &str, key: &str, body: &Value) -> (StatusCode, Value) {
+    let outcome = reqwest::Client::new()
+        .post(url)
+        .bearer_auth(key)
+        .json(body)
+        .send()
+        .await;
+    match outcome {
+        Ok(response) => {
+            let status = response.status();
+            let bytes = response.bytes().await.expect("wire response body");
+            let value = serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+            (status, value)
+        }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"transport_error": err.to_string()}),
+        ),
+    }
+}
+
+async fn member_token_for_key(pool: &Db, app: &axum::Router, key_id: &str) -> String {
+    let sql = pool.sql("SELECT user_id FROM pool_keys WHERE id = ?");
+    let user_id: String = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(key_id)
+        .fetch_one(pool.pool())
+        .await
+        .expect("key owner")
+        .get("user_id");
+    let sql = pool.sql("SELECT email FROM users WHERE id = ?");
+    let email: String = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(user_id)
+        .fetch_one(pool.pool())
+        .await
+        .expect("member email")
+        .get("email");
+    let (status, body) = call(
+        app,
+        api(
+            "POST",
+            "/api/v1/auth/login",
+            "",
+            Some(&json!({"email": email, "password": "hunter2hunter2"})),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "member login: {body}");
+    body["token"].as_str().expect("member token").to_string()
+}
+
 fn raw_completion(model: &str, text: &str, prompt: i64, completion: i64) -> Vec<u8> {
     json!({
         "id": "chatcmpl-m16-round-two",
@@ -786,9 +930,17 @@ fn raw_completion(model: &str, text: &str, prompt: i64, completion: i64) -> Vec<
 }
 
 fn declared_completion(text: &str, completion: i64, reasoning: i64) -> Vec<u8> {
-    let mut answer: Value =
-        serde_json::from_slice(&raw_completion(KNOWN_MODEL, text, 4, completion))
-            .expect("declared completion");
+    declared_completion_for_model(KNOWN_MODEL, text, completion, reasoning)
+}
+
+fn declared_completion_for_model(
+    model: &str,
+    text: &str,
+    completion: i64,
+    reasoning: i64,
+) -> Vec<u8> {
+    let mut answer: Value = serde_json::from_slice(&raw_completion(model, text, 4, completion))
+        .expect("declared completion");
     answer["usage"]["completion_tokens_details"] = json!({"reasoning_tokens": reasoning});
     answer.to_string().into_bytes()
 }
@@ -2740,6 +2892,1575 @@ async fn four_pins_the_buffered_path_sends_the_callers_bytes_before_the_recount_
             &changed_record["tokenizer_registry_sha256"],
             &json!(changed_hash),
         );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 27 R22 A-115 RED: a billion-token claim is billed without a ceiling or flag and tools are uncounted; the under-ceiling, image-allowance and R17-floor legs are already GREEN.
+#[tokio::test]
+async fn the_gateway_counts_every_text_it_forwards_tools_and_schemas_included_and_the_billed_prompt_is_the_suppliers_count_up_to_a_ceiling_the_gateways_count_plus_64_tokens_and_4_096_per_image_or_audio_part_above_the_ceiling_the_claim_is_cut_to_it_and_flagged_supplier_prompt_overcount()
+ {
+    for td in test_dbs().await {
+        let mock = spawn_raw(vec![
+            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 1_000_000_000, 2)),
+            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 67, 2)),
+            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 1_000_000_000, 2)),
+            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 4_000, 2)),
+            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 1, 2)),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack =
+            provision_root_with_contribution(&app, &token, &mock, &[KNOWN_MODEL], 400_000_000_000)
+                .await;
+        let tools = (0..8)
+            .map(|index| {
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": format!("lookup_{index}"),
+                        "description": repeated_words(20),
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"choice": {"type": "string", "enum": ["alpha beta gamma delta"]}}
+                        }
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut with_tools = chat_body(KNOWN_MODEL);
+        with_tools["tools"] = json!(tools);
+        let mut with_image = chat_body(KNOWN_MODEL);
+        with_image["messages"] = json!([{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "alpha beta gamma delta"},
+                {"type": "image_url", "image_url": {"url": "https://invalid.test/m16.png"}}
+            ]
+        }]);
+        let mut seen = HashSet::new();
+        let mut failures = Vec::new();
+        for (label, body, expected_prompt, overcount) in [
+            ("above ceiling", chat_body(KNOWN_MODEL), 68, true),
+            ("just under ceiling", chat_body(KNOWN_MODEL), 67, false),
+            ("tools and schemas", with_tools, -1, true),
+            ("one image allowance", with_image, 4_000, false),
+            ("R17 floor", chat_body(KNOWN_MODEL), 4, false),
+        ] {
+            let (status, response) = call(&app, chat_req(&stack.key_raw, &body)).await;
+            assert_eq!(status, StatusCode::OK, "{label}: {response}");
+            let event = wait_new_event(&app, &token, &stack, &seen).await;
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            let gateway = event["gateway_prompt_tokens"].as_i64().unwrap_or(0);
+            let expected = if label == "tools and schemas" {
+                if gateway < 196 {
+                    failures.push(format!("{label}: gateway prompt {gateway} omits forwarded tool/schema text: {event}"));
+                }
+                gateway + 64
+            } else {
+                expected_prompt
+            };
+            record_mismatch(
+                &mut failures,
+                &format!("{label} billed prompt"),
+                &event["prompt_tokens"],
+                &json!(expected),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{label} cost"),
+                &event["cost_micros"],
+                &json!((expected + 2) * PRICE_MICROS_PER_TOKEN),
+            );
+            if has_flag(&event, "supplier_prompt_overcount") != overcount {
+                failures.push(format!(
+                    "{label}: overcount flag={} expected {overcount}: {event}",
+                    !overcount
+                ));
+            }
+            if label == "R17 floor" && !has_flag(&event, "supplier_prompt_undercount") {
+                failures.push(format!("{label}: floor flag missing: {event}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}: {}", td.name, failures.join("\n"));
+    }
+}
+
+// 28 R23 A-119 A-126 A-127 A-128 RED: non-reasoning/multi-choice declarations are trusted, null/conflicting limits use the wrong bound, zero inflates billing, invalid limits are not 400s, and visible-over-limit metering panics; the within-bound leg is already GREEN.
+#[tokio::test]
+async fn declared_reasoning_is_trusted_only_for_a_model_the_registry_marks_as_a_reasoning_model_and_only_when_the_request_asks_for_one_choice_zero_means_none_a_null_limit_is_ignored_the_smaller_of_two_limits_wins_a_limit_outside_1_to_one_billion_is_refused_before_any_reserve_the_bound_is_never_negative_and_the_billed_completion_never_exceeds_the_visible_count_plus_the_bound()
+ {
+    for td in test_dbs().await {
+        let two_choices = json!({
+            "id": "m16-r23-n2", "object": "chat.completion", "model": KNOWN_MODEL,
+            "choices": [
+                {"index": 0, "message": {"role": "assistant", "content": "a b c d e f"}, "finish_reason": "stop"},
+                {"index": 1, "message": {"role": "assistant", "content": "g h i j k l"}, "finish_reason": "stop"}
+            ],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 16, "completion_tokens_details": {"reasoning_tokens": 4}}
+        });
+        let mock = spawn_raw(vec![
+            RawAnswer::json(declared_completion("alpha beta", 10, 8)),
+            RawAnswer::json(declared_completion_for_model(
+                NON_REASONING_MODEL,
+                "alpha beta",
+                10,
+                8,
+            )),
+            RawAnswer::json(declared_completion(&repeated_words(100), 102, 0)),
+            RawAnswer::json(declared_completion("alpha beta", 12, 10)),
+            RawAnswer::json(declared_completion("alpha beta", 22, 20)),
+            RawAnswer::json(two_choices.to_string().into_bytes()),
+            RawAnswer::json(declared_completion(&repeated_words(50), 102, 60)),
+            RawAnswer::json(declared_completion("alpha beta", 2, 1_000_000_001)),
+            RawAnswer::json(declared_completion("alpha beta gamma delta", 4, 0)),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root_with_contribution(
+            &app,
+            &token,
+            &mock,
+            &[KNOWN_MODEL, NON_REASONING_MODEL],
+            4_000_000_000_000,
+        )
+        .await;
+        let mut null_limit = chat_body(KNOWN_MODEL);
+        null_limit["max_tokens"] = json!(10);
+        null_limit["max_completion_tokens"] = Value::Null;
+        let mut conflicting = chat_body(KNOWN_MODEL);
+        conflicting["max_tokens"] = json!(10);
+        conflicting["max_completion_tokens"] = json!(500);
+        let mut several = chat_body(KNOWN_MODEL);
+        several["n"] = json!(2);
+        several["max_tokens"] = json!(100);
+        let mut tolerance = chat_body(KNOWN_MODEL);
+        tolerance["max_tokens"] = json!(100);
+        let mut huge_declaration = chat_body(KNOWN_MODEL);
+        huge_declaration["max_tokens"] = json!(1_000_000_000);
+        let mut visible_over_limit = chat_body(KNOWN_MODEL);
+        visible_over_limit["max_tokens"] = json!(1);
+        let cases = vec![
+            (
+                "reasoning within bound",
+                KNOWN_MODEL,
+                chat_body(KNOWN_MODEL),
+                8,
+                10,
+                false,
+                false,
+            ),
+            (
+                "non-reasoning model",
+                NON_REASONING_MODEL,
+                chat_body(NON_REASONING_MODEL),
+                0,
+                2,
+                false,
+                false,
+            ),
+            (
+                "zero means none",
+                KNOWN_MODEL,
+                chat_body(KNOWN_MODEL),
+                0,
+                100,
+                false,
+                false,
+            ),
+            ("null ignored", KNOWN_MODEL, null_limit, 8, 10, true, false),
+            (
+                "smaller limit",
+                KNOWN_MODEL,
+                conflicting,
+                8,
+                10,
+                true,
+                false,
+            ),
+            ("several choices", KNOWN_MODEL, several, 0, 12, false, false),
+            (
+                "tolerance cannot exceed bound",
+                KNOWN_MODEL,
+                tolerance,
+                50,
+                100,
+                true,
+                false,
+            ),
+            (
+                "declaration above one billion",
+                KNOWN_MODEL,
+                huge_declaration,
+                0,
+                2,
+                false,
+                true,
+            ),
+            (
+                "visible above limit",
+                KNOWN_MODEL,
+                visible_over_limit,
+                0,
+                4,
+                false,
+                false,
+            ),
+        ];
+        let mut seen = HashSet::new();
+        let mut failures = Vec::new();
+        for (label, _model, body, trusted, billed, over_limit, invalid) in cases {
+            let (status, response) = call(&app, chat_req(&stack.key_raw, &body)).await;
+            assert_eq!(status, StatusCode::OK, "{label}: {response}");
+            let event = wait_new_event_opt(&app, &token, &stack, &seen, 100).await;
+            let Some(event) = event else {
+                failures.push(format!("{label}: no usage row; served request became free"));
+                continue;
+            };
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            record_mismatch(
+                &mut failures,
+                &format!("{label} trusted reasoning"),
+                &json!(event["trusted_reasoning_tokens"].as_i64().unwrap_or(0)),
+                &json!(trusted),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{label} billed completion"),
+                &event["completion_tokens"],
+                &json!(billed),
+            );
+            if matches!(
+                label,
+                "reasoning within bound"
+                    | "null ignored"
+                    | "smaller limit"
+                    | "tolerance cannot exceed bound"
+            ) && has_flag(&event, "reasoning_declared_over_limit") != over_limit
+            {
+                failures.push(format!("{label}: wrong over-limit flags: {event}"));
+            }
+            if matches!(label, "non-reasoning model" | "several choices")
+                && event["recount_flags"].as_array().is_none_or(Vec::is_empty)
+            {
+                failures.push(format!(
+                    "{label}: untrusted declaration was not flagged: {event}"
+                ));
+            }
+            let has_invalid = event["recount_flags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|flag| flag.as_str().is_some_and(|flag| flag.contains("invalid")));
+            if invalid && !has_invalid {
+                failures.push(format!("{label}: invalid-evidence flag missing: {event}"));
+            }
+            if label == "zero means none" || label == "visible above limit" {
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} flags"),
+                    &event["recount_flags"],
+                    &json!([]),
+                );
+            }
+        }
+
+        let boundary_mock = spawn_raw(Vec::new()).await;
+        let boundary_app = test_app(td.pool.clone(), &boundary_mock).await;
+        let boundary_stack =
+            provision_root(&boundary_app, &token, &boundary_mock, &[KNOWN_MODEL]).await;
+        quota_rule(&boundary_app, &token, &boundary_stack.key_id, 1_000_000).await;
+        let url = spawn_gateway(&boundary_app).await;
+        for (field, value) in [
+            ("max_tokens", json!(1_000_000_001_i64)),
+            ("max_tokens", json!(i64::MAX)),
+            ("max_tokens", json!(-1)),
+            ("max_tokens", json!(1.5)),
+            ("max_tokens", json!("10")),
+            ("max_completion_tokens", json!(1_000_000_001_i64)),
+        ] {
+            let mut body = chat_body(KNOWN_MODEL);
+            body[field] = value;
+            let before = boundary_mock.captured_count();
+            let (status, response) = call_wire(&url, &boundary_stack.key_raw, &body).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{field}={} refusal", body[field]),
+                &json!(status.as_u16()),
+                &json!(400),
+            );
+            if status != StatusCode::BAD_REQUEST {
+                failures.push(format!(
+                    "{field}: expected 400 before reserve, got {response}"
+                ));
+            }
+            record_mismatch(
+                &mut failures,
+                &format!("{field} upstream calls"),
+                &json!(boundary_mock.captured_count()),
+                &json!(before),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{field} reservation"),
+                &json!(reserved_tokens(&td.pool, &boundary_stack.key_id).await),
+                &json!(0),
+            );
+        }
+        assert!(failures.is_empty(), "{}: {}", td.name, failures.join("\n"));
+    }
+}
+
+// 29 R24 A-118 RED: zero/omitted/invalid usage and prompt-over-estimate fall back to the reserve (including completion -238) rather than bounded character counts; the honest supplier row is already GREEN.
+#[tokio::test]
+async fn without_a_tokenizer_the_gateway_still_counts_four_characters_per_token_one_per_character_of_a_script_written_in_single_characters_capped_by_the_reserve_estimate_the_estimate_is_never_a_bill_and_a_success_with_no_usage_is_flagged_supplier_usage_missing()
+ {
+    for td in test_dbs().await {
+        let mut missing_usage: Value =
+            serde_json::from_slice(&raw_completion(UNKNOWN_MODEL, "alpha beta", 0, 0))
+                .expect("missing usage response");
+        missing_usage
+            .as_object_mut()
+            .expect("object")
+            .remove("usage");
+        let mock = spawn_raw(vec![
+            RawAnswer::json(raw_completion(UNKNOWN_MODEL, "alpha beta", 0, 0)),
+            RawAnswer::json(missing_usage.to_string().into_bytes()),
+            RawAnswer::json(raw_completion(UNKNOWN_MODEL, "alpha beta", 4, -1)),
+            RawAnswer::json(raw_completion(UNKNOWN_MODEL, "alpha beta", 500, -1)),
+            RawAnswer::json(raw_completion(UNKNOWN_MODEL, "天地玄黄", 0, 0)),
+            RawAnswer::json(raw_completion(UNKNOWN_MODEL, "epsilon zeta", 8, 9)),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[UNKNOWN_MODEL]).await;
+        let mut capped = chat_body(UNKNOWN_MODEL);
+        capped["max_tokens"] = json!(4_096);
+        let mut above_estimate = chat_body(UNKNOWN_MODEL);
+        above_estimate["max_tokens"] = json!(4_096);
+        let mut negative_completion = chat_body(UNKNOWN_MODEL);
+        negative_completion["max_tokens"] = Value::Null;
+        let mut single_character = chat_body(UNKNOWN_MODEL);
+        single_character["messages"] = json!([{"role": "user", "content": "天地玄黄宇宙洪荒"}]);
+        single_character["max_tokens"] = json!(20);
+        let cases = vec![
+            ("zero usage", capped.clone(), 6, 3, 4_102),
+            ("absent usage", capped, 6, 3, 4_102),
+            ("invalid completion", above_estimate, 6, 3, 4_102),
+            ("prompt above estimate", negative_completion, 70, 3, 262),
+            ("single-character script", single_character, 8, 4, 26),
+            ("honest supplier", chat_body(UNKNOWN_MODEL), 8, 9, 262),
+        ];
+        let mut seen = HashSet::new();
+        let mut failures = Vec::new();
+        for (label, body, prompt, completion, reserve_cap) in cases {
+            let (status, response) = call(&app, chat_req(&stack.key_raw, &body)).await;
+            assert_eq!(status, StatusCode::OK, "{label}: {response}");
+            let event = wait_new_event(&app, &token, &stack, &seen).await;
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            record_mismatch(
+                &mut failures,
+                &format!("{label} prompt"),
+                &event["prompt_tokens"],
+                &json!(prompt),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{label} completion"),
+                &event["completion_tokens"],
+                &json!(completion),
+            );
+            if event["prompt_tokens"].as_i64().unwrap_or(0)
+                + event["completion_tokens"].as_i64().unwrap_or(0)
+                > reserve_cap
+            {
+                failures.push(format!(
+                    "{label}: character bill exceeds reserve estimate {reserve_cap}: {event}"
+                ));
+            }
+            if matches!(
+                label,
+                "zero usage" | "absent usage" | "single-character script"
+            ) && !has_flag(&event, "supplier_usage_missing")
+            {
+                failures.push(format!("{label}: supplier_usage_missing absent: {event}"));
+            }
+            if label == "invalid completion" && !has_flag(&event, "supplier_completion_invalid") {
+                failures.push(format!("{label}: invalid flag absent: {event}"));
+            }
+            if label == "prompt above estimate" && !has_flag(&event, "supplier_prompt_overcount") {
+                failures.push(format!("{label}: overcount flag absent: {event}"));
+            }
+            if label == "honest supplier" {
+                record_mismatch(
+                    &mut failures,
+                    "honest flags",
+                    &event["recount_flags"],
+                    &json!([]),
+                );
+            }
+        }
+        assert!(failures.is_empty(), "{}: {}", td.name, failures.join("\n"));
+    }
+}
+
+// 30 R25 A-117 RED: disconnect/stall pins both reservations and settle pays the estimate, no 120-second idle end exists, and runtime shutdown leaves reservations behind; disconnect writes no usage row already.
+#[tokio::test]
+async fn a_stream_ends_when_the_client_disconnects_or_the_upstream_stays_silent_for_120_seconds_a_reservation_never_becomes_burn_without_a_usage_row_settle_pays_only_metered_burn_a_restart_releases_every_reservation_shutdown_waits_for_the_releases()
+ {
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let gate = Arc::new(Notify::new());
+        let mock = spawn_raw(vec![RawAnswer::stalled_sse(gate.clone())]).await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        quota_rule(&app, &token, &stack.key_id, 1_000_000).await;
+        let mut body = stream_chat_body(KNOWN_MODEL);
+        body["max_tokens"] = json!(1_000);
+        let response = app
+            .clone()
+            .oneshot(chat_req(&stack.key_raw, &body))
+            .await
+            .expect("stalled stream headers");
+        assert_eq!(response.status(), StatusCode::OK);
+        drop(response);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        record_mismatch(
+            &mut failures,
+            "disconnect quota release",
+            &json!(reserved_tokens(&td.pool, &stack.key_id).await),
+            &json!(0),
+        );
+        let rows = positions(&app, &token, &stack.pool_id).await;
+        record_mismatch(
+            &mut failures,
+            "disconnect bucket release",
+            &json!(position_sum(&rows, &stack.depositor_id, "burned_micros")),
+            &json!(0),
+        );
+        if !usage_events(&app, &token, &stack.pool_id).await.is_empty() {
+            failures.push("disconnect wrote a usage row without metered content".to_string());
+        }
+        let (status, settlement) = settle(&app, &token, &stack.pool_id).await;
+        assert_eq!(status, StatusCode::OK, "disconnect settle: {settlement}");
+        record_mismatch(
+            &mut failures,
+            "settle pays only metered burn",
+            &settlement["distributable_micros"],
+            &json!(0),
+        );
+        gate.notify_waiters();
+
+        let idle_gate = Arc::new(Notify::new());
+        let idle_mock = spawn_raw(vec![RawAnswer::stalled_sse(idle_gate.clone())]).await;
+        let idle_app = test_app(td.pool.clone(), &idle_mock).await;
+        let idle_stack = provision_root(&idle_app, &token, &idle_mock, &[KNOWN_MODEL]).await;
+        quota_rule(&idle_app, &token, &idle_stack.key_id, 1_000_000).await;
+        let idle = tokio::time::timeout(
+            Duration::from_secs(121),
+            call_bytes(
+                &idle_app,
+                chat_req(&idle_stack.key_raw, &stream_chat_body(KNOWN_MODEL)),
+            ),
+        )
+        .await;
+        if idle.is_err() {
+            failures.push("upstream silence for 120 seconds did not end the stream".to_string());
+        }
+        idle_gate.notify_waiters();
+    }
+
+    let dir = tempfile::tempdir().expect("shutdown database directory");
+    let file = dir.path().join("shutdown.db");
+    std::fs::File::create(&file).expect("shutdown database");
+    let url = format!("sqlite://{}", file.display());
+    let (key_id, pool_id, depositor_id) = tokio::task::spawn_blocking({
+        let url = url.clone();
+        move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("inner runtime");
+            let result = runtime.block_on(async {
+                let pool = Db::connect(&url).await.expect("shutdown connect");
+                db::run_migrations(&pool)
+                    .await
+                    .expect("shutdown migrations");
+                let gate = Arc::new(Notify::new());
+                let mock = spawn_raw(vec![RawAnswer::stalled_sse(gate)]).await;
+                let app = test_app(pool.clone(), &mock).await;
+                let token = bootstrap_admin_and_login(&pool, &app).await;
+                let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+                quota_rule(&app, &token, &stack.key_id, 1_000_000).await;
+                let mut body = stream_chat_body(KNOWN_MODEL);
+                body["max_tokens"] = json!(1_000);
+                let response = app
+                    .clone()
+                    .oneshot(chat_req(&stack.key_raw, &body))
+                    .await
+                    .expect("shutdown stream headers");
+                assert_eq!(response.status(), StatusCode::OK);
+                assert!(reserved_tokens(&pool, &stack.key_id).await > 0);
+                (stack.key_id, stack.pool_id, stack.depositor_id)
+            });
+            runtime.shutdown_timeout(Duration::from_millis(50));
+            result
+        }
+    })
+    .await
+    .expect("shutdown thread");
+    let pool = Db::connect(&url).await.expect("restart connect");
+    record_mismatch(
+        &mut failures,
+        "restart/shutdown quota release",
+        &json!(reserved_tokens(&pool, &key_id).await),
+        &json!(0),
+    );
+    let sql = pool.sql(
+        "SELECT CAST(COALESCE(SUM(burned_micros), 0) AS BIGINT) AS b \
+         FROM depositor_bucket_positions WHERE pool_id = ? AND depositor_id = ?",
+    );
+    let burned: i64 = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(&pool_id)
+        .bind(&depositor_id)
+        .fetch_one(pool.pool())
+        .await
+        .expect("restart burned")
+        .get("b");
+    record_mismatch(
+        &mut failures,
+        "restart/shutdown bucket release",
+        &json!(burned),
+        &json!(0),
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 31 R26 A-123 RED: legacy list rows use replacement counts (10 vs 1,200), summaries use the new rule and negative declared reasoning, and 0020 adds columns without backfilling them; stored cost and past-day request count already hold.
+#[tokio::test]
+async fn history_is_frozen_as_it_was_billed_rows_written_before_migration_0020_keep_billed_counts_that_match_their_stored_cost_and_a_past_days_totals_do_not_change_after_the_upgrade()
+ {
+    let insert_sql = |pool: &Db| {
+        pool.sql(
+            "INSERT INTO usage_events \
+             (id, ts, pool_key_id, pool_id, model, prompt_tokens, completion_tokens, \
+              cost_micros, latency_ms, status, count_source, tokenizer_id, \
+              gateway_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 10, '200', ?, ?, ?, ?, ?)",
+        )
+    };
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let mock = spawn_raw(Vec::new()).await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        let ts = db::now_ms() - 2 * 86_400_000;
+        for (id, model, prompt, completion, cost, gateway_prompt, declared) in [
+            (
+                "m16-pre20-floor",
+                KNOWN_MODEL,
+                1_200_i64,
+                2_i64,
+                180_300_i64,
+                10_i64,
+                None,
+            ),
+            (
+                "m16-pre20-negative",
+                UNKNOWN_MODEL,
+                4_i64,
+                2_i64,
+                900_i64,
+                4_i64,
+                Some(-500_i64),
+            ),
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(insert_sql(&td.pool).as_str()))
+                .bind(format!("{id}-{}", db::new_id()))
+                .bind(ts)
+                .bind(&stack.key_id)
+                .bind(&stack.pool_id)
+                .bind(model)
+                .bind(prompt)
+                .bind(completion)
+                .bind(cost)
+                .bind("gateway")
+                .bind("m16-word-v1")
+                .bind(Some(gateway_prompt))
+                .bind(Some(2_i64))
+                .bind(declared)
+                .execute(td.pool.pool())
+                .await
+                .expect("legacy usage row");
+        }
+        let events = usage_events(&app, &token, &stack.pool_id).await;
+        let floor = events
+            .iter()
+            .find(|event| event["model"] == KNOWN_MODEL)
+            .expect("floor row");
+        record_mismatch(
+            &mut failures,
+            "legacy list prompt",
+            &floor["prompt_tokens"],
+            &json!(1_200),
+        );
+        record_mismatch(
+            &mut failures,
+            "legacy list completion",
+            &floor["completion_tokens"],
+            &json!(2),
+        );
+        record_mismatch(
+            &mut failures,
+            "legacy stored cost",
+            &floor["cost_micros"],
+            &json!(180_300),
+        );
+        let negative = events
+            .iter()
+            .find(|event| event["model"] == UNKNOWN_MODEL)
+            .expect("negative row");
+        record_mismatch(
+            &mut failures,
+            "legacy negative reasoning completion",
+            &negative["completion_tokens"],
+            &json!(2),
+        );
+        let (status, summary) = call(
+            &app,
+            api(
+                "GET",
+                &format!("/api/v1/usage/summary?pool_id={}&days=7", stack.pool_id),
+                &token,
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "history summary: {summary}");
+        record_mismatch(
+            &mut failures,
+            "legacy summary total",
+            &summary["totals"]["tokens"],
+            &json!(1_208),
+        );
+        let day_start =
+            tributary_common::time::period_start_ms(tributary_common::time::Period::Day, ts);
+        let day = summary["days"]
+            .as_array()
+            .expect("history days")
+            .iter()
+            .find(|day| day["day_start_ms"] == json!(day_start))
+            .expect("past day");
+        record_mismatch(
+            &mut failures,
+            "legacy past-day tokens",
+            &day["tokens"],
+            &json!(1_208),
+        );
+        record_mismatch(
+            &mut failures,
+            "legacy past-day requests",
+            &day["requests"],
+            &json!(2),
+        );
+    }
+
+    let dir = tempfile::tempdir().expect("legacy migration directory");
+    let file = dir.path().join("legacy.db");
+    std::fs::File::create(&file).expect("legacy database");
+    let pool = Db::connect(&format!("sqlite://{}", file.display()))
+        .await
+        .expect("legacy connect");
+    db::MIGRATIONS
+        .run_to(19, pool.pool())
+        .await
+        .expect("migrate to 0019");
+    let org_id = common::seed_org(&pool).await;
+    let pool_id = common::seed_pool(&pool, &org_id, &[KNOWN_MODEL]).await;
+    let (_raw, key_id) = common::seed_key(&pool, Some(&pool_id), "active", None, None).await;
+    let ts = db::now_ms() - 2 * 86_400_000;
+    sqlx::query(sqlx::AssertSqlSafe(insert_sql(&pool).as_str()))
+        .bind(format!("m16-real-pre20-{}", db::new_id()))
+        .bind(ts)
+        .bind(&key_id)
+        .bind(&pool_id)
+        .bind(KNOWN_MODEL)
+        .bind(1_200_i64)
+        .bind(2_i64)
+        .bind(180_300_i64)
+        .bind("gateway")
+        .bind("m16-word-v1")
+        .bind(Some(10_i64))
+        .bind(Some(2_i64))
+        .bind(None::<i64>)
+        .execute(pool.pool())
+        .await
+        .expect("real pre-0020 row");
+    db::run_migrations(&pool)
+        .await
+        .expect("upgrade through 0020");
+    let sql = pool.sql(
+        "SELECT billed_prompt_tokens, billed_completion_tokens, cost_micros \
+         FROM usage_events WHERE pool_key_id = ?",
+    );
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(&key_id)
+        .fetch_one(pool.pool())
+        .await
+        .expect("backfilled row");
+    record_mismatch(
+        &mut failures,
+        "0020 backfill prompt",
+        &json!(row.get::<Option<i64>, _>("billed_prompt_tokens")),
+        &json!(Some(1_200)),
+    );
+    record_mismatch(
+        &mut failures,
+        "0020 backfill completion",
+        &json!(row.get::<Option<i64>, _>("billed_completion_tokens")),
+        &json!(Some(2)),
+    );
+    record_mismatch(
+        &mut failures,
+        "0020 preserves stored cost",
+        &json!(row.get::<i64, _>("cost_micros")),
+        &json!(180_300),
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 32 R27 A-120 RED: upstream 500 consumes request quota and flags, 200 error/empty-choice bodies bill as success, and an aborted zero-token stream is a billed 200 rather than a free 502; the 500 zero-cost row is already GREEN.
+#[tokio::test]
+async fn a_2xx_answer_that_carries_an_error_object_or_no_choices_is_a_failure_and_burns_nothing_a_failed_request_does_not_count_against_a_request_limit_a_failed_row_carries_no_discrepancy_flags()
+ {
+    for td in test_dbs().await {
+        let error = br#"{"error":{"message":"overloaded","type":"server_error"}}"#.to_vec();
+        let empty = br#"{"id":"m16-empty","model":"m16-word","choices":[]}"#.to_vec();
+        let mock = spawn_raw(vec![
+            RawAnswer::json(error.clone()).with_status(StatusCode::INTERNAL_SERVER_ERROR),
+            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 4, 2)),
+            RawAnswer::json(error),
+            RawAnswer::json(empty),
+            RawAnswer::sse(b": keep-alive\n\n".to_vec()).aborted(),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        let (status, rule) = call(
+            &app,
+            api(
+                "POST",
+                "/api/v1/quota-rules",
+                &token,
+                Some(&json!({
+                    "subject_kind": "pool_key", "subject_id": stack.key_id,
+                    "period": "minute", "limit_requests": 1
+                })),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "request limit: {rule}");
+        let mut failures = Vec::new();
+        let (status, response) =
+            call(&app, chat_req(&stack.key_raw, &chat_body(KNOWN_MODEL))).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{response}");
+        let failed = wait_new_event(&app, &token, &stack, &HashSet::new()).await;
+        record_mismatch(&mut failures, "500 cost", &failed["cost_micros"], &json!(0));
+        record_mismatch(
+            &mut failures,
+            "500 flags",
+            &failed["recount_flags"],
+            &json!([]),
+        );
+        let (status, response) =
+            call(&app, chat_req(&stack.key_raw, &chat_body(KNOWN_MODEL))).await;
+        record_mismatch(
+            &mut failures,
+            "failed request does not consume limit_requests",
+            &json!(status.as_u16()),
+            &json!(200),
+        );
+        if status != StatusCode::OK {
+            failures.push(format!("request after upstream 500 was denied: {response}"));
+        }
+
+        let stack2 = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        let mut seen = HashSet::new();
+        for (label, stream, expected_status) in [
+            ("200 error object", false, 200),
+            ("200 empty choices", false, 200),
+            ("aborted before any token", true, 502),
+        ] {
+            let body = if stream {
+                stream_chat_body(KNOWN_MODEL)
+            } else {
+                chat_body(KNOWN_MODEL)
+            };
+            let (status, raw) = call_bytes(&app, chat_req(&stack2.key_raw, &body)).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} status"),
+                &json!(status.as_u16()),
+                &json!(expected_status),
+            );
+            assert!(!raw.is_empty(), "{label}: empty gateway response");
+            if let Some(event) = wait_new_event_opt(&app, &token, &stack2, &seen, 100).await {
+                seen.insert(event["id"].as_str().expect("event id").to_string());
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} cost"),
+                    &event["cost_micros"],
+                    &json!(0),
+                );
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} flags"),
+                    &event["recount_flags"],
+                    &json!([]),
+                );
+            }
+        }
+        let rows = positions(&app, &token, &stack2.pool_id).await;
+        record_mismatch(
+            &mut failures,
+            "failed rows bucket burn",
+            &json!(position_sum(&rows, &stack2.depositor_id, "burned_micros")),
+            &json!(0),
+        );
+        record_mismatch(
+            &mut failures,
+            "failed rows token window",
+            &usage_window_tokens(&app, &token, &stack2).await,
+            &json!(0),
+        );
+        assert!(failures.is_empty(), "{}: {}", td.name, failures.join("\n"));
+    }
+}
+
+// 33 R30 A-122 RED: no runtime verifier/derivation command or Dockerfile ENV exists, awk passes quoted-key corruption and rejects valid TOML, and the image registry is hand-written; corrupt/missing refusals pass only as unknown-command exits.
+#[test]
+fn the_build_verifier_is_the_gateway_itself_one_command_parses_the_registry_with_the_runtimes_parser_and_prepares_every_model_the_images_registry_is_derived_from_the_one_registry_with_the_test_fixtures_excluded_so_a_model_present_in_one_and_absent_from_the_other_cannot_exist()
+ {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let binary = env!("CARGO_BIN_EXE_tributary-gateway");
+    let dir = tempfile::tempdir().expect("runtime verifier fixtures");
+    let good = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/m16_word_tokenizer.json"),
+    )
+    .expect("good tokenizer");
+    std::fs::write(dir.path().join("good.json"), &good).expect("good asset");
+    std::fs::write(dir.path().join("corrupt.json"), b"corrupt").expect("corrupt asset");
+    std::fs::create_dir(dir.path().join("sub dir")).expect("spaced directory");
+    std::fs::write(dir.path().join("sub dir/good.json"), &good).expect("spaced asset");
+    let hash = format!("{:x}", Sha256::digest(&good));
+    let entry = |model: &str, asset: &str| {
+        format!(
+            "[[models]]\nmodel_id = \"{model}\"\ntokenizer_id = \"{model}-v1\"\nasset_path = \"{asset}\"\nasset_sha256 = \"{hash}\"\n"
+        )
+    };
+    let verify = |path: &Path| {
+        Command::new(binary)
+            .arg("verify-tokenizers")
+            .arg(path)
+            .output()
+            .expect("runtime verifier")
+    };
+    let mut failures = Vec::new();
+    let quoted = dir.path().join("quoted.toml");
+    std::fs::write(
+        &quoted,
+        format!(
+            "{}\n[[models]]\nmodel_id = \"bad\"\ntokenizer_id = \"bad-v1\"\n\"asset_path\" = \"corrupt.json\"\n\"asset_sha256\" = \"{hash}\"\n",
+            entry("good", "good.json")
+        ),
+    )
+    .expect("quoted registry");
+    assert!(
+        tributary_recount::TokenizerRegistry::open(&quoted)
+            .expect("quoted TOML")
+            .prepare("bad")
+            .is_err()
+    );
+    if verify(&quoted).status.success() {
+        failures.push("runtime verifier accepted corrupt asset under quoted keys".to_string());
+    }
+    for (name, text) in [
+        (
+            "single-quotes.toml",
+            format!(
+                "[[models]]\nmodel_id = 'good'\ntokenizer_id = 'good-v1'\nasset_path = 'good.json'\nasset_sha256 = '{hash}'\n"
+            ),
+        ),
+        (
+            "inline-comment.toml",
+            format!(
+                "[[models]]\nmodel_id = \"good\"\ntokenizer_id = \"good-v1\"\nasset_path = \"good.json\"\nasset_sha256 = \"{hash}\" # pinned\n"
+            ),
+        ),
+        (
+            "reordered.toml",
+            format!(
+                "[[models]]\nmodel_id = \"good\"\ntokenizer_id = \"good-v1\"\nasset_sha256 = \"{hash}\"\nasset_path = \"good.json\"\n"
+            ),
+        ),
+        (
+            "spaced-path.toml",
+            format!(
+                "[[models]]\nmodel_id = \"good\"\ntokenizer_id = \"good-v1\"\nasset_path = \"sub dir/good.json\"\nasset_sha256 = \"{hash}\"\n"
+            ),
+        ),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).expect("valid registry");
+        assert!(
+            tributary_recount::TokenizerRegistry::open(&path)
+                .expect(name)
+                .prepare("good")
+                .is_ok()
+        );
+        let output = verify(&path);
+        if !output.status.success() {
+            failures.push(format!(
+                "{name}: runtime verifier refused valid TOML: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+    }
+    let missing = dir.path().join("missing.toml");
+    std::fs::write(&missing, entry("missing", "missing.json")).expect("missing registry");
+    if verify(&missing).status.success() {
+        failures.push("runtime verifier accepted a missing asset".to_string());
+    }
+
+    let derived = dir.path().join("tokenizers.image.toml");
+    let derive = Command::new(binary)
+        .arg("verify-tokenizers")
+        .arg(registry())
+        .arg("--derive-image")
+        .arg(&derived)
+        .output()
+        .expect("derive image registry");
+    if !derive.status.success() {
+        failures.push(format!(
+            "image derivation failed: {}",
+            String::from_utf8_lossy(&derive.stderr)
+        ));
+    }
+    let derived_text = std::fs::read_to_string(&derived).unwrap_or_default();
+    if derived_text.contains("m16-word")
+        || derived_text.contains("m16-corrupt")
+        || derived_text.contains("m16-missing")
+    {
+        failures.push("derived image registry contains a test fixture model".to_string());
+    }
+    if !derived_text.contains("Qwen/Qwen2.5-7B-Instruct") {
+        failures.push("derived image registry omits the production model".to_string());
+    }
+    let dockerfile = std::fs::read_to_string(root.join("deploy/Dockerfile")).expect("Dockerfile");
+    if !dockerfile.contains("ENV TRIBUTARY_TOKENIZER_REGISTRY") {
+        failures.push("Dockerfile lacks ENV TRIBUTARY_TOKENIZER_REGISTRY".to_string());
+    }
+    if !dockerfile.contains("verify-tokenizers") || !dockerfile.contains("--derive-image") {
+        failures
+            .push("Dockerfile does not derive the image registry through the gateway".to_string());
+    }
+    let handwritten = root.join("crates/recount/tokenizers.image.toml");
+    if handwritten.exists() {
+        let text = std::fs::read_to_string(handwritten).expect("image registry");
+        if !text.contains("GENERATED FROM tokenizers.toml") || text != derived_text {
+            failures.push("a hand-written or stale second registry remains".to_string());
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 34 R29 A-125 A-108 RED: date/case aliases fall back to supplier unflagged and model mismatches carry no flag; a declared alias returned for the canonical request is already counted without a mismatch.
+#[tokio::test]
+async fn the_registry_may_list_aliases_for_a_model_matched_without_regard_to_case_when_the_supplier_answers_as_a_model_that_is_neither_the_requested_one_nor_a_declared_alias_the_row_is_flagged_supplier_model_mismatch()
+ {
+    const DATE_ALIAS: &str = "m16-word-2026-12-11";
+    const UPPER: &str = "M16-WORD";
+    const UNDECLARED: &str = "m16-word-2026-12-12";
+    for td in test_dbs().await {
+        let mock = spawn_raw(vec![
+            RawAnswer::json(raw_completion(DATE_ALIAS, "alpha beta", 4, 1_000)),
+            RawAnswer::json(raw_completion(UPPER, "alpha beta", 4, 1_000)),
+            RawAnswer::json(raw_completion(UNDECLARED, "alpha beta", 4, 1_000)),
+            RawAnswer::json(raw_completion("gpt-4o-mini", "alpha beta", 4, 2)),
+            RawAnswer::json(raw_completion(DATE_ALIAS, "alpha beta", 4, 2)),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(
+            &app,
+            &token,
+            &mock,
+            &[KNOWN_MODEL, DATE_ALIAS, UPPER, UNDECLARED],
+        )
+        .await;
+        let mut seen = HashSet::new();
+        let mut failures = Vec::new();
+        for (label, requested, source, completion, mismatch) in [
+            ("declared date alias", DATE_ALIAS, "gateway", 2, false),
+            ("case-insensitive canonical", UPPER, "gateway", 2, false),
+            ("undeclared alias", UNDECLARED, "supplier", 1_000, true),
+            ("foreign supplier model", KNOWN_MODEL, "gateway", 2, true),
+            (
+                "declared alias in response",
+                KNOWN_MODEL,
+                "gateway",
+                2,
+                false,
+            ),
+        ] {
+            let (status, response) =
+                call(&app, chat_req(&stack.key_raw, &chat_body(requested))).await;
+            assert_eq!(status, StatusCode::OK, "{label}: {response}");
+            let event = wait_new_event(&app, &token, &stack, &seen).await;
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            record_mismatch(
+                &mut failures,
+                &format!("{label} source"),
+                &event["count_source"],
+                &json!(source),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{label} completion"),
+                &event["completion_tokens"],
+                &json!(completion),
+            );
+            if has_flag(&event, "supplier_model_mismatch") != mismatch {
+                failures.push(format!(
+                    "{label}: supplier_model_mismatch expected {mismatch}: {event}"
+                ));
+            }
+            if source == "gateway" {
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} tokenizer"),
+                    &event["tokenizer_id"],
+                    &json!(WORD_TOKENIZER_ID),
+                );
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} gateway count"),
+                    &event["gateway_completion_tokens"],
+                    &json!(2),
+                );
+            }
+        }
+        assert!(failures.is_empty(), "{}: {}", td.name, failures.join("\n"));
+    }
+}
+
+// 35 R28 A-121 RED: object arguments/output_text/nested text/reasoning/empty names/bare CR/float indexes/lone surrogates and audio flags are mishandled; BOM, text/plain and split-multibyte forwarding/counting already hold.
+#[tokio::test]
+async fn the_extractor_reads_every_shape_a_caller_can_read_tool_arguments_sent_as_an_object_text_parts_of_any_type_and_nested_text_values_a_reasoning_field_an_emptied_streamed_tool_name_that_no_longer_wipes_the_name_carriage_return_line_endings_a_fractional_choice_index_and_a_lone_surrogate_escape_as_javascript_and_python_decode_it_a_byte_order_mark_or_a_stream_served_as_text_is_not_repaired_and_audio_without_a_transcript_is_flagged_answer_uncounted_and_never_guessed()
+ {
+    const TEXT: &str = "alpha beta gamma delta";
+    let tokenizer = tributary_recount::TokenizerRegistry::open_default()
+        .expect("registry")
+        .prepare(KNOWN_MODEL)
+        .expect("prepare")
+        .expect("word tokenizer");
+    let object_argument_tokens = tokenizer.count(r#"{"value":"alpha beta gamma delta"}"#);
+    assert_eq!(object_argument_tokens, 8);
+    for td in test_dbs().await {
+        let message = |message: Value| {
+            RawAnswer::json(
+                json!({
+                    "id": "m16-r28", "object": "chat.completion", "model": KNOWN_MODEL,
+                    "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 4, "completion_tokens": 4}
+                })
+                .to_string()
+                .into_bytes(),
+            )
+        };
+        let streamed = |delta: Value| {
+            RawAnswer::sse(
+                format!(
+                    "{}{}{}",
+                    raw_sse_event(json!([{"index": 0, "delta": delta}])),
+                    raw_usage_chunk(4, 4),
+                    "data: [DONE]\n\n"
+                )
+                .into_bytes(),
+            )
+        };
+        let object_args = json!({"value": TEXT});
+        let empty_name = |index: usize, name: &str, arguments: &str| json!({"index": 0, "function": {"name": name, "arguments": arguments}, "id": format!("call-{index}"), "type": "function"});
+        let float_messages = json!([
+            {"index": 0.0, "message": {"role": "assistant", "content": null, "tool_calls": [
+                {"index": 0, "function": {"name": "alpha", "arguments": "beta"}}
+            ]}},
+            {"index": 1.0, "message": {"role": "assistant", "content": null, "tool_calls": [
+                {"index": 0, "function": {"name": "gamma", "arguments": "delta"}}
+            ]}}
+        ]);
+        let float_json = json!({
+            "id": "m16-float", "model": KNOWN_MODEL, "choices": float_messages,
+            "usage": {"prompt_tokens": 4, "completion_tokens": 4}
+        });
+        let float_sse = format!(
+            "{}{}{}{}",
+            raw_sse_event(
+                json!([{"index": 0.0, "delta": {"tool_calls": [{"index": 0, "function": {"name": "alpha", "arguments": "beta"}}]}}])
+            ),
+            raw_sse_event(
+                json!([{"index": 1.0, "delta": {"tool_calls": [{"index": 0, "function": {"name": "gamma", "arguments": "delta"}}]}}])
+            ),
+            raw_usage_chunk(4, 4),
+            "data: [DONE]\n\n"
+        );
+        let lone_json = format!(
+            "{{\"id\":\"m16-lone\",\"object\":\"chat.completion\",\"model\":\"{KNOWN_MODEL}\",\"choices\":[{{\"index\":0,\"message\":{{\"role\":\"assistant\",\"content\":\"alpha beta gamma delta \\ud83d\"}},\"finish_reason\":\"stop\"}}],\"usage\":{{\"prompt_tokens\":4,\"completion_tokens\":4}}}}"
+        );
+        let lone_sse = format!(
+            "data: {{\"id\":\"m16-lone\",\"model\":\"{KNOWN_MODEL}\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"alpha beta gamma delta \\ud83d\"}}}}]}}\n\n{}data: [DONE]\n\n",
+            raw_usage_chunk(4, 4)
+        );
+        let mut bom_json = vec![0xEF, 0xBB, 0xBF];
+        bom_json.extend_from_slice(&raw_completion(KNOWN_MODEL, TEXT, 4, 4));
+        let mut bom_sse = vec![0xEF, 0xBB, 0xBF];
+        bom_sse.extend_from_slice(
+            format!(
+                "{}{}{}",
+                raw_content_chunk(TEXT),
+                raw_usage_chunk(4, 4),
+                "data: [DONE]\n\n"
+            )
+            .as_bytes(),
+        );
+        let mut bom_sse_forwarded = vec![0xEF, 0xBB, 0xBF];
+        bom_sse_forwarded.extend_from_slice(
+            format!("{}{}", raw_content_chunk(TEXT), "data: [DONE]\n\n").as_bytes(),
+        );
+        let plain_sse = RawAnswer::sse(
+            format!(
+                "{}{}{}",
+                raw_content_chunk(TEXT),
+                raw_usage_chunk(4, 4),
+                "data: [DONE]\n\n"
+            )
+            .into_bytes(),
+        )
+        .with_content_type("text/plain");
+        let bare_cr = format!(
+            "data: {{\"id\":\"m16-cr\",\"model\":\"{KNOWN_MODEL}\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{TEXT}\"}}}}]}}\r\rdata: {{\"model\":\"{KNOWN_MODEL}\",\"choices\":[],\"usage\":{{\"prompt_tokens\":4,\"completion_tokens\":4}}}}\r\rdata: [DONE]\r\r"
+        );
+        let bare_cr_chunks = {
+            let bytes = bare_cr.into_bytes();
+            let split = bytes.len() / 2;
+            vec![bytes[..split].to_vec(), bytes[split..].to_vec()]
+        };
+        let multibyte = format!(
+            "{}{}{}",
+            raw_content_chunk("alpha é beta gamma delta"),
+            raw_usage_chunk(4, 5),
+            "data: [DONE]\n\n"
+        )
+        .into_bytes();
+        let multibyte_split = multibyte
+            .windows(2)
+            .position(|window| window == [0xC3, 0xA9])
+            .expect("UTF-8 é")
+            + 1;
+        let multibyte_chunks = vec![
+            multibyte[..multibyte_split].to_vec(),
+            multibyte[multibyte_split..].to_vec(),
+        ];
+        let audio_message = json!({"role": "assistant", "content": "alpha beta", "audio": {"id": "a1", "data": "AAAA"}});
+        let audio_delta = json!({"content": "alpha beta", "audio": {"id": "a1", "data": "AAAA"}});
+        let mut legs = vec![
+            ("object arguments buffered", false, message(json!({"role": "assistant", "content": null, "tool_calls": [{"index": 0, "function": {"arguments": object_args.clone()}}]})), object_argument_tokens, false, false),
+            ("object arguments streamed", true, streamed(json!({"tool_calls": [{"index": 0, "function": {"arguments": object_args}}]})), object_argument_tokens, false, false),
+            ("output_text buffered", false, message(json!({"role": "assistant", "content": [{"type": "output_text", "text": TEXT}]})), 4, false, false),
+            ("output_text streamed", true, streamed(json!({"content": [{"type": "output_text", "text": TEXT}]})), 4, false, false),
+            ("nested text buffered", false, message(json!({"role": "assistant", "content": [{"type": "text", "text": {"value": TEXT}}]})), 4, false, false),
+            ("nested text streamed", true, streamed(json!({"content": [{"type": "text", "text": {"value": TEXT}}]})), 4, false, false),
+            ("reasoning field buffered", false, message(json!({"role": "assistant", "content": null, "reasoning": TEXT})), 4, false, false),
+            ("reasoning field streamed", true, streamed(json!({"reasoning": TEXT})), 4, false, false),
+            ("empty tool name buffered", false, message(json!({"role": "assistant", "content": null, "tool_calls": [empty_name(0, "alpha beta gamma", ""), empty_name(1, "", "delta")]})), 4, false, false),
+            ("empty tool name streamed", true, RawAnswer::sse(format!("{}{}{}{}", raw_sse_event(json!([{"index": 0, "delta": {"tool_calls": [empty_name(0, "alpha beta gamma", "")]}}])), raw_sse_event(json!([{"index": 0, "delta": {"tool_calls": [empty_name(1, "", "delta")]}}])), raw_usage_chunk(4, 4), "data: [DONE]\n\n").into_bytes()), 4, false, false),
+            ("bare CR streamed", true, RawAnswer::chunked_sse(bare_cr_chunks), 4, false, false),
+            ("multibyte split streamed", true, RawAnswer::chunked_sse(multibyte_chunks), 5, false, false),
+            ("fractional choice buffered", false, RawAnswer::json(float_json.to_string().into_bytes()), 4, false, false),
+            ("fractional choice streamed", true, RawAnswer::sse(float_sse.into_bytes()), 4, false, false),
+            ("lone surrogate buffered", false, RawAnswer::json(lone_json.into_bytes()), 4, false, false),
+            ("lone surrogate streamed", true, RawAnswer::sse(lone_sse.into_bytes()), 4, false, false),
+            ("audio buffered", false, message(audio_message), 2, true, false),
+            ("audio streamed", true, streamed(audio_delta), 2, true, false),
+            ("BOM buffered", false, RawAnswer::json(bom_json), 0, false, true),
+            ("BOM streamed", true, RawAnswer::sse(bom_sse), 0, false, true),
+            ("text plain buffered request", false, plain_sse.clone(), 0, false, true),
+            ("text plain streamed request", true, plain_sse, 0, false, true),
+        ];
+        let mock = spawn_raw(legs.iter().map(|leg| leg.2.clone()).collect()).await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        let mut seen = HashSet::new();
+        let mut failures = Vec::new();
+        for (label, stream, answer, expected, audio, exact_wire) in legs.drain(..) {
+            let body = if stream {
+                stream_chat_body(KNOWN_MODEL)
+            } else {
+                chat_body(KNOWN_MODEL)
+            };
+            let (status, raw) = call_bytes(&app, chat_req(&stack.key_raw, &body)).await;
+            assert_eq!(status, StatusCode::OK, "{label}");
+            assert!(!raw.is_empty(), "{label}: empty response");
+            let expected_wire = if label == "BOM streamed" {
+                &bom_sse_forwarded
+            } else {
+                &answer.body
+            };
+            if exact_wire && raw != *expected_wire {
+                failures.push(format!(
+                    "{label}: gateway repaired or changed forwarded bytes"
+                ));
+            }
+            let event = wait_new_event(&app, &token, &stack, &seen).await;
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            record_mismatch(
+                &mut failures,
+                &format!("{label} gateway completion"),
+                &event["gateway_completion_tokens"],
+                &json!(expected),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{label} billed completion"),
+                &event["completion_tokens"],
+                &json!(expected),
+            );
+            if audio && !has_flag(&event, "answer_uncounted") {
+                failures.push(format!("{label}: answer_uncounted missing: {event}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}: {}", td.name, failures.join("\n"));
+    }
+}
+
+// 36 R23 A-116 A-119 A-126 A-128 RED: absurd limits overflow estimate_tokens, invalid shapes reach upstream, huge declarations are trusted, and visible-over-limit reconciliation panics; absent/null/zero/one-billion limits are served.
+#[tokio::test]
+async fn the_boundaries_hold_a_limit_that_is_absurd_negative_fractional_or_not_a_number_is_refused_or_ignored_before_any_reserve_and_the_estimate_never_overflows_a_declared_reasoning_count_outside_0_to_one_billion_is_refused_as_evidence_a_visible_answer_longer_than_its_limit_never_panics_and_is_billed_at_the_gateways_count()
+ {
+    let shapes = [
+        ("absent", Value::Null),
+        ("null", Value::Null),
+        ("negative", json!(-1)),
+        ("zero", json!(0)),
+        ("one billion", json!(1_000_000_000_i64)),
+        ("one billion and one", json!(1_000_000_001_i64)),
+        ("i64 max", json!(i64::MAX)),
+        ("fractional", json!(1.5)),
+        ("string", json!("10")),
+        ("array", json!([])),
+    ];
+    let mut failures = Vec::new();
+    for field in ["max_tokens", "max_completion_tokens"] {
+        for (label, value) in &shapes {
+            let mut body = chat_body(KNOWN_MODEL);
+            if *label != "absent" {
+                body[field] = value.clone();
+            }
+            if std::panic::catch_unwind(|| tributary_gateway::quota::estimate_tokens(&body))
+                .is_err()
+            {
+                failures.push(format!("estimate_tokens panicked for {field} {label}"));
+            }
+        }
+    }
+    let visible = std::panic::catch_unwind(|| {
+        tributary_recount::reconcile_counts(tributary_recount::RecountInput {
+            supplier_prompt: 4,
+            supplier_completion: 4,
+            gateway_prompt: Some(4),
+            gateway_completion: Some(4),
+            declared_reasoning: Some(0),
+            completion_limit: Some(1),
+            estimate_tokens: 262,
+            success: true,
+        })
+    });
+    match visible {
+        Ok(counts) => record_mismatch(
+            &mut failures,
+            "visible over limit billed completion",
+            &json!(counts.billed_completion_tokens),
+            &json!(4),
+        ),
+        Err(_) => {
+            failures.push("visible answer over its limit panicked reconcile_counts".to_string())
+        }
+    }
+
+    for td in test_dbs().await {
+        let mock = spawn_raw(
+            (0..20)
+                .map(|_| RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 4, 2)))
+                .collect(),
+        )
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root_with_contribution(
+            &app,
+            &token,
+            &mock,
+            &[KNOWN_MODEL],
+            4_000_000_000_000,
+        )
+        .await;
+        let url = spawn_gateway(&app).await;
+        for field in ["max_tokens", "max_completion_tokens"] {
+            for (label, value) in &shapes {
+                let mut body = chat_body(KNOWN_MODEL);
+                if *label != "absent" {
+                    body[field] = value.clone();
+                }
+                let expected = if matches!(*label, "absent" | "null" | "zero" | "one billion") {
+                    200
+                } else {
+                    400
+                };
+                let before = mock.captured_count();
+                let (status, response) = call_wire(&url, &stack.key_raw, &body).await;
+                record_mismatch(
+                    &mut failures,
+                    &format!("{field} {label} status"),
+                    &json!(status.as_u16()),
+                    &json!(expected),
+                );
+                if expected == 400 {
+                    record_mismatch(
+                        &mut failures,
+                        &format!("{field} {label} pre-reserve refusal"),
+                        &json!(mock.captured_count()),
+                        &json!(before),
+                    );
+                    record_mismatch(
+                        &mut failures,
+                        &format!("{field} {label} reservation"),
+                        &json!(reserved_tokens(&td.pool, &stack.key_id).await),
+                        &json!(0),
+                    );
+                }
+                if status != StatusCode::OK && expected == 200 {
+                    failures.push(format!(
+                        "{field} {label}: expected served request, got {response}"
+                    ));
+                }
+            }
+        }
+        let before = mock.captured_count();
+        let raw = format!(
+            "{{\"model\":\"{KNOWN_MODEL}\",\"messages\":[{{\"role\":\"user\",\"content\":\"alpha beta gamma delta\"}}],\"max_tokens\":10,\"max_tokens\":1000000001}}"
+        );
+        let repeated = reqwest::Client::new()
+            .post(&url)
+            .bearer_auth(&stack.key_raw)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(raw)
+            .send()
+            .await;
+        let status = repeated
+            .map(|response| response.status())
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        record_mismatch(
+            &mut failures,
+            "repeated limit status",
+            &json!(status.as_u16()),
+            &json!(400),
+        );
+        record_mismatch(
+            &mut failures,
+            "repeated limit pre-reserve refusal",
+            &json!(mock.captured_count()),
+            &json!(before),
+        );
+
+        let declaration_mock = spawn_raw(vec![
+            RawAnswer::json(declared_completion("alpha beta", 2, -1)),
+            RawAnswer::json(declared_completion("alpha beta", 2, 1_000_000_001)),
+            RawAnswer::json(declared_completion("alpha beta", 2, i64::MAX)),
+        ])
+        .await;
+        let declaration_app = test_app(td.pool.clone(), &declaration_mock).await;
+        let declaration_stack =
+            provision_root(&declaration_app, &token, &declaration_mock, &[KNOWN_MODEL]).await;
+        let mut seen = HashSet::new();
+        for label in [
+            "negative reasoning",
+            "above-billion reasoning",
+            "i64-max reasoning",
+        ] {
+            let mut body = chat_body(KNOWN_MODEL);
+            body["max_tokens"] = json!(10);
+            let (status, response) = call(
+                &declaration_app,
+                chat_req(&declaration_stack.key_raw, &body),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{label}: {response}");
+            let event = wait_new_event(&declaration_app, &token, &declaration_stack, &seen).await;
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            record_mismatch(
+                &mut failures,
+                &format!("{label} trusted"),
+                &json!(event["trusted_reasoning_tokens"].as_i64().unwrap_or(0)),
+                &json!(0),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{label} billed"),
+                &event["completion_tokens"],
+                &json!(2),
+            );
+            let invalid = event["recount_flags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|flag| flag.as_str().is_some_and(|flag| flag.contains("invalid")));
+            if !invalid {
+                failures.push(format!(
+                    "{label}: declaration not refused as evidence: {event}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 37 A-124 pins M06 (prompt_valid=true), M07 (verifier skips missing assets), M11 (ignore max_completion_tokens), M12 (member cap uses raw counts): all four legs are GREEN on main and RED on their named mutants.
+#[tokio::test]
+async fn four_pins_a_negative_or_absurd_prompt_count_raises_supplier_prompt_invalid_the_verifier_refuses_a_missing_asset_file_max_completion_tokens_bounds_the_reasoning_and_the_member_cap_shown_by_get_api_v1_me_keys_uses_the_billed_counts()
+ {
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let mock = spawn_raw(vec![
+            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", -1, 2)),
+            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 1_000_000_001, 2)),
+            RawAnswer::json(declared_completion("alpha beta", 12, 10)),
+            RawAnswer::json(raw_completion(KNOWN_MODEL, &repeated_words(10), 4, 13)),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root_with_contribution(
+            &app,
+            &token,
+            &mock,
+            &[KNOWN_MODEL],
+            4_000_000_000_000,
+        )
+        .await;
+        let mut seen = HashSet::new();
+        for label in ["negative prompt", "absurd prompt"] {
+            let (status, response) =
+                call(&app, chat_req(&stack.key_raw, &chat_body(KNOWN_MODEL))).await;
+            assert_eq!(status, StatusCode::OK, "{label}: {response}");
+            let event = wait_new_event(&app, &token, &stack, &seen).await;
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            record_mismatch(
+                &mut failures,
+                &format!("{label} supplier count"),
+                &event["supplier_prompt_tokens"],
+                &json!(0),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{label} billed count"),
+                &event["prompt_tokens"],
+                &json!(4),
+            );
+            if !has_flag(&event, "supplier_prompt_invalid") {
+                failures.push(format!(
+                    "{label}: supplier_prompt_invalid missing (M06): {event}"
+                ));
+            }
+        }
+        let mut bounded = chat_body(KNOWN_MODEL);
+        bounded["max_completion_tokens"] = json!(8);
+        let (status, response) = call(&app, chat_req(&stack.key_raw, &bounded)).await;
+        assert_eq!(status, StatusCode::OK, "max_completion_tokens: {response}");
+        let event = wait_new_event(&app, &token, &stack, &seen).await;
+        seen.insert(event["id"].as_str().expect("event id").to_string());
+        record_mismatch(
+            &mut failures,
+            "M11 trusted reasoning",
+            &event["trusted_reasoning_tokens"],
+            &json!(6),
+        );
+        record_mismatch(
+            &mut failures,
+            "M11 billed completion",
+            &event["completion_tokens"],
+            &json!(8),
+        );
+
+        quota_rule(&app, &token, &stack.key_id, 1_000).await;
+        let (status, response) =
+            call(&app, chat_req(&stack.key_raw, &chat_body(KNOWN_MODEL))).await;
+        assert_eq!(status, StatusCode::OK, "member cap chat: {response}");
+        let event = wait_new_event(&app, &token, &stack, &seen).await;
+        record_mismatch(
+            &mut failures,
+            "member cap billed setup",
+            &event["completion_tokens"],
+            &json!(10),
+        );
+        let member = member_token_for_key(&td.pool, &app, &stack.key_id).await;
+        let (status, keys) = call(&app, api("GET", "/api/v1/me/keys", &member, None)).await;
+        assert_eq!(status, StatusCode::OK, "member keys: {keys}");
+        let key = keys
+            .as_array()
+            .expect("member keys array")
+            .iter()
+            .find(|key| key["id"] == json!(stack.key_id))
+            .expect("member key");
+        record_mismatch(
+            &mut failures,
+            "M12 member cap used tokens",
+            &key["cap"]["used_tokens"],
+            &json!(38),
+        );
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let script = root.join("deploy/verify-tokenizer-assets.sh");
+    let dir = tempfile::tempdir().expect("missing asset pin");
+    let good = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/m16_word_tokenizer.json"),
+    )
+    .expect("good tokenizer");
+    let missing = dir.path().join("missing.toml");
+    std::fs::write(
+        &missing,
+        format!(
+            "[[models]]\nmodel_id = \"missing\"\ntokenizer_id = \"missing-v1\"\nasset_path = \"missing.json\"\nasset_sha256 = \"{:x}\"\n",
+            Sha256::digest(&good)
+        ),
+    )
+    .expect("missing registry");
+    let output = Command::new("sh")
+        .arg(script)
+        .arg(missing)
+        .output()
+        .expect("missing-asset verifier");
+    if output.status.success() {
+        failures.push("M07: verifier accepted a missing asset".to_string());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
