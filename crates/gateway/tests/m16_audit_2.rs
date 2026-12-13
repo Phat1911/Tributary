@@ -834,6 +834,7 @@ async fn poc_c6_a126_visible_above_max_tokens_with_declared_reasoning_panics_and
 }
 
 // A R18 A-127: reasoning_tokens: 0 flips billing to supplier-wins (+2%) and flags honest traffic, and tolerance lets declared reasoning exceed max_tokens and 4,096 unflagged.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 28"]
 #[tokio::test]
 async fn poc_c6_a127_zero_reasoning_grants_two_percent_inflation_and_tolerance_exceeds_r18_cap() {
     for td in test_dbs().await {
