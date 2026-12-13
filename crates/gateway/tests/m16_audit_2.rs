@@ -891,6 +891,7 @@ async fn poc_c6_a127_zero_reasoning_grants_two_percent_inflation_and_tolerance_e
 }
 
 // A R18/R19 A-128: declared_reasoning is unchecked against MAX_SUPPLIER_COUNT, so max_tokens: i64::MAX - 10 stores near-i64::MAX billed tokens and poisons Postgres usage/summary with 500.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 36"]
 #[tokio::test]
 async fn poc_c6_a128_unchecked_declared_reasoning_exceeds_one_billion_and_poisons_summary() {
     for td in test_dbs().await {
