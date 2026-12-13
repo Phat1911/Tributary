@@ -766,6 +766,7 @@ async fn poc_c6_a119_null_max_completion_tokens_shadows_max_tokens_and_limit_edg
 }
 
 // A R18 A-126: visible tokens exceeding max_tokens with any declared reasoning (even 0) makes signed saturating_sub negative, panicking clamp(0, -n) after bytes are sent and making the served request completely free.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 36"]
 #[tokio::test]
 async fn poc_c6_a126_visible_above_max_tokens_with_declared_reasoning_panics_and_makes_request_free()
  {
