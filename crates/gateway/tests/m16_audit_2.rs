@@ -1029,6 +1029,7 @@ async fn poc_c6_a128_unchecked_declared_reasoning_exceeds_one_billion_and_poison
 }
 
 // A R20 A-120: upstream 500 errors consume limit_requests quota and flag supplier_prompt_undercount, while HTTP 200 error bodies, empty choices, and aborted streams bill as success.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 32"]
 #[tokio::test]
 async fn poc_c6_a120_http_200_error_empty_choices_and_aborted_stream_bill_as_success() {
     for td in test_dbs().await {
