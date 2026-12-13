@@ -491,6 +491,7 @@ async fn poc_c6_a115_prompt_over_reporting_up_to_one_billion_is_unflagged_and_bi
 }
 
 // A R18/R23 A-116: absurd max_tokens or max_completion_tokens overflows quota::estimate_tokens, panicking in debug and wrapping negative in release.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 36"]
 #[tokio::test]
 async fn poc_c6_a116_absurd_max_tokens_overflows_estimate_tokens_and_panics_the_handler() {
     let mut max_tok = chat_body(KNOWN_MODEL);
