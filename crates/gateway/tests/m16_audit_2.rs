@@ -705,6 +705,7 @@ async fn poc_c6_a118_refused_supplier_count_bills_higher_reserve_estimate_and_pa
 }
 
 // A R18 A-119: max_completion_tokens: null shadows max_tokens to 4,096, conflicting limits use the larger, and unlimited non-reasoning models still trust 4,096.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 28"]
 #[tokio::test]
 async fn poc_c6_a119_null_max_completion_tokens_shadows_max_tokens_and_limit_edge_shapes() {
     for td in test_dbs().await {
