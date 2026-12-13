@@ -6,9 +6,13 @@ Status on 13 December 2026:
 
 | Claim | Mechanism | Status |
 |---|---|---|
-| "The count on the bill is the count of the text, not the supplier's number." | **R4a**, the gateway recount | Built and on `main`; in its third audit round |
+| "The count on the bill is the count of the text, not the supplier's number." | **R4a**, the gateway recount | Built, on `main`, **not yet closed**: the second audit found fourteen flaws (seven high); all are ruled and are being written as tests before they are fixed |
 | "Our gateway runs the code that is published on GitHub." | **R4b**, the attested gateway | Designed; not built |
 | "The model that answered is the model on the label." | **R5**, verifiable inference (open weights only) | Research, with a first step chosen |
+
+*Why read a document about a system with open audit findings?* Because the order is the claim. The count is built and attacked; its remaining flaws are ruled, and no stranger's money goes behind it until the round closes. Receipts and row commitments come next, then the buyer's payment door. This document says which layer is where.
+
+*The actors.* A **buyer** pays for AI answers. A **supplier** serves them, with its own keys or its own machines. The **operator** runs the gateway that sits between them and meters every request. The **escrow program** on Solana holds the buyer's prepayment and pays the supplier by rule. In the first trade the founder is the supplier *and* the operator; the whole design is about the day he is not.
 
 *A note on names.* The R-numbers here are the items of our oracle track (R1 usage rows committed with the root, R2 signed receipts, R4a, R4b, R5, R7 the buyer's own recount, R8 an on-chain recount). They are not the audit rulings of the same number in `AUDIT.md`.
 
@@ -53,7 +57,7 @@ asset_path = "assets/qwen2.5-7b-instruct/tokenizer.json"
 asset_sha256 = "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"
 ```
 
-The tokenizer file itself is in the repository (7,031,645 bytes for Qwen), so every clone and every image has the same bytes. When the gateway loads a tokenizer, it checks the file's SHA-256 against the registry. A registered model whose file is missing or corrupt is **not served**: the gateway refuses rather than counting with a dictionary it cannot vouch for. The shipped image carries the registry and the files, and its build runs the verifier (a corrupted file fails the build). The registry's own hash is logged at startup and written into every settled root, so a changed registry leaves a trace.
+The tokenizer file itself is in the repository (7,031,645 bytes for Qwen), so every clone and every image has the same bytes. When the gateway loads a tokenizer, it checks the file's SHA-256 against the registry. A registered model whose file is missing or corrupt is **not served**: the gateway refuses rather than counting with a dictionary it cannot vouch for. The shipped image carries the registry and the files, and its build runs the verifier (a corrupted file fails the build). The registry's own hash is logged at startup and written into every settle record (off-chain today; putting it on-chain is part of committing the usage rows). The build verifier's text parser is being replaced by the gateway's own registry reader, because the audit found its parsing could be fooled (A-122).
 
 A model that is not in the registry is served, but its rows say so: `count_source = supplier`, `tokenizer_id = none`.
 
@@ -141,7 +145,7 @@ Before asking for an attestation, the verifier hands out a random number `N`. Th
 | **Vendor** | the chip maker (AMD, Intel, or a cloud provider's enclave service); its key signs attestations. |
 | **K** | the key service (or the CPU's sealing): releases the signing key only to the official image. |
 | **V** | the verifier: checks attestations and publishes short signed statements. Its code is public; anyone can re-run it. |
-| **The multisig** | the people who pin what "official" means. Today the program's upgrade authority is a 2-of-2 multisig and both keys are the founder's. Before any mainnet use it must be 1-of-3, with two keys outside him. |
+| **The multisig** | the people who pin what "official" means. Today the program's upgrade authority is a 2-of-2 multisig and both keys are the founder's. Before any mainnet use it must be 2-of-3, with two keys outside him, so the founder can neither pin an image nor upgrade the program alone. |
 
 ### The flow, from source to a buyer's check
 
@@ -205,7 +209,8 @@ The operator can put its own public key into a document and call it "the vendor'
 ### The trust assumptions, each named
 
 - **The vendor's chip tells the truth and its box holds.** This is the serious-if-broken risk. It is bounded by short validity windows and by the layers that do not depend on it (the root, the bond, the challenge window).
-- **`V` checks honestly.** Its code is public; anyone can re-run it on the same `A`.
+- **`V` checks honestly.** Its code is public and `A` is published, so anyone can re-run `V` on the same `A` and challenge a bad registration. Still, one verifier is a bridge, not the destination: before mainnet, a single `V` must become a quorum of verifiers, or the program itself must check the attestation (costly in compute today, which is why we start with `V`).
+- **`K` keeps `sk` to the official image.** In the key-service form, a broken `K` leaks the signing key; the sealing form removes that party, and short validity windows bound the damage either way.
 - **The multisig pins the right `X`.** Independent builders confirm the hash; two keys must be outside the operator.
 - **The audited code is the code at commit `C`.** The audit is separate, and must come first. For us it has: four adversarial rounds on the settlement program, two on the recount.
 
@@ -249,7 +254,7 @@ The claim then becomes a chain you can walk:
 
 A buyer checks: the receipt's key belongs to the attested gateway; that gateway only forwards to hosts attested for the named weights; therefore the answer came from a machine that loaded `W`. What is still the operator's word: that the weights file with hash `W` really is the model called `M`. That last step is a public fact too, if the model's authors publish the hash, and anyone can check it.
 
-This is the step we would build first, for a plain reason: **our first supplier is the founder, serving an open-weight model on his own machine.** The first trade between strangers is exactly the case this covers.
+This is the step we would build first once inference runs on hardware with a confidential-computing boundary, for a plain reason: **our first supply is an open-weight model we control, not a closed API**, so it is the one case where the weights can be measured at all. The founder's own development machine has no such hardware; there we start with canaries, and the first attested inference host would be a rented one.
 
 **3. Cryptographic proofs of inference: research.**
 A proof that a specific input produced a specific output under specific weights exists in principle (zkML, or re-execution with deterministic sampling). For seven-billion-parameter models in real time it is far too expensive today. We watch it, and we do not promise a date.
@@ -271,7 +276,7 @@ A closed model behind a company's API. For those, the best available is the spli
 
 | The lie | What catches it | Who checks | Status |
 |---|---|---|---|
-| "I served more tokens than I did." | R4a: the gateway recounts the returned text with a public tokenizer | The buyer, with the same tokenizer | Built |
+| "I served more tokens than I did." | R4a: the gateway recounts the returned text with a public tokenizer | The buyer, with the same tokenizer | Built; audit round three open |
 | "The prompt was bigger than it was." | R4a: the floor and the ceiling around the supplier's prompt count | The buyer, from the request they hold | Built; the ceiling is in the current round |
 | "I thought for a million hidden tokens." | R4a: bounded trust, written on the row | The buyer, reading the row | Built; the bound is in the current round |
 | "The gateway was the official one." (said by an operator running a modified binary) | R4b: the chip's measurement against the multisig's pin | The verifier, and anyone who re-runs it | Designed |
@@ -280,6 +285,17 @@ A closed model behind a company's API. For those, the best available is the spli
 | "The root is honest." | The bond and the challenge window on-chain; a false root costs the bond | Any depositor, during the window | Built; on devnet since November 2026 |
 
 No single row is "trustless". Each row moves a claim from *take our word for it* to *check it yourself*, and names what is left to trust. The end state we work toward is **checkable, and costly to lie**, never trustless.
+
+## Questions we expect, and our answers
+
+**"Didn't you move the oracle problem from the operator to your verifier, and to yourself?"**
+Partly, and we name it. The verifier `V` is one party today, and the multisig is 2-of-2 with both keys the founder's. Both are bridges with a stated end: `V`'s input is public, so anyone can re-run it and challenge a bad registration, and before mainnet `V` becomes a quorum or an on-chain check; the multisig becomes 2-of-3 with two keys outside the founder, so he can neither pin an image nor upgrade the program alone. The end state is checkable and costly to lie, never trustless.
+
+**"Your own audit found seven high flaws in the count yesterday. Why call it built?"**
+Built is a statement about code, not about readiness. The count is on `main`, and its milestone box in `SPEC.md` stays unticked: a second adversarial round found fourteen flaws, every one has a ruling, and the third round writes them as failing tests before it fixes them. No stranger's money goes behind the count until that round closes; receipts and row commitments come before the buyer's payment door.
+
+**"Your first step for R5 needs confidential-computing hardware. Does your machine have it?"**
+No. The founder's development machine has none. On it, only the recount and canaries run. The first attested inference host would be a rented machine with that hardware, and that is the honest reason R5 is called research with a first step, not a feature.
 
 ## How to check this document's claims yourself
 
@@ -293,6 +309,7 @@ No single row is "trustless". Each row moves a claim from *take our word for it*
 ## What we do not claim
 
 - That the recount makes the operator honest. It bounds the supplier. The operator is bounded by receipts, commitments, attestation and the buyer's own check (D52).
+- That built means finished. The recount is on `main` and it is not production-ready: seven high findings of the second audit are open until the third round closes, and the buyer's payment door stays closed until then.
 - That any attested gateway exists yet. It is designed, with its trust assumptions named.
 - That we can prove which model answered for a closed model. Nobody can.
 - That the count is audited and finished. It is in its third round: two audits found thirty-two flaws. The first eighteen are fixed, with sixteen of their proofs retired and marked; the other fourteen have rulings and are being written as sentences before they are fixed.
