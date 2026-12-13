@@ -30,7 +30,7 @@ This is not a theoretical worry for us. It is what our own audits found, in this
 - a supplier that reports **two words and a million hidden "reasoning tokens"** is paid for a million and two (A-102);
 - a supplier that **omits its usage entirely**, on a model the gateway could not count, was billed the gateway's worst-case reserve: 683 times an honest answer (A-118).
 
-Each of those has a test that reproduces it, and a fix or a ruling in progress. The rest of this document is the mechanism, layer by layer: what each layer removes, how you can check it, and what it still does not see.
+Each was found by a test. The second is fixed and its proof retired; the first and third are open, with rulings given and tests being written now. The rest of this document is the mechanism, layer by layer: what each layer removes, how you can check it, and what it still does not see.
 
 ---
 
@@ -44,7 +44,7 @@ Before R4a, the gateway relayed the supplier's `usage` field into the bill. The 
 
 ### How it works
 
-**One reader for both paths.** Answers arrive in two shapes: one JSON object, or a stream of events. Both go through one extractor. It reads every field a caller can read: the content (a string, or an array of text parts), tool calls (the function's name and its arguments string), the legacy function call, a refusal, reasoning the supplier chose to show, and an audio transcript. In a stream, tool calls are assembled per choice and per index; an event split over several `data:` lines is one event; a byte that cannot be decoded is read the way the official SDKs read it.
+**One reader for both paths.** Answers arrive in two shapes: one JSON object, or a stream of events. Both go through one extractor. It reads the fields the callers' SDKs read: the content (a string, or an array of text parts), tool calls (the function's name and its arguments string), the legacy function call, a refusal, reasoning the supplier chose to show, and an audio transcript. The second audit found twelve further shapes it does not read yet (A-121); they are in the current round. In a stream, tool calls are assembled per choice and per index; an event split over several `data:` lines is one event; a byte that cannot be decoded is read the way the official SDKs read it.
 
 **A public tokenizer per model.** Counting means cutting text into the pieces you pay for. The tokenizer is the model's own, published by the model's authors. We keep a small registry, `crates/recount/tokenizers.toml`:
 
@@ -57,7 +57,7 @@ asset_path = "assets/qwen2.5-7b-instruct/tokenizer.json"
 asset_sha256 = "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"
 ```
 
-The tokenizer file itself is in the repository (7,031,645 bytes for Qwen), so every clone and every image has the same bytes. When the gateway loads a tokenizer, it checks the file's SHA-256 against the registry. A registered model whose file is missing or corrupt is **not served**: the gateway refuses rather than counting with a dictionary it cannot vouch for. The shipped image carries the registry and the files, and its build runs the verifier (a corrupted file fails the build). The registry's own hash is logged at startup and written into every settle record (off-chain today; putting it on-chain is part of committing the usage rows). The build verifier's text parser is being replaced by the gateway's own registry reader, because the audit found its parsing could be fooled (A-122).
+The tokenizer file itself is in the repository (7,031,645 bytes for Qwen), so every clone and every image has the same bytes. When the gateway loads a tokenizer, it checks the file's SHA-256 against the registry. A registered model whose file is missing or corrupt is **not served**: the gateway refuses rather than counting with a dictionary it cannot vouch for. The image recipe on `main` ships the registry and the files and runs the verifier at build (a corrupted file fails the build); the published release image (v0.1.4) predates the recount. The registry's own hash is logged at startup and written into every settle record (off-chain today; putting it on-chain is part of committing the usage rows). The build verifier's text parser is being replaced by the gateway's own registry reader, because the audit found its parsing could be fooled (A-122).
 
 A model that is not in the registry is served, but its rows say so: `count_source = supplier`, `tokenizer_id = none`.
 
@@ -67,32 +67,32 @@ A model that is not in the registry is served, but its rows say so: `count_sourc
 |---|---|
 | `model` / `supplier_model` | the model you asked for, and the model the supplier claims answered |
 | `tokenizer_id` / `count_source` | which dictionary counted, and who counted (`gateway` or `supplier`) |
-| `supplier_prompt_tokens` / `supplier_completion_tokens` | what the supplier said |
+| `supplier_prompt_tokens` / `supplier_completion_tokens` | what the supplier said (an invalid value, negative or above one billion, is recorded as zero, with a flag) |
 | `gateway_prompt_tokens` / `gateway_completion_tokens` | what the gateway counted |
 | `declared_reasoning_tokens` / `trusted_reasoning_tokens` | hidden reasoning the supplier declared, and how much of it was believed |
-| `billed_prompt_tokens` / `billed_completion_tokens` | what you were charged for |
+| `billed_prompt_tokens` / `billed_completion_tokens` | what you were charged for (in the public API these two appear as `prompt_tokens` and `completion_tokens`) |
 | `recount_flags` | what was wrong, in words |
 
 **The rules that turn two counts into one bill.** They are plain sentences, each one a test (the "doctrine suite", `crates/gateway/tests/m16_doctrine.rs`: twenty-five sentences green today; eleven more are being written in the current round). Where a rule is not yet on `main`, it says so:
 
 - *Completion (built):* the gateway's count of the returned text is billed. The supplier's figure sits beside it for reconciliation. If the two differ by more than two percent, the row is flagged and the gateway's count stands.
 - *Prompt:* today the supplier's count is believed unless it is below the gateway's content-only count (a floor, built). The current round adds the ceiling: the gateway will count every text it forwards (messages, tools and their schemas), and a claim above that count by more than an allowance for what the gateway cannot see will be cut and flagged.
-- *Hidden reasoning:* some models think before they answer and do not show it. The gateway cannot count what it cannot see, so a declaration of hidden reasoning is **bounded trust**, never observation: believed only up to the caller's own completion limit, with the number that was believed written on the row (built). The current round narrows it further: only for a model the registry marks as a reasoning model, and only for a request that asks for one answer.
+- *Hidden reasoning:* some models think before they answer and do not show it. The gateway cannot count what it cannot see, so a declaration of hidden reasoning is **bounded trust**, never observation: believed only up to the caller's own completion limit (4,096 when the request sets none), with the number that was believed written on the row (built). Two bypasses of this bound remain open today (A-127, A-128). The current round closes them and narrows the rule further: only for a model the registry marks as a reasoning model, and only for a request that asks for one answer.
 - *Refused evidence (built):* a count that is negative or absurd (above one billion) is not evidence. It becomes zero and a flag, and the bill falls back to a count the gateway can make.
-- *Errors (built):* an upstream error answer burns nothing. A row keeps the status; the cost is zero.
-- *Failures of the gateway itself (built):* both reservations (the key's quota and the supplier's bucket) are released on every exit, a panic included.
+- *Errors (built for HTTP errors):* an upstream error answer burns nothing. A row keeps the status; the cost is zero. A 2xx body that carries an error object or no choices, and a stream aborted before its first token, are in the current round (A-120).
+- *Failures of the gateway itself (built for the exits the suite covers):* both reservations (the key's quota and the supplier's bucket) are released on errors and panics. Two leaks remain open today, a stream that stalls after the client disconnects and a shutdown (A-117); the current round closes them.
 
 The flags on a row today: `supplier_prompt_undercount`, `supplier_completion_mismatch`, `supplier_prompt_invalid`, `supplier_completion_invalid`, `reasoning_declared`, `reasoning_declared_over_limit`. The current round adds `supplier_prompt_overcount` and `supplier_model_mismatch`.
 
-**A summary anyone can read.** `GET /api/v1/usage/recount-summary?pool_id=…` returns, per key and model: how many requests the gateway counted, its share in parts per million, and how many rows are flagged, over the last thirty days.
+**A summary the pool's admins can read.** `GET /api/v1/usage/recount-summary?pool_id=…` returns, per key and model: how many requests the gateway counted, its share in parts per million, and how many rows are flagged, over the last thirty days.
 
 ### How you, the buyer, check it
 
-You hold two things the gateway cannot change after the fact: the prompt you sent and the answer you received. Take the tokenizer named on the row (`tokenizer_id`), the public file with the published hash, and count them yourself. Your number for the completion must match `gateway_completion_tokens`. Nothing in this check trusts our word: a tokenizer is a deterministic function of the text.
+You hold two things the gateway cannot change after the fact: the prompt you sent and the answer you received. Take the tokenizer named on the row (`tokenizer_id`), the public file with the published hash, and count them yourself. Your number for the completion must match `gateway_completion_tokens`. The tokenizer is a deterministic function of the text; to land on the same number you also apply the gateway's reading rules, which are public code (which fields are joined, and with what separators).
 
 ### What it proves, and what it does not
 
-**It proves** that a supplier cannot inflate the completion it billed by writing a larger number into its own response, for any model in the registry.
+**It establishes**, for a model in the registry, that the supplier's written completion count is not what you pay: you pay the gateway's count of the returned text. It does not yet close every way around that: the two open bypasses named above, and the shapes the reader does not read yet.
 
 **It does not constrain the operator**, and we say this everywhere we can. The recount runs on the operator's machine, on inputs the operator chooses: which endpoint answers, which tokenizer counts, which rows reach the ledger and the root, what a renter's key is debited for. Those are closed by other layers: usage rows committed with the root (R1), signed receipts you hold (R2), an attested gateway with a pinned registry (R4b), and a check you can run yourself (R7).
 
@@ -162,14 +162,14 @@ Before asking for an attestation, the verifier hands out a random number `N`. Th
 → *Fact established:* "`X` is what the project calls official", decided independently of whoever runs the server. *(Designed: the pool program has no such configuration field today.)*
 
 **C. Run it, and let the chip vouch**
-5. On the operator's server we launch the image inside an enclave. The chip measures it. It cannot be anything but `X`: same bytes, same hash. The host can only relay bytes in and out.
+5. On the operator's server we launch the image inside an enclave. The chip measures it. For everything the boot measurement covers, it cannot be anything but `X`: same bytes, same hash. The host can only relay bytes in and out.
 6. Inside the box, the gateway asks the chip for an attestation document `A = (X, nonce N, public key pk, time)`, signed by the vendor's key.
 
 **D. Get the signing key, which only that image can hold**
 7. *Key-service form:* the gateway sends `A` to `K`. `K` checks the vendor's signature on `A`, that `X` in `A` equals the pinned `X`, and that `N` is fresh. Only then does it release `sk` into the box.
    *Sealing form:* the gateway generates `(sk, pk)` itself and asks the CPU to seal `sk` to `X`; on every reboot the CPU unseals it only inside a box measured as `X`.
 
-→ *Fact established:* "`sk` exists only inside a box running image `X`." A modified gateway never gets it.
+→ *Fact established* (given non-exportable keys, and a measurement that covers the code holding `sk`): "`sk` exists only inside a box measured as `X`." A modified gateway never gets it.
 
 **E. Register the key, so the program and buyers know it**
 8. The gateway (or anyone) forwards `A` to `V`. `V` checks the same three things, then signs `S = Sign_skV("pk belongs to an enclave running X on H, valid until T")`.
@@ -185,7 +185,7 @@ Before asking for an attestation, the verifier hands out a random number `N`. Th
 12. Check the receipt: `Verify_pk(H(r), σ)`.
 13. Recount: tokenize the prompt and the answer with the named tokenizer; compare with the counts in `r`.
 
-All three pass, and the buyer has established, from public facts, that the gateway which served this request ran the code published on GitHub (A to E), that this receipt came from it (F), and that the count is the count of the texts the buyer holds (G).
+All three pass, and the buyer has established, from public facts, that the gateway which served this request ran the image measured as `X`, built from the code published on GitHub (A to E), that this receipt was signed by the key released to that image (F), and that the count is the count of the texts the buyer holds (G).
 
 ### How verification actually works
 
@@ -212,6 +212,7 @@ The operator can put its own public key into a document and call it "the vendor'
 - **`V` checks honestly.** Its code is public and `A` is published, so anyone can re-run `V` on the same `A` and challenge a bad registration. Still, one verifier is a bridge, not the destination: before mainnet, a single `V` must become a quorum of verifiers, or the program itself must check the attestation (costly in compute today, which is why we start with `V`).
 - **`K` keeps `sk` to the official image.** In the key-service form, a broken `K` leaks the signing key; the sealing form removes that party, and short validity windows bound the damage either way.
 - **The multisig pins the right `X`.** Independent builders confirm the hash; two keys must be outside the operator.
+- **What the measurement covers.** An attestation proves the code measured at boot, inside the boundary the hardware defines. It proves nothing about code outside that boundary, and nothing about whether the code is correct. The keys must be non-exportable, the nonce must be bound to this exchange, and the validity short.
 - **The audited code is the code at commit `C`.** The audit is separate, and must come first. For us it has: four adversarial rounds on the settlement program, two on the recount.
 
 ### What this model does not claim
@@ -226,7 +227,7 @@ One more thing R4b adds in practice: with the TLS connection made *inside* the e
 
 ## R5: the model proves itself
 
-> **The claim:** the model that answered is the model on the label. For open weights, served on a machine we can put inside a measured boundary. For closed models behind a company's API: nobody can prove it, and we do not claim it.
+> **The claim:** the model that answered is the model on the label. For open weights, served on a machine we can put inside a measured boundary. For closed models behind a company's API: an outsider cannot verify it from the text alone, unless the provider cooperates; we do not claim it.
 
 Status: **research, with a first step chosen.**
 
@@ -252,12 +253,12 @@ The claim then becomes a chain you can walk:
 - the gateway, itself inside its own attested boundary, will only talk to a host whose statement names the weights the request asked for, over a channel bound to that attested key;
 - the receipt says: model `M`, weights `W`, gateway image `X`, signed by `sk`.
 
-A buyer checks: the receipt's key belongs to the attested gateway; that gateway only forwards to hosts attested for the named weights; therefore the answer came from a machine that loaded `W`. What is still the operator's word: that the weights file with hash `W` really is the model called `M`. That last step is a public fact too, if the model's authors publish the hash, and anyone can check it.
+A buyer checks: the receipt's key belongs to the attested gateway; that gateway only forwards to hosts attested for the named weights; therefore the answer was produced inside a boundary that loaded `W`. (This requires the inference process itself to run inside the measured boundary and sign its outputs there. An attestation of a file on disk proves loading, not execution.) What is still the operator's word: that the weights file with hash `W` really is the model called `M`. That last step is a public fact too, if the model's authors publish the hash, and anyone can check it.
 
-This is the step we would build first once inference runs on hardware with a confidential-computing boundary, for a plain reason: **our first supply is an open-weight model we control, not a closed API**, so it is the one case where the weights can be measured at all. The founder's own development machine has no such hardware; there we start with canaries, and the first attested inference host would be a rented one.
+This is the step we would build first once inference runs on hardware with a confidential-computing boundary, for a plain reason: **our planned first supply is an open-weight model the founder controls, not a closed API**, so it is the one case where the weights can be measured at all. The founder's own development machine has no such hardware; there we start with canaries, and the first attested inference host would be a rented one.
 
 **3. Cryptographic proofs of inference: research.**
-A proof that a specific input produced a specific output under specific weights exists in principle (zkML, or re-execution with deterministic sampling). For seven-billion-parameter models in real time it is far too expensive today. We watch it, and we do not promise a date.
+A proof that a specific input produced a specific output under specific weights exists in principle (zkML, or re-execution with deterministic sampling). We believe it is far too expensive for interactive use at the sizes we serve today; we have not measured it. We watch it, and we do not promise a date.
 
 ### What it never covers
 
@@ -278,11 +279,11 @@ A closed model behind a company's API. For those, the best available is the spli
 |---|---|---|---|
 | "I served more tokens than I did." | R4a: the gateway recounts the returned text with a public tokenizer | The buyer, with the same tokenizer | Built; audit round three open |
 | "The prompt was bigger than it was." | R4a: the floor and the ceiling around the supplier's prompt count | The buyer, from the request they hold | Built; the ceiling is in the current round |
-| "I thought for a million hidden tokens." | R4a: bounded trust, written on the row | The buyer, reading the row | Built; the bound is in the current round |
+| "I thought for a million hidden tokens." | R4a: bounded trust, written on the row | The buyer, reading the row | Built: a basic bound; two bypasses open (A-127, A-128), closed in the current round |
 | "The gateway was the official one." (said by an operator running a modified binary) | R4b: the chip's measurement against the multisig's pin | The verifier, and anyone who re-runs it | Designed |
 | "The rows are all the rows." | R1: the hash of the usage rows committed with the root; R2: a signed receipt per request | Anyone who holds a receipt that is not in the tree | Next, after this audit closes |
 | "The model on the label answered." | R5: the weights join the attestation; canaries as a tripwire | The buyer, walking the chain | Research; first step chosen |
-| "The root is honest." | The bond and the challenge window on-chain; a false root costs the bond | Any depositor, during the window | Built; on devnet since November 2026 |
+| "The root is honest." | The bond and the challenge window on-chain: a false root, challenged in time and ruled false by the multisig, can have its bond slashed (a chosen amount, not an automatic one) | Any depositor, during the window | Built; on devnet since November 2026 |
 
 No single row is "trustless". Each row moves a claim from *take our word for it* to *check it yourself*, and names what is left to trust. The end state we work toward is **checkable, and costly to lie**, never trustless.
 
@@ -300,7 +301,7 @@ No. The founder's development machine has none. On it, only the recount and cana
 ## How to check this document's claims yourself
 
 - **Run the sentences:** `cargo test -p tributary-gateway --test m16_doctrine` (twenty-five pass today).
-- **Run the audits' proofs:** `--test m16_audit` and `--test m16_audit_2` (each proof passes while its flaw reproduces; the fixed ones are marked `ignore` with the sentence that closed them).
+- **Run the audits' proofs:** `cargo test -p tributary-gateway --test m16_audit` and `cargo test -p tributary-gateway --test m16_audit_2` (each proof passes while its flaw reproduces; the sixteen fixed ones are marked `ignore` with the sentence that closed them, and reproduce their flaws only at the revisions recorded there).
 - **Read the findings:** `AUDIT.md`, from A-097.
 - **Hash the tokenizer yourself:** `sha256sum crates/recount/assets/qwen2.5-7b-instruct/tokenizer.json`, and compare with the registry.
 - **Read the rules as sentences:** `SPEC.md` D51 and D52; the handoff's rulings in `DIRECTOR.md`.
@@ -311,7 +312,7 @@ No. The founder's development machine has none. On it, only the recount and cana
 - That the recount makes the operator honest. It bounds the supplier. The operator is bounded by receipts, commitments, attestation and the buyer's own check (D52).
 - That built means finished. The recount is on `main` and it is not production-ready: seven high findings of the second audit are open until the third round closes, and the buyer's payment door stays closed until then.
 - That any attested gateway exists yet. It is designed, with its trust assumptions named.
-- That we can prove which model answered for a closed model. Nobody can.
+- That we can prove which model answered for a closed model. An outsider cannot, from the text alone, unless the provider cooperates.
 - That the count is audited and finished. It is in its third round: two audits found thirty-two flaws. The first eighteen are fixed, with sixteen of their proofs retired and marked; the other fourteen have rulings and are being written as sentences before they are fixed.
 
 ---
