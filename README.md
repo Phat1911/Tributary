@@ -212,7 +212,8 @@ OpenAI-compatible API without a wallet.
 
 A reproducible run, with no real key (the page itself is
 `apps/dashboard/app/org/settlement/page.tsx`; the devnet receipts are in
-[`docs/devnet-m11.md`](docs/devnet-m11.md)): two requests against the repository's mock upstream burn **2,700
+[`docs/devnet-m11.md`](docs/devnet-m11.md)): two requests against the
+repository's mock upstream burn **2,700
 micro-USD** each, **5,400** in total. The settle run returns an operator fee
 of **432** and pays out **4,968**, and the same two figures appear on the
 settlement screen and in the ledger rows. (This version prices every token
@@ -748,7 +749,7 @@ scripts/           demo seed, mock upstreams, OpenAI-SDK contract test, devnet s
 deploy/            Dockerfile, entrypoint, .env.example: single-container deployment
 docker-compose.yml the Quickstart deployment (reads a gitignored .env)
 landing/           the landing page, published on GitHub Pages
-docs/              threat model, devnet soak report, founder journeys, operations
+docs/              threat model, devnet soak report, operations
 SPEC.md            product and design rules, decision log, roadmap
 PLAN.md            status and milestone log
 AUDIT.md           security and spec-conformance findings, with evidence
