@@ -244,8 +244,8 @@ idempotent-fresh — easiest is a fresh volume: `docker rm -f tributary-demo
 
 The GDG Demo Day cut (D36) adds pooled GEMINI footage to this script's
 core. It records on the founder's own instance (NOT the staged mock
-stack — a real AI-Studio key is the honest Google-tech leg), following
-[`founder-journey-m55-slice2.md`](founder-journey-m55-slice2.md):
+stack — a real AI-Studio key is the honest Google-tech leg), in these
+scenes:
 
 - **Scene G1 (terminal):** the model-enumeration curl against the compat
   endpoint (Bearer header) — "Google's endpoint, our header, no keys in
