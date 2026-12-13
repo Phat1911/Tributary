@@ -41,6 +41,7 @@ struct Admission {
     tokenizer: Option<tributary_recount::PreparedTokenizer>,
     strip_injected_usage: bool,
     estimate_tokens: i64,
+    trust_declared_reasoning: bool,
     provider_key_id: String,
     /// M9 depositor mode (root pools only): the resolved bucket, the
     /// depositor whose key serves it, and the priced estimate reserved
@@ -217,6 +218,7 @@ pub async fn chat_completions(
             "stream_options must be an object".to_string(),
         ));
     }
+    crate::quota::validate_completion_limits(&request_body).map_err(ApiError::BadRequest)?;
 
     // --- House rules: pool must be active, model must be allowed. --------
     let pool = routing::pool_info(&state.db, &auth.pool_id)
@@ -523,12 +525,19 @@ pub async fn chat_completions(
         }
     };
 
+    let trust_declared_reasoning = tokenizer
+        .as_ref()
+        .is_some_and(tributary_recount::PreparedTokenizer::reasoning)
+        && request_body
+            .get("n")
+            .is_none_or(|choices| choices.as_i64() == Some(1));
     let admission = Admission {
         requested_model,
         prompt_body: request_body.clone(),
         tokenizer,
         strip_injected_usage,
         estimate_tokens: estimate,
+        trust_declared_reasoning,
         provider_key_id: selected.id,
         root,
     };
@@ -772,6 +781,7 @@ async fn buffered_response(
             &admission.prompt_body,
             admission.estimate_tokens,
             status.is_success(),
+            admission.trust_declared_reasoning,
         );
         let cost_micros = usage_cost(admission.root.as_ref(), &recount);
         let event = UsageEvent {
@@ -843,6 +853,7 @@ async fn streaming_response(
     let estimate_tokens = admission.estimate_tokens;
     let tokenizer = admission.tokenizer;
     let strip = admission.strip_injected_usage;
+    let trust_declared_reasoning = admission.trust_declared_reasoning;
     // M9: the root-pool routing context rides into the task so the
     // metering write can attribute and settle the bucket reservation.
     let root = admission.root;
@@ -886,6 +897,7 @@ async fn streaming_response(
             &prompt_body,
             estimate_tokens,
             true,
+            trust_declared_reasoning,
         );
         let cost_micros = usage_cost(root.as_ref(), &recount);
         let event = UsageEvent {
@@ -956,21 +968,21 @@ fn reconcile_usage(
     prompt_body: &Value,
     estimate_tokens: i64,
     success: bool,
+    trust_declared_reasoning: bool,
 ) {
-    let completion_limit = prompt_body
-        .get("max_completion_tokens")
-        .or_else(|| prompt_body.get("max_tokens"))
-        .and_then(Value::as_i64);
-    let reconciled = tributary_recount::reconcile_counts(tributary_recount::RecountInput {
-        supplier_prompt: outcome.prompt_tokens,
-        supplier_completion: outcome.completion_tokens,
-        gateway_prompt: recount.gateway_prompt_tokens,
-        gateway_completion: recount.gateway_completion_tokens,
-        declared_reasoning: recount.declared_reasoning_tokens,
-        completion_limit,
-        estimate_tokens,
-        success,
-    });
+    let reconciled = tributary_recount::reconcile_counts_with_policy(
+        tributary_recount::RecountInput {
+            supplier_prompt: outcome.prompt_tokens,
+            supplier_completion: outcome.completion_tokens,
+            gateway_prompt: recount.gateway_prompt_tokens,
+            gateway_completion: recount.gateway_completion_tokens,
+            declared_reasoning: recount.declared_reasoning_tokens,
+            completion_limit: crate::quota::completion_limit(prompt_body),
+            estimate_tokens,
+            success,
+        },
+        trust_declared_reasoning,
+    );
     outcome.prompt_tokens = reconciled.supplier_prompt_tokens;
     outcome.completion_tokens = reconciled.supplier_completion_tokens;
     recount.trusted_reasoning_tokens = reconciled.trusted_reasoning_tokens;

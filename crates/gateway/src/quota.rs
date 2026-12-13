@@ -41,6 +41,37 @@ const RESERVATION_SWEEP_EVERY: Duration = Duration::from_secs(5);
 /// request's estimate — that is the documented reservation semantics.
 const DEFAULT_COMPLETION_ESTIMATE_TOKENS: i64 = 256;
 
+const MAX_COMPLETION_LIMIT: i64 = 1_000_000_000;
+
+pub fn validate_completion_limits(body: &serde_json::Value) -> Result<(), String> {
+    for field in ["max_tokens", "max_completion_tokens"] {
+        let Some(value) = body.get(field).filter(|value| !value.is_null()) else {
+            continue;
+        };
+        let valid = value
+            .as_i64()
+            .is_some_and(|limit| (0..=MAX_COMPLETION_LIMIT).contains(&limit));
+        if !valid {
+            return Err(format!(
+                "{field} must be an integer from 0 to {MAX_COMPLETION_LIMIT}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn completion_limit(body: &serde_json::Value) -> Option<i64> {
+    let newer = body
+        .get("max_completion_tokens")
+        .and_then(serde_json::Value::as_i64);
+    let older = body.get("max_tokens").and_then(serde_json::Value::as_i64);
+    match (newer, older) {
+        (Some(newer), Some(older)) => Some(newer.min(older)),
+        (Some(limit), None) | (None, Some(limit)) => Some(limit),
+        (None, None) => None,
+    }
+}
+
 /// A request's pessimistic token footprint (A-020): estimated prompt
 /// (≈4 chars/token over message content) + the client-declared completion
 /// cap, or the default. Cost-unit reservation joins with the D23 price
@@ -61,14 +92,12 @@ pub fn estimate_tokens(body: &serde_json::Value) -> i64 {
                 .sum()
         })
         .unwrap_or(0);
-    // Ceil-divide: a 1-char prompt is still one token.
-    let prompt_est = ((prompt_chars as i64) + 3) / 4;
-    let completion_cap = body
-        .get("max_completion_tokens")
-        .or_else(|| body.get("max_tokens"))
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(DEFAULT_COMPLETION_ESTIMATE_TOKENS);
-    prompt_est.max(1) + completion_cap.max(0)
+    let prompt_est = i64::try_from(prompt_chars)
+        .unwrap_or(i64::MAX)
+        .saturating_add(3)
+        / 4;
+    let completion_cap = completion_limit(body).unwrap_or(DEFAULT_COMPLETION_ESTIMATE_TOKENS);
+    prompt_est.max(1).saturating_add(completion_cap.max(0))
 }
 
 /// A live admitted request's reservations (A-020). Dropped by value; the

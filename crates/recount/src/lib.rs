@@ -58,12 +58,18 @@ struct RegistryEntry {
     tokenizer_id: String,
     asset_path: PathBuf,
     asset_sha256: String,
+    #[serde(default)]
+    reasoning: bool,
+    #[serde(default)]
+    aliases: Vec<String>,
 }
 
 struct RegisteredModel {
     tokenizer_id: String,
     asset_path: PathBuf,
     asset_sha256: String,
+    reasoning: bool,
+    aliases: Vec<String>,
     loaded: OnceLock<Result<Arc<HuggingFaceTokenizer>, TokenizerError>>,
 }
 
@@ -95,6 +101,8 @@ impl TokenizerRegistry {
                 tokenizer_id: entry.tokenizer_id,
                 asset_path: root.join(entry.asset_path),
                 asset_sha256: entry.asset_sha256,
+                reasoning: entry.reasoning,
+                aliases: entry.aliases,
                 loaded: OnceLock::new(),
             };
             if models.insert(entry.model_id.clone(), registered).is_some() {
@@ -127,7 +135,14 @@ impl TokenizerRegistry {
     }
 
     pub fn prepare(&self, model_id: &str) -> Result<Option<PreparedTokenizer>, TokenizerError> {
-        let Some(model) = self.inner.models.get(model_id) else {
+        let Some(model) = self.inner.models.get(model_id).or_else(|| {
+            self.inner.models.values().find(|model| {
+                model
+                    .aliases
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(model_id))
+            })
+        }) else {
             return Ok(None);
         };
         let tokenizer = model
@@ -137,6 +152,7 @@ impl TokenizerRegistry {
         Ok(Some(PreparedTokenizer {
             tokenizer_id: model.tokenizer_id.clone(),
             tokenizer,
+            reasoning: model.reasoning,
         }))
     }
 }
@@ -161,11 +177,16 @@ fn load_verified(
 pub struct PreparedTokenizer {
     tokenizer_id: String,
     tokenizer: Arc<HuggingFaceTokenizer>,
+    reasoning: bool,
 }
 
 impl PreparedTokenizer {
     pub fn tokenizer_id(&self) -> &str {
         &self.tokenizer_id
+    }
+
+    pub fn reasoning(&self) -> bool {
+        self.reasoning
     }
 
     pub fn try_count(&self, text: &str) -> Result<u64, TokenizerError> {
@@ -348,12 +369,14 @@ pub fn effective_completion_tokens(
     let Some(visible) = gateway else {
         return supplier;
     };
-    let expected = visible.saturating_add(reasoning.unwrap_or(0));
-    if reasoning.is_some() && !completion_is_outside_tolerance(expected, supplier) {
+    let trusted = reasoning.filter(|reasoning| *reasoning > 0);
+    let expected = visible.saturating_add(trusted.unwrap_or(0));
+    let billed = if trusted.is_some() && !completion_is_outside_tolerance(expected, supplier) {
         supplier
     } else {
         expected
-    }
+    };
+    billed.min(expected)
 }
 
 pub struct ReconciledCounts {
@@ -376,8 +399,15 @@ pub struct RecountInput {
     pub success: bool,
 }
 
-// R18 R19 A-102 A-106 A-107 A-109
+// R18 R19 R23 A-102 A-106 A-107 A-109 A-116 A-119 A-126 A-127 A-128
 pub fn reconcile_counts(input: RecountInput) -> ReconciledCounts {
+    reconcile_counts_with_policy(input, true)
+}
+
+pub fn reconcile_counts_with_policy(
+    input: RecountInput,
+    trust_declared_reasoning: bool,
+) -> ReconciledCounts {
     let RecountInput {
         supplier_prompt,
         supplier_completion,
@@ -397,12 +427,21 @@ pub fn reconcile_counts(input: RecountInput) -> ReconciledCounts {
     } else {
         0
     };
-    let visible = gateway_completion.unwrap_or(0);
+    let visible = gateway_completion.unwrap_or(0).max(0);
     let reasoning_bound = match completion_limit {
-        Some(limit) => limit.max(0).saturating_sub(visible.max(0)),
+        Some(limit) => limit
+            .max(0)
+            .saturating_sub(visible)
+            .clamp(0, MAX_SUPPLIER_COUNT),
         None => 4_096,
     };
-    let trusted_reasoning = declared_reasoning.map(|declared| declared.clamp(0, reasoning_bound));
+    let reasoning_valid =
+        declared_reasoning.is_none_or(|declared| (0..=MAX_SUPPLIER_COUNT).contains(&declared));
+    let trusted_reasoning = declared_reasoning
+        .filter(|declared| {
+            trust_declared_reasoning && *declared > 0 && *declared <= MAX_SUPPLIER_COUNT
+        })
+        .map(|declared| declared.min(reasoning_bound));
     let mut billed_prompt =
         gateway_prompt.map_or(supplier_prompt, |gateway| supplier_prompt.max(gateway));
     let mut billed_completion = match gateway_completion {
@@ -443,7 +482,11 @@ pub fn reconcile_counts(input: RecountInput) -> ReconciledCounts {
     {
         flags.push("supplier_completion_mismatch".to_string());
     }
-    if declared_reasoning.is_some() {
+    if !reasoning_valid {
+        flags.push("reasoning_declared_invalid".to_string());
+    } else if declared_reasoning.is_some_and(|declared| declared > 0 && !trust_declared_reasoning) {
+        flags.push("reasoning_declared_untrusted".to_string());
+    } else if trusted_reasoning.is_some() {
         flags.push("reasoning_declared".to_string());
     }
     if declared_reasoning
@@ -462,6 +505,7 @@ pub fn reconcile_counts(input: RecountInput) -> ReconciledCounts {
     if !success {
         billed_prompt = 0;
         billed_completion = 0;
+        flags.clear();
     }
     ReconciledCounts {
         supplier_prompt_tokens: supplier_prompt,
