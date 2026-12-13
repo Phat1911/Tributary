@@ -29,7 +29,7 @@ on:
     # doctrine GO-gate run; drop it when the second M16 round closes.
     # m16/audit-2: M16-C6 (2026-12-13), re-audit of the M16 fix round — so
     # its pushed head gets a CI verdict (workflow step 8); drop when closed.
-    branches: [main, m16/audit-2]
+    branches: [main]
   pull_request:
 
 env:
