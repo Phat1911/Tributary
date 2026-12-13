@@ -533,7 +533,7 @@ async fn poc_c6_a116_absurd_max_tokens_overflows_estimate_tokens_and_panics_the_
 }
 
 // A R23 A-117: a stalled stream after client disconnect pins both reservations so settle pays the unserved estimate, and runtime shutdown drops the guard's cleanup task.
-#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 30"]
+#[ignore = "fixed at 2573ee8..b165431; encoded as doctrine sentence 30"]
 #[tokio::test]
 async fn poc_c6_a117_stalled_stream_after_client_disconnect_pins_reservations_and_shutdown_leaks_guard()
  {
