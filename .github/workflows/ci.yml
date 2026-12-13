@@ -27,7 +27,9 @@ on:
     # reproduce. Drop it when the M16-C findings are fixed or accepted.
     # m16/suite-3: M16-A4 (2026-12-11), sentences 17 to 26 — the expected-red
     # doctrine GO-gate run; drop it when the second M16 round closes.
-    branches: [main]
+    # m16/audit-2: M16-C6 (2026-12-13), re-audit of the M16 fix round — so
+    # its pushed head gets a CI verdict (workflow step 8); drop when closed.
+    branches: [main, m16/audit-2]
   pull_request:
 
 env:
@@ -132,7 +134,7 @@ jobs:
           cargo test -p tributary-gateway --no-fail-fast
           --test api --test concurrency --test m2_isolation --test m4_journeys
           --test m55_gemini --test m5_journeys --test m9_doctrine
-          --test m9d_fix_pins --test m16_doctrine --test m16_audit --test streaming
+          --test m9d_fix_pins --test m16_doctrine --test m16_audit --test m16_audit_2 --test streaming
       - name: Standing pins (m9c — exploits MUST stay dead)
         # The frozen PoC suite's verdict, INVERTED into the green
         # contract: CI passes iff exactly the 10 exploit pins are RED
