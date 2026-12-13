@@ -79,7 +79,7 @@
 | M9–M11 | pending | V2 — Root Pool |
 | M12–M14 | pending | V3 — Operator network |
 | M15 | **done — SG1 implementation, pushed-head CI reported separately** | Ops-client spend guard + evidence stamps + control/dashboard status; inserted 2026-12-08, built 2026-12-09 |
-| M16 | **round three Session A5 — 25 earlier tests green, sentences 27–36 expected RED on `m16/suite-4`; sentence 37 is a green mutation pin** | The re-audit's fourteen findings and R22–R30 are now an executable spec; no product fix is in this session; SPEC's M16 box stays reopened until the next re-audit closes |
+| M16 | **round three Session D3a — sentences 28, 30, 32 and 36 green on both databases; sentence 37 green; eight proofs retired** | Later-session sentences 27, 29, 31, 33, 34 and 35 remain red. D3a evidence head `f6377eb` CI [49116445746](https://github.com/Phat1911/Tributary/actions/runs/49116445746): five jobs green, Rust red on those six plus A-129's frozen negative-limit clean-probe contradiction. M9 standing pins: 2 clean green / 10 exploit red. SPEC's M16 box stays reopened until the re-audit closes |
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
 
