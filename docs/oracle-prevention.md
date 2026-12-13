@@ -36,7 +36,7 @@ Each was found by a test. The second is fixed and its proof retired; the first a
 
 ## R4a: the gateway counts
 
-> **The claim:** the completion you are billed for is counted by the gateway, from the text that was actually returned, with a tokenizer anyone can download and hash. The prompt count is the supplier's, held between a floor and a ceiling that the gateway computes itself.
+> **The claim:** the completion you are billed for is counted by the gateway, from the text that was actually returned, with a tokenizer anyone can download and hash. The prompt count is the supplier's. A floor is built today; the ceiling is ruled and in the current round, so a prompt over-count is still paid today.
 
 ### The problem it removes
 
@@ -44,7 +44,7 @@ Before R4a, the gateway relayed the supplier's `usage` field into the bill. The 
 
 ### How it works
 
-**One reader for both paths.** Answers arrive in two shapes: one JSON object, or a stream of events. Both go through one extractor. It reads the fields the callers' SDKs read: the content (a string, or an array of text parts), tool calls (the function's name and its arguments string), the legacy function call, a refusal, reasoning the supplier chose to show, and an audio transcript. The second audit found twelve further shapes it does not read yet (A-121); they are in the current round. In a stream, tool calls are assembled per choice and per index; an event split over several `data:` lines is one event; a byte that cannot be decoded is read the way the official SDKs read it.
+**One reader for both paths.** Answers arrive in two shapes: one JSON object, or a stream of events. Both go through one extractor. It reads the fields the callers' SDKs read: the content (a string, or an array of text parts), tool calls (the function's name and its arguments string), the legacy function call, a refusal, reasoning the supplier chose to show, and an audio transcript. The second audit found twelve further shapes it mishandles (A-121). Nine are in the current round; three stay uncounted by design and are forwarded unread (a byte-order mark, a stream served as plain text, a surrogate pair split across two events), and audio without a transcript is flagged, never guessed. In a stream, tool calls are assembled per choice and per index; an event split over several `data:` lines is one event; a byte that cannot be decoded is read the way the official SDKs read it.
 
 **A public tokenizer per model.** Counting means cutting text into the pieces you pay for. The tokenizer is the model's own, published by the model's authors. We keep a small registry, `crates/recount/tokenizers.toml`:
 
@@ -77,7 +77,7 @@ A model that is not in the registry is served, but its rows say so: `count_sourc
 
 - *Completion (built):* the gateway's count of the returned text is billed. The supplier's figure sits beside it for reconciliation. If the two differ by more than two percent, the row is flagged and the gateway's count stands.
 - *Prompt:* today the supplier's count is believed unless it is below the gateway's content-only count (a floor, built). The current round adds the ceiling: the gateway will count every text it forwards (messages, tools and their schemas), and a claim above that count by more than an allowance for what the gateway cannot see will be cut and flagged.
-- *Hidden reasoning:* some models think before they answer and do not show it. The gateway cannot count what it cannot see, so a declaration of hidden reasoning is **bounded trust**, never observation: believed only up to the caller's own completion limit (4,096 when the request sets none), with the number that was believed written on the row (built). Two bypasses of this bound remain open today (A-127, A-128). The current round closes them and narrows the rule further: only for a model the registry marks as a reasoning model, and only for a request that asks for one answer.
+- *Hidden reasoning:* some models think before they answer and do not show it. The gateway cannot count what it cannot see, so a declaration of hidden reasoning is **bounded trust**, never observation: believed only up to the caller's own completion limit (4,096 when the request sets none), with the number that was believed written on the row (built). Three bypasses of this bound remain open today (A-119, A-127, A-128). The current round closes them and narrows the rule further: only for a model the registry marks as a reasoning model, and only for a request that asks for one answer.
 - *Refused evidence (built):* a count that is negative or absurd (above one billion) is not evidence. It becomes zero and a flag, and the bill falls back to a count the gateway can make.
 - *Errors (built for HTTP errors):* an upstream error answer burns nothing. A row keeps the status; the cost is zero. A 2xx body that carries an error object or no choices, and a stream aborted before its first token, are in the current round (A-120).
 - *Failures of the gateway itself (built for the exits the suite covers):* both reservations (the key's quota and the supplier's bucket) are released on errors and panics. Two leaks remain open today, a stream that stalls after the client disconnects and a shutdown (A-117); the current round closes them.
@@ -92,7 +92,7 @@ You hold two things the gateway cannot change after the fact: the prompt you sen
 
 ### What it proves, and what it does not
 
-**It establishes**, for a model in the registry, that the supplier's written completion count is not what you pay: you pay the gateway's count of the returned text. It does not yet close every way around that: the two open bypasses named above, and the shapes the reader does not read yet.
+**It establishes**, for a model in the registry, that the supplier's written completion count is not what you pay: you pay the gateway's count of the returned text. It does not yet close every way around that: the three open bypasses named above, and the shapes the reader does not read yet.
 
 **It does not constrain the operator**, and we say this everywhere we can. The recount runs on the operator's machine, on inputs the operator chooses: which endpoint answers, which tokenizer counts, which rows reach the ledger and the root, what a renter's key is debited for. Those are closed by other layers: usage rows committed with the root (R1), signed receipts you hold (R2), an attested gateway with a pinned registry (R4b), and a check you can run yourself (R7).
 
@@ -209,7 +209,7 @@ The operator can put its own public key into a document and call it "the vendor'
 ### The trust assumptions, each named
 
 - **The vendor's chip tells the truth and its box holds.** This is the serious-if-broken risk. It is bounded by short validity windows and by the layers that do not depend on it (the root, the bond, the challenge window).
-- **`V` checks honestly.** Its code is public and `A` is published, so anyone can re-run `V` on the same `A` and challenge a bad registration. Still, one verifier is a bridge, not the destination: before mainnet, a single `V` must become a quorum of verifiers, or the program itself must check the attestation (costly in compute today, which is why we start with `V`).
+- **`V` checks honestly.** Its code is public and `A` is published, so anyone can re-run `V` on the same `A` and see whether it was right. A public instruction to challenge a registration is not designed yet: today a bad registration is undone by a multisig vote, which is one more reason the multisig must not be one person. Still, one verifier is a bridge, not the destination: before mainnet, a single `V` must become a quorum of verifiers, or the program itself must check the attestation (costly in compute today, which is why we start with `V`).
 - **`K` keeps `sk` to the official image.** In the key-service form, a broken `K` leaks the signing key; the sealing form removes that party, and short validity windows bound the damage either way.
 - **The multisig pins the right `X`.** Independent builders confirm the hash; two keys must be outside the operator.
 - **What the measurement covers.** An attestation proves the code measured at boot, inside the boundary the hardware defines. It proves nothing about code outside that boundary, and nothing about whether the code is correct. The keys must be non-exportable, the nonce must be bound to this exchange, and the validity short.
@@ -278,19 +278,19 @@ A closed model behind a company's API. For those, the best available is the spli
 | The lie | What catches it | Who checks | Status |
 |---|---|---|---|
 | "I served more tokens than I did." | R4a: the gateway recounts the returned text with a public tokenizer | The buyer, with the same tokenizer | Built; audit round three open |
-| "The prompt was bigger than it was." | R4a: the floor and the ceiling around the supplier's prompt count | The buyer, from the request they hold | Built; the ceiling is in the current round |
-| "I thought for a million hidden tokens." | R4a: bounded trust, written on the row | The buyer, reading the row | Built: a basic bound; two bypasses open (A-127, A-128), closed in the current round |
+| "The prompt was bigger than it was." | R4a: the floor and the ceiling around the supplier's prompt count | The buyer, from the request they hold | Floor built; ceiling in the current round (an over-count is still paid today) |
+| "I thought for a million hidden tokens." | R4a: bounded trust, written on the row | The buyer, reading the row | Built: a basic bound; three bypasses open (A-119, A-127, A-128), closed in the current round |
 | "The gateway was the official one." (said by an operator running a modified binary) | R4b: the chip's measurement against the multisig's pin | The verifier, and anyone who re-runs it | Designed |
 | "The rows are all the rows." | R1: the hash of the usage rows committed with the root; R2: a signed receipt per request | Anyone who holds a receipt that is not in the tree | Next, after this audit closes |
 | "The model on the label answered." | R5: the weights join the attestation; canaries as a tripwire | The buyer, walking the chain | Research; first step chosen |
-| "The root is honest." | The bond and the challenge window on-chain: a false root, challenged in time and ruled false by the multisig, can have its bond slashed (a chosen amount, not an automatic one) | Any depositor, during the window | Built; on devnet since November 2026 |
+| "The root is honest." | The bond and the challenge window on-chain: a false root, challenged within the window and ruled false by the multisig, can have its bond slashed (a chosen amount, not an automatic one). The window is a constant of 100 slots, about forty seconds, today; it is ruled to become a parameter before any mainnet use | Any depositor, during the window | Built; on devnet since November 2026 |
 
 No single row is "trustless". Each row moves a claim from *take our word for it* to *check it yourself*, and names what is left to trust. The end state we work toward is **checkable, and costly to lie**, never trustless.
 
 ## Questions we expect, and our answers
 
 **"Didn't you move the oracle problem from the operator to your verifier, and to yourself?"**
-Partly, and we name it. The verifier `V` is one party today, and the multisig is 2-of-2 with both keys the founder's. Both are bridges with a stated end: `V`'s input is public, so anyone can re-run it and challenge a bad registration, and before mainnet `V` becomes a quorum or an on-chain check; the multisig becomes 2-of-3 with two keys outside the founder, so he can neither pin an image nor upgrade the program alone. The end state is checkable and costly to lie, never trustless.
+Partly, and we name it. The verifier `V` is one party today, and the multisig is 2-of-2 with both keys the founder's. Both are bridges with a stated end: `V`'s input is public, so anyone can re-run it and see whether it was right (a public challenge of registrations is not designed yet; today the multisig undoes a bad one), and before mainnet `V` becomes a quorum or an on-chain check; the multisig becomes 2-of-3 with two keys outside the founder, so he can neither pin an image nor upgrade the program alone. The end state is checkable and costly to lie, never trustless.
 
 **"Your own audit found seven high flaws in the count yesterday. Why call it built?"**
 Built is a statement about code, not about readiness. The count is on `main`, and its milestone box in `SPEC.md` stays unticked: a second adversarial round found fourteen flaws, every one has a ruling, and the third round writes them as failing tests before it fixes them. No stranger's money goes behind the count until that round closes; receipts and row commitments come before the buyer's payment door.
@@ -305,7 +305,7 @@ No. The founder's development machine has none. On it, only the recount and cana
 - **Read the findings:** `AUDIT.md`, from A-097.
 - **Hash the tokenizer yourself:** `sha256sum crates/recount/assets/qwen2.5-7b-instruct/tokenizer.json`, and compare with the registry.
 - **Read the rules as sentences:** `SPEC.md` D51 and D52; the handoff's rulings in `DIRECTOR.md`.
-- **The settlement side:** `docs/devnet-m11.md` has every devnet transaction, including the on-chain refusal of a false claim.
+- **The settlement side:** `docs/devnet-m11.md` has every devnet transaction: a phantom-index claim refused on-chain with `InvalidProof`; a root that stood after a challenge; and a false root ruled false by the multisig whose bond was then slashed by 50,000 units.
 
 ## What we do not claim
 
