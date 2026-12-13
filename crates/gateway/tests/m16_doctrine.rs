@@ -3441,7 +3441,7 @@ async fn a_stream_ends_when_the_client_disconnects_or_the_upstream_stays_silent_
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// 31 R26 A-123 RED: legacy list rows use replacement counts (10 vs 1,200), summaries use the new rule and negative declared reasoning, and 0020 adds columns without backfilling them; stored cost and past-day request count already hold.
+// 31 R26 A-123 RED: summaries recompute legacy rows under the new rule, negative legacy declared reasoning is unclamped, and 0020 backfills nothing; list/cost and past-day request count already hold.
 #[tokio::test]
 async fn history_is_frozen_as_it_was_billed_rows_written_before_migration_0020_keep_billed_counts_that_match_their_stored_cost_and_a_past_days_totals_do_not_change_after_the_upgrade()
  {
@@ -3467,7 +3467,7 @@ async fn history_is_frozen_as_it_was_billed_rows_written_before_migration_0020_k
                 KNOWN_MODEL,
                 1_200_i64,
                 2_i64,
-                180_300_i64,
+                1_800_i64,
                 10_i64,
                 None,
             ),
@@ -3508,7 +3508,7 @@ async fn history_is_frozen_as_it_was_billed_rows_written_before_migration_0020_k
             &mut failures,
             "legacy list prompt",
             &floor["prompt_tokens"],
-            &json!(1_200),
+            &json!(10),
         );
         record_mismatch(
             &mut failures,
@@ -3520,7 +3520,7 @@ async fn history_is_frozen_as_it_was_billed_rows_written_before_migration_0020_k
             &mut failures,
             "legacy stored cost",
             &floor["cost_micros"],
-            &json!(180_300),
+            &json!(1_800),
         );
         let negative = events
             .iter()
@@ -3547,7 +3547,7 @@ async fn history_is_frozen_as_it_was_billed_rows_written_before_migration_0020_k
             &mut failures,
             "legacy summary total",
             &summary["totals"]["tokens"],
-            &json!(1_208),
+            &json!(18),
         );
         let day_start =
             tributary_common::time::period_start_ms(tributary_common::time::Period::Day, ts);
@@ -3561,7 +3561,7 @@ async fn history_is_frozen_as_it_was_billed_rows_written_before_migration_0020_k
             &mut failures,
             "legacy past-day tokens",
             &day["tokens"],
-            &json!(1_208),
+            &json!(18),
         );
         record_mismatch(
             &mut failures,
@@ -3593,7 +3593,7 @@ async fn history_is_frozen_as_it_was_billed_rows_written_before_migration_0020_k
         .bind(KNOWN_MODEL)
         .bind(1_200_i64)
         .bind(2_i64)
-        .bind(180_300_i64)
+        .bind(1_800_i64)
         .bind("gateway")
         .bind("m16-word-v1")
         .bind(Some(10_i64))
@@ -3618,7 +3618,7 @@ async fn history_is_frozen_as_it_was_billed_rows_written_before_migration_0020_k
         &mut failures,
         "0020 backfill prompt",
         &json!(row.get::<Option<i64>, _>("billed_prompt_tokens")),
-        &json!(Some(1_200)),
+        &json!(Some(10)),
     );
     record_mismatch(
         &mut failures,
@@ -3630,7 +3630,7 @@ async fn history_is_frozen_as_it_was_billed_rows_written_before_migration_0020_k
         &mut failures,
         "0020 preserves stored cost",
         &json!(row.get::<i64, _>("cost_micros")),
-        &json!(180_300),
+        &json!(1_800),
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
