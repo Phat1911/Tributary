@@ -164,15 +164,43 @@ struct Inner {
 }
 
 /// Cloneable handle held by [`crate::state::AppState`].
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct QuotaEngine {
     inner: Arc<Mutex<Inner>>,
+    instance_id: Arc<String>,
+    owner: Arc<String>,
+}
+
+impl Default for QuotaEngine {
+    fn default() -> Self {
+        Self::for_instance("test")
+    }
 }
 
 impl QuotaEngine {
     /// Fresh engine (per AppState / process).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn for_instance(instance_id: impl Into<String>) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Inner::default())),
+            instance_id: Arc::new(instance_id.into()),
+            owner: Arc::new(crate::db::new_id()),
+        }
+    }
+
+    pub fn instance_id(config: &crate::config::Config) -> String {
+        std::env::var("TRIBUTARY_INSTANCE_ID").unwrap_or_else(|_| config.bind.clone())
+    }
+
+    pub fn instance(&self) -> &str {
+        &self.instance_id
+    }
+
+    pub fn owner(&self) -> &str {
+        &self.owner
     }
 
     /// Runs every applicable rule for the subject (rule 4 admission gate).
@@ -215,10 +243,7 @@ impl QuotaEngine {
         Ok(Decision::Allow)
     }
 
-    /// Records an admitted request in the in-process rate counters.
-    ///
-    /// Called exactly once per request that proceeds to upstream — the DB
-    /// side of the counters is the usage row the chat path writes.
+    /// Records a successful request after its usage row lands (A-120).
     pub fn record_request(&self, subject: &QuotaSubject, now_ms: i64) {
         let bucket = period_start_ms(Period::Minute, now_ms);
         let mut inner = self.inner.lock().expect("quota engine lock");
@@ -256,6 +281,9 @@ impl QuotaEngine {
                 let period = Period::parse(&rule.period).unwrap_or(Period::Day);
                 let window_start = period_start_ms(period, now_epoch_ms);
                 let bucket = crate::db::ReservedBucket {
+                    lease_id: crate::db::new_id(),
+                    instance_id: self.instance().to_string(),
+                    owner: self.owner().to_string(),
                     subject_kind: kind.to_string(),
                     subject_id: id.to_string(),
                     period: rule.period.clone(),
@@ -443,7 +471,8 @@ pub(crate) fn usage_column(kind: &str) -> &'static str {
 async fn usage_count(db: &Db, kind: &str, id: &str, since_ms: i64) -> sqlx::Result<i64> {
     use sqlx::Row;
     let sql = db.sql(&format!(
-        "SELECT COUNT(*) AS n FROM usage_events WHERE {} = ? AND ts >= ?",
+        "SELECT COUNT(*) AS n FROM usage_events \
+         WHERE {} = ? AND ts >= ? AND CAST(status AS BIGINT) >= 200 AND CAST(status AS BIGINT) < 300",
         usage_column(kind)
     ));
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))

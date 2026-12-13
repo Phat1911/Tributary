@@ -69,7 +69,7 @@ struct RegisteredModel {
     asset_path: PathBuf,
     asset_sha256: String,
     reasoning: bool,
-    aliases: Vec<String>,
+    _aliases: Vec<String>,
     loaded: OnceLock<Result<Arc<HuggingFaceTokenizer>, TokenizerError>>,
 }
 
@@ -102,7 +102,7 @@ impl TokenizerRegistry {
                 asset_path: root.join(entry.asset_path),
                 asset_sha256: entry.asset_sha256,
                 reasoning: entry.reasoning,
-                aliases: entry.aliases,
+                _aliases: entry.aliases,
                 loaded: OnceLock::new(),
             };
             if models.insert(entry.model_id.clone(), registered).is_some() {
@@ -135,14 +135,7 @@ impl TokenizerRegistry {
     }
 
     pub fn prepare(&self, model_id: &str) -> Result<Option<PreparedTokenizer>, TokenizerError> {
-        let Some(model) = self.inner.models.get(model_id).or_else(|| {
-            self.inner.models.values().find(|model| {
-                model
-                    .aliases
-                    .iter()
-                    .any(|alias| alias.eq_ignore_ascii_case(model_id))
-            })
-        }) else {
+        let Some(model) = self.inner.models.get(model_id) else {
             return Ok(None);
         };
         let tokenizer = model

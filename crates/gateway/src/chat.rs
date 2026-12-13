@@ -14,7 +14,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{StatusCode, header};
 use axum::response::Response;
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use serde_json::Value;
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -33,6 +33,7 @@ use tributary_ledger::settle::Bucket;
 
 /// Non-streaming calls may buffer; streaming calls must never hit it.
 const NON_STREAM_TIMEOUT: Duration = Duration::from_secs(120);
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Everything resolved during admission (before any upstream call).
 struct Admission {
@@ -43,6 +44,8 @@ struct Admission {
     estimate_tokens: i64,
     trust_declared_reasoning: bool,
     provider_key_id: String,
+    subject: QuotaSubject,
+    admitted_at: i64,
     /// M9 depositor mode (root pools only): the resolved bucket, the
     /// depositor whose key serves it, and the priced estimate reserved
     /// against their bucket capacity (A-020, bucket edition). `None` on
@@ -57,14 +60,13 @@ struct Admission {
 struct RootRouting {
     depositor_id: String,
     bucket: Bucket,
-    estimate: MicroUsd,
+    reservation: crate::depositor_mode::CapacityReservation,
 }
 
 // A-103 A-104 A-105
 struct ReservationGuard {
     state: AppState,
     reservation: Option<crate::quota::Reservation>,
-    provider_key_id: Option<String>,
     root: Option<RootRouting>,
 }
 
@@ -73,14 +75,20 @@ impl ReservationGuard {
         Self {
             state,
             reservation: Some(reservation),
-            provider_key_id: None,
             root: None,
         }
     }
 
-    fn attach_root(&mut self, provider_key_id: String, root: RootRouting) {
-        self.provider_key_id = Some(provider_key_id);
+    fn attach_root(&mut self, root: RootRouting) {
         self.root = Some(root);
+    }
+
+    fn take(&mut self) -> Self {
+        Self {
+            state: self.state.clone(),
+            reservation: self.reservation.take(),
+            root: self.root.take(),
+        }
     }
 
     async fn release(mut self) {
@@ -95,7 +103,6 @@ impl ReservationGuard {
         finish_reservations(
             self.state.clone(),
             self.reservation.take(),
-            self.provider_key_id.take(),
             self.root.take(),
             actual,
         )
@@ -106,42 +113,30 @@ impl ReservationGuard {
 async fn finish_reservations(
     state: AppState,
     reservation: Option<crate::quota::Reservation>,
-    provider_key_id: Option<String>,
     root: Option<RootRouting>,
     actual: Option<MicroUsd>,
 ) {
-    if let (Some(ctx), Some(provider_key_id)) = (root, provider_key_id) {
+    if let Some(ctx) = root {
         let result = match actual {
             Some(actual) => {
                 crate::depositor_mode::settle_bucket_capacity_for(
                     &state.db,
-                    &provider_key_id,
-                    &ctx.bucket,
-                    ctx.estimate,
+                    &ctx.reservation,
                     actual,
                 )
                 .await
             }
             None => {
-                crate::depositor_mode::release_bucket_capacity_for(
-                    &state.db,
-                    &provider_key_id,
-                    &ctx.bucket,
-                    ctx.estimate,
-                )
-                .await
+                crate::depositor_mode::release_bucket_capacity_for(&state.db, &ctx.reservation)
+                    .await
             }
         };
         if let Err(err) = result {
             tracing::error!("bucket capacity finish failed: {err:#}");
             if actual.is_some() {
-                let _ = crate::depositor_mode::release_bucket_capacity_for(
-                    &state.db,
-                    &provider_key_id,
-                    &ctx.bucket,
-                    ctx.estimate,
-                )
-                .await;
+                let _ =
+                    crate::depositor_mode::release_bucket_capacity_for(&state.db, &ctx.reservation)
+                        .await;
             }
         }
     }
@@ -154,16 +149,44 @@ impl Drop for ReservationGuard {
     fn drop(&mut self) {
         let state = self.state.clone();
         let reservation = self.reservation.take();
-        let provider_key_id = self.provider_key_id.take();
         let root = self.root.take();
         if reservation.is_some() || root.is_some() {
-            tokio::spawn(finish_reservations(
-                state,
-                reservation,
-                provider_key_id,
-                root,
-                None,
-            ));
+            // A-117: dropped guards finish on a runtime that outlives the request runtime.
+            let cleanup = std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build();
+                if let Ok(runtime) = runtime {
+                    runtime.block_on(finish_reservations(state, reservation, root, None));
+                }
+            });
+            if cleanup.join().is_err() {
+                tracing::error!("reservation cleanup thread panicked");
+            }
+        }
+    }
+}
+
+struct CleanupStream<S> {
+    inner: std::pin::Pin<Box<S>>,
+    guard: std::sync::Arc<std::sync::Mutex<ReservationGuard>>,
+}
+
+impl<S: futures_util::Stream> futures_util::Stream for CleanupStream<S> {
+    type Item = S::Item;
+
+    fn poll_next(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.get_mut().inner.as_mut().poll_next(cx)
+    }
+}
+
+impl<S> Drop for CleanupStream<S> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.guard.lock() {
+            drop(guard.take());
         }
     }
 }
@@ -474,7 +497,7 @@ pub async fn chat_completions(
             })?
     };
     if let Some(ctx) = root.clone() {
-        reservation_guard.attach_root(selected.id.clone(), ctx);
+        reservation_guard.attach_root(ctx);
     }
     let upstream_key = routing::decrypt_provider_key(&state.config.master_key, &selected)?;
 
@@ -503,9 +526,6 @@ pub async fn chat_completions(
             strip_injected_usage = true;
         }
     }
-
-    // Admitted: count the request NOW (in-proc counters), then forward.
-    state.quota.record_request(&subject, now);
 
     let url = format!("{}/chat/completions", selected.base_url);
     let mut upstream = state
@@ -539,6 +559,8 @@ pub async fn chat_completions(
         estimate_tokens: estimate,
         trust_declared_reasoning,
         provider_key_id: selected.id,
+        subject,
+        admitted_at: now,
         root,
     };
 
@@ -657,7 +679,7 @@ async fn select_depositor_key(
     let mut candidates: Vec<dm::DepositorKey> = eligible.iter().map(|key| (*key).clone()).collect();
     let estimate = dm::price_estimate(body);
     // The fallback loop's answer: the first candidate whose reserve holds.
-    let picked = loop {
+    let (picked, reservation) = loop {
         // Clone the pick out of the slice: the fallback below mutates the
         // candidate list, so nothing may hold a borrow across it.
         let candidate = dm::policy().select(&candidates, dm::next_draw()).cloned();
@@ -666,16 +688,17 @@ async fn select_depositor_key(
                 "no eligible key carries routing weight".to_string(),
             ));
         };
-        if dm::reserve_bucket_capacity_for(
+        if let Ok(reservation) = dm::reserve_bucket_capacity_for(
             &state.db,
             &candidate.provider_key_id,
             &candidate.bucket,
             estimate,
+            state.quota.instance(),
+            state.quota.owner(),
         )
         .await
-        .is_ok()
         {
-            break candidate;
+            break (candidate, reservation);
         }
         // This candidate cannot hold the estimate: drop it (not the
         // request) and re-pick from the survivors.
@@ -699,25 +722,13 @@ async fn select_depositor_key(
         match tributary_control::db::provider_key_by_id(&state.db, &picked.provider_key_id).await {
             Ok(Some(row)) => row,
             Ok(None) => {
-                let _ = dm::release_bucket_capacity_for(
-                    &state.db,
-                    &picked.provider_key_id,
-                    &picked.bucket,
-                    estimate,
-                )
-                .await;
+                let _ = dm::release_bucket_capacity_for(&state.db, &reservation).await;
                 return Err(ApiError::ServiceUnavailable(
                     "The selected depositor key vanished before the call.".to_string(),
                 ));
             }
             Err(err) => {
-                let _ = dm::release_bucket_capacity_for(
-                    &state.db,
-                    &picked.provider_key_id,
-                    &picked.bucket,
-                    estimate,
-                )
-                .await;
+                let _ = dm::release_bucket_capacity_for(&state.db, &reservation).await;
                 return Err(ApiError::Internal(anyhow::anyhow!(
                     "depositor key load failed: {err}"
                 )));
@@ -728,7 +739,7 @@ async fn select_depositor_key(
         RootRouting {
             depositor_id: picked.depositor_id.clone(),
             bucket: picked.bucket.clone(),
-            estimate,
+            reservation,
         },
     ))
 }
@@ -756,7 +767,16 @@ async fn buffered_response(
             )));
         }
     };
-    let (mut outcome, completion_text, declared_reasoning_tokens) = parse_nonstream_usage(&bytes);
+    let (mut outcome, completion_text, declared_reasoning_tokens, valid_answer) =
+        parse_nonstream_usage(&bytes);
+    let success = status.is_success() && valid_answer;
+    let metered_status = if success {
+        status.as_u16()
+    } else if status.is_success() {
+        502
+    } else {
+        status.as_u16()
+    };
     let model = admission.requested_model.clone();
     let latency_ms = started.elapsed().as_millis().min(i64::MAX as u128) as i64;
     let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(1);
@@ -780,7 +800,7 @@ async fn buffered_response(
             &mut recount,
             &admission.prompt_body,
             admission.estimate_tokens,
-            status.is_success(),
+            success,
             admission.trust_declared_reasoning,
         );
         let cost_micros = usage_cost(admission.root.as_ref(), &recount);
@@ -796,7 +816,7 @@ async fn buffered_response(
             completion_tokens: outcome.completion_tokens,
             cost_micros,
             latency_ms,
-            status: status.as_u16().to_string(),
+            status: metered_status.to_string(),
         };
         let attribution = admission.root.as_ref().map(|ctx| db::UsageAttribution {
             depositor_id: &ctx.depositor_id,
@@ -809,6 +829,11 @@ async fn buffered_response(
             tracing::error!("usage insert failed after buffered response: {err}");
             reservation_guard.release().await;
             return;
+        }
+        if success {
+            state
+                .quota
+                .record_request(&admission.subject, admission.admitted_at);
         }
         reservation_guard.settle(MicroUsd::new(cost_micros)).await;
     });
@@ -842,6 +867,47 @@ async fn streaming_response(
         .map(str::to_string)
         .unwrap_or_else(|| "text/event-stream".to_string());
 
+    let mut upstream = response.bytes_stream();
+    let mut meter = SseMeter::new(admission.strip_injected_usage);
+    let mut initial = Vec::new();
+    let mut received_bytes = false;
+    let mut failed_before_token = false;
+    loop {
+        let next = if received_bytes {
+            match tokio::time::timeout(STREAM_IDLE_TIMEOUT, upstream.next()).await {
+                Ok(next) => next,
+                Err(_) => {
+                    failed_before_token = true;
+                    break;
+                }
+            }
+        } else {
+            let Some(next) = upstream.next().now_or_never() else {
+                break;
+            };
+            next
+        };
+        match next {
+            Some(Ok(bytes)) => {
+                received_bytes = true;
+                initial.extend(meter.feed(&bytes));
+                if !meter.counted_completion_text().is_empty() {
+                    break;
+                }
+            }
+            Some(Err(_)) | None => {
+                failed_before_token = true;
+                break;
+            }
+        }
+    }
+    if failed_before_token && meter.counted_completion_text().is_empty() && !meter.outcome().exact {
+        reservation_guard.release().await;
+        return Err(ApiError::BadGateway(
+            "upstream stream ended before its first token".to_string(),
+        ));
+    }
+
     let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(32);
     let db = state.db.clone();
     let pool_key_id = auth.id;
@@ -852,22 +918,35 @@ async fn streaming_response(
     let prompt_body = admission.prompt_body;
     let estimate_tokens = admission.estimate_tokens;
     let tokenizer = admission.tokenizer;
-    let strip = admission.strip_injected_usage;
     let trust_declared_reasoning = admission.trust_declared_reasoning;
+    let subject = admission.subject;
+    let admitted_at = admission.admitted_at;
     // M9: the root-pool routing context rides into the task so the
     // metering write can attribute and settle the bucket reservation.
     let root = admission.root;
+    let reservation_guard = std::sync::Arc::new(std::sync::Mutex::new(reservation_guard));
+    let task_guard = reservation_guard.clone();
     tokio::spawn(async move {
-        let mut upstream = response.bytes_stream();
-        let mut meter = SseMeter::new(strip);
-        while let Some(chunk) = upstream.next().await {
-            let Ok(bytes) = chunk else {
-                tracing::warn!("upstream stream aborted");
-                break;
+        if !initial.is_empty() && tx.send(Ok(Bytes::from(initial))).await.is_err() {
+            let guard = task_guard.lock().expect("reservation guard lock").take();
+            guard.release().await;
+            return;
+        }
+        loop {
+            let next = tokio::select! {
+                _ = tx.closed() => break,
+                next = tokio::time::timeout(STREAM_IDLE_TIMEOUT, upstream.next()) => next,
+            };
+            let bytes = match next {
+                Ok(Some(Ok(bytes))) => bytes,
+                Ok(Some(Err(_))) => {
+                    tracing::warn!("upstream stream aborted");
+                    break;
+                }
+                Ok(None) | Err(_) => break,
             };
             let forward = meter.feed(&bytes);
             if !forward.is_empty() && tx.send(Ok(Bytes::from(forward))).await.is_err() {
-                // Client went away; keep whatever was metered so far.
                 break;
             }
         }
@@ -877,6 +956,11 @@ async fn streaming_response(
         }
         drop(tx);
 
+        if meter.counted_completion_text().is_empty() && !meter.outcome().exact {
+            let guard = task_guard.lock().expect("reservation guard lock").take();
+            guard.release().await;
+            return;
+        }
         let mut outcome: UsageOutcome = meter.outcome();
         let mut recount = match recount_usage(
             tokenizer.as_ref(),
@@ -887,7 +971,8 @@ async fn streaming_response(
             Ok(recount) => recount,
             Err(err) => {
                 tracing::error!("recount failed after stream: {err}");
-                reservation_guard.release().await;
+                let guard = task_guard.lock().expect("reservation guard lock").take();
+                guard.release().await;
                 return;
             }
         };
@@ -923,14 +1008,21 @@ async fn streaming_response(
             db::insert_usage_event_with_recount(&db, &event, attribution, &recount).await
         {
             tracing::error!("usage insert failed after stream: {err}");
-            reservation_guard.release().await;
+            let guard = task_guard.lock().expect("reservation guard lock").take();
+            guard.release().await;
             return;
         }
-        reservation_guard.settle(MicroUsd::new(cost_micros)).await;
+        state.quota.record_request(&subject, admitted_at);
+        let guard = task_guard.lock().expect("reservation guard lock").take();
+        guard.settle(MicroUsd::new(cost_micros)).await;
     });
 
     let body_stream =
         futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (b, rx)) });
+    let body_stream = CleanupStream {
+        inner: Box::pin(body_stream),
+        guard: reservation_guard,
+    };
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type)
@@ -1004,7 +1096,7 @@ fn usage_cost(root: Option<&RootRouting>, recount: &db::UsageRecount) -> i64 {
     .micros()
 }
 
-fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>) {
+fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>, bool) {
     let text = String::from_utf8_lossy(bytes);
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
         return (
@@ -1016,6 +1108,7 @@ fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>) {
             },
             String::new(),
             None,
+            false,
         );
     };
     let mut extractor = tributary_recount::CompletionExtractor::default();
@@ -1058,5 +1151,15 @@ fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>) {
             exact: false,
         },
     };
-    (outcome, completion_text, declared_reasoning_tokens)
+    let valid_answer = !value.get("error").is_some_and(Value::is_object)
+        && value
+            .get("choices")
+            .and_then(Value::as_array)
+            .is_some_and(|choices| !choices.is_empty());
+    (
+        outcome,
+        completion_text,
+        declared_reasoning_tokens,
+        valid_answer,
+    )
 }

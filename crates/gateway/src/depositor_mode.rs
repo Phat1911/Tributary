@@ -502,6 +502,19 @@ pub async fn attribute_period_burns(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverdrawRefused;
 
+#[derive(Debug, Clone)]
+pub struct CapacityReservation {
+    pub lease_id: String,
+    pub instance_id: String,
+    pub owner: String,
+    pub provider_key_id: String,
+    pub pool_id: String,
+    pub depositor_id: String,
+    pub provider: String,
+    pub model_family: String,
+    pub estimate: MicroUsd,
+}
+
 /// Formats the refusal for logs/API (no secret material anywhere near).
 impl std::fmt::Display for OverdrawRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -579,29 +592,49 @@ async fn resolve_family(
 /// contributed` — is the atomicity unit on both engines (the same shape
 /// as the quota engine's window reservation). `Ok(false)` = the ceiling
 /// blocked the reservation (refusal).
-async fn reserve_for_owner(
-    db: &Db,
-    owner: &KeyOwner,
-    family: &str,
-    estimate: MicroUsd,
-) -> sqlx::Result<bool> {
+async fn reserve_for_owner(db: &Db, reservation: &CapacityReservation) -> sqlx::Result<bool> {
+    let mut transaction = db.pool().begin().await?;
     let sql = db.sql(
         "UPDATE depositor_bucket_positions \
-         SET burned_micros = burned_micros + ?, updated_at = ? \
+         SET burned_micros = burned_micros + ?, reserved_micros = reserved_micros + ?, \
+             updated_at = ? \
          WHERE pool_id = ? AND depositor_id = ? AND provider = ? AND model_family = ? \
            AND burned_micros + ? <= contributed_micros",
     );
     let result = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-        .bind(estimate.micros())
+        .bind(reservation.estimate.micros())
+        .bind(reservation.estimate.micros())
         .bind(crate::db::now_ms())
-        .bind(&owner.pool_id)
-        .bind(&owner.depositor_id)
-        .bind(&owner.provider)
-        .bind(family)
-        .bind(estimate.micros())
-        .execute(db.pool())
+        .bind(&reservation.pool_id)
+        .bind(&reservation.depositor_id)
+        .bind(&reservation.provider)
+        .bind(&reservation.model_family)
+        .bind(reservation.estimate.micros())
+        .execute(&mut *transaction)
         .await?;
-    Ok(result.rows_affected() == 1)
+    if result.rows_affected() == 0 {
+        return Ok(false);
+    }
+    let lease = db.sql(
+        "INSERT INTO depositor_reservation_leases \
+         (id, instance_id, owner, provider_key_id, pool_id, depositor_id, provider, \
+          model_family, estimate_micros, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
+        .bind(&reservation.lease_id)
+        .bind(&reservation.instance_id)
+        .bind(&reservation.owner)
+        .bind(&reservation.provider_key_id)
+        .bind(&reservation.pool_id)
+        .bind(&reservation.depositor_id)
+        .bind(&reservation.provider)
+        .bind(&reservation.model_family)
+        .bind(reservation.estimate.micros())
+        .bind(crate::db::now_ms())
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(true)
 }
 
 /// Applies `delta` to the position's burned tracker with the ceiling
@@ -615,28 +648,45 @@ async fn reserve_for_owner(
 /// metering integrity is untouched). The clamp is a CASE inside the
 /// single UPDATE — atomic on both engines, the same race-free shape as
 /// the reserve guard.
-async fn adjust_for_owner(db: &Db, owner: &KeyOwner, family: &str, delta: i64) -> sqlx::Result<()> {
-    // Portable clamp: CASE, not MIN()/LEAST() — SQLite's MIN is a scalar
-    // but Postgres's is aggregate-only (dual-DB rule: one SQL shape that
-    // parses on BOTH engines).
+async fn finish_capacity_reservation(
+    db: &Db,
+    reservation: &CapacityReservation,
+    actual: Option<MicroUsd>,
+) -> sqlx::Result<()> {
+    let delta = actual.map_or(-reservation.estimate.micros(), |actual| {
+        actual.micros() - reservation.estimate.micros()
+    });
+    let mut transaction = db.pool().begin().await?;
     let sql = db.sql(
         "UPDATE depositor_bucket_positions \
-         SET burned_micros = CASE WHEN burned_micros + ? <= contributed_micros \
-             THEN burned_micros + ? ELSE contributed_micros END, \
+         SET burned_micros = CASE \
+             WHEN burned_micros + ? < 0 THEN 0 \
+             WHEN burned_micros + ? <= contributed_micros THEN burned_micros + ? \
+             ELSE contributed_micros END, \
+             reserved_micros = CASE WHEN reserved_micros >= ? THEN reserved_micros - ? ELSE 0 END, \
              updated_at = ? \
          WHERE pool_id = ? AND depositor_id = ? AND provider = ? AND model_family = ?",
     );
     sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(delta)
         .bind(delta)
+        .bind(delta)
+        .bind(reservation.estimate.micros())
+        .bind(reservation.estimate.micros())
         .bind(crate::db::now_ms())
-        .bind(&owner.pool_id)
-        .bind(&owner.depositor_id)
-        .bind(&owner.provider)
-        .bind(family)
-        .execute(db.pool())
+        .bind(&reservation.pool_id)
+        .bind(&reservation.depositor_id)
+        .bind(&reservation.provider)
+        .bind(&reservation.model_family)
+        .execute(&mut *transaction)
         .await?;
-    Ok(())
+    let lease = db.sql("DELETE FROM depositor_reservation_leases WHERE id = ? AND owner = ?");
+    sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
+        .bind(&reservation.lease_id)
+        .bind(&reservation.owner)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await
 }
 
 /// Bucket-aware reserve — the hot path's form (the resolved bucket is
@@ -649,26 +699,56 @@ pub async fn reserve_bucket_capacity_for(
     provider_key_id: &str,
     bucket: &Bucket,
     estimate: MicroUsd,
-) -> Result<(), OverdrawRefused> {
+    instance_id: &str,
+    boot_owner: &str,
+) -> Result<CapacityReservation, OverdrawRefused> {
+    reserve_capacity(
+        db,
+        provider_key_id,
+        Some(bucket),
+        estimate,
+        instance_id,
+        boot_owner,
+    )
+    .await
+}
+
+async fn reserve_capacity(
+    db: &Db,
+    provider_key_id: &str,
+    bucket: Option<&Bucket>,
+    estimate: MicroUsd,
+    instance_id: &str,
+    boot_owner: &str,
+) -> Result<CapacityReservation, OverdrawRefused> {
     let refused = Err(OverdrawRefused);
     let Some(owner) = key_owner(db, provider_key_id).await.map_err(|err| {
         tracing::error!("bucket capacity reserve lookup failed: {err:#}");
         OverdrawRefused
     })?
     else {
-        return refused; // unknown key: no capacity, fail closed
+        return refused;
     };
-    let Some(family) = resolve_family(db, &owner, Some(bucket))
-        .await
-        .map_err(|err| {
-            tracing::error!("bucket capacity reserve resolve failed: {err:#}");
-            OverdrawRefused
-        })?
+    let Some(family) = resolve_family(db, &owner, bucket).await.map_err(|err| {
+        tracing::error!("bucket capacity reserve resolve failed: {err:#}");
+        OverdrawRefused
+    })?
     else {
-        return refused; // no position row: nothing contributed, fail closed
+        return refused;
     };
-    match reserve_for_owner(db, &owner, &family, estimate).await {
-        Ok(true) => Ok(()),
+    let reservation = CapacityReservation {
+        lease_id: crate::db::new_id(),
+        instance_id: instance_id.to_string(),
+        owner: boot_owner.to_string(),
+        provider_key_id: provider_key_id.to_string(),
+        pool_id: owner.pool_id,
+        depositor_id: owner.depositor_id,
+        provider: owner.provider,
+        model_family: family,
+        estimate,
+    };
+    match reserve_for_owner(db, &reservation).await {
+        Ok(true) => Ok(reservation),
         Ok(false) => refused,
         Err(err) => {
             tracing::error!("bucket capacity reserve failed: {err:#}");
@@ -685,30 +765,10 @@ pub async fn reserve_bucket_capacity(
     db: &Db,
     provider_key_id: &str,
     estimate: MicroUsd,
-) -> Result<(), OverdrawRefused> {
-    let refused = Err(OverdrawRefused);
-    let Some(owner) = key_owner(db, provider_key_id).await.map_err(|err| {
-        tracing::error!("bucket capacity reserve lookup failed: {err:#}");
-        OverdrawRefused
-    })?
-    else {
-        return refused;
-    };
-    let Some(family) = resolve_family(db, &owner, None).await.map_err(|err| {
-        tracing::error!("bucket capacity reserve resolve failed: {err:#}");
-        OverdrawRefused
-    })?
-    else {
-        return refused;
-    };
-    match reserve_for_owner(db, &owner, &family, estimate).await {
-        Ok(true) => Ok(()),
-        Ok(false) => refused,
-        Err(err) => {
-            tracing::error!("bucket capacity reserve failed: {err:#}");
-            refused
-        }
-    }
+    instance_id: &str,
+    boot_owner: &str,
+) -> Result<CapacityReservation, OverdrawRefused> {
+    reserve_capacity(db, provider_key_id, None, estimate, instance_id, boot_owner).await
 }
 
 /// Settles a reservation at response end with the ACTUAL metered burn
@@ -717,69 +777,54 @@ pub async fn reserve_bucket_capacity(
 /// form used by the chat path.
 pub async fn settle_bucket_capacity_for(
     db: &Db,
-    provider_key_id: &str,
-    bucket: &Bucket,
-    estimate: MicroUsd,
+    reservation: &CapacityReservation,
     actual: MicroUsd,
 ) -> sqlx::Result<()> {
-    let Some(owner) = key_owner(db, provider_key_id).await? else {
-        return Ok(()); // key vanished mid-flight: nothing to adjust
-    };
-    let Some(family) = resolve_family(db, &owner, Some(bucket)).await? else {
-        return Ok(());
-    };
-    adjust_for_owner(db, &owner, &family, actual.micros() - estimate.micros()).await
-}
-
-/// Settles a reservation at response end with the ACTUAL metered burn
-/// (A-020 settle: estimate → truth). On error/cancel paths the caller
-/// releases instead (capacity returns, nothing attributes). Single-bucket
-/// keys only (multi-bucket keys take the `_for` form above).
-pub async fn settle_bucket_capacity(
-    db: &Db,
-    provider_key_id: &str,
-    estimate: MicroUsd,
-    actual: MicroUsd,
-) -> sqlx::Result<()> {
-    let Some(owner) = key_owner(db, provider_key_id).await? else {
-        return Ok(());
-    };
-    let Some(family) = resolve_family(db, &owner, None).await? else {
-        return Ok(());
-    };
-    adjust_for_owner(db, &owner, &family, actual.micros() - estimate.micros()).await
+    finish_capacity_reservation(db, reservation, Some(actual)).await
 }
 
 /// Releases a reservation on error/cancel (A-020 release): the estimate
 /// returns to the bucket, no attribution is written. Bucket-aware form.
 pub async fn release_bucket_capacity_for(
     db: &Db,
-    provider_key_id: &str,
-    bucket: &Bucket,
-    estimate: MicroUsd,
+    reservation: &CapacityReservation,
 ) -> sqlx::Result<()> {
-    let Some(owner) = key_owner(db, provider_key_id).await? else {
-        return Ok(());
-    };
-    let Some(family) = resolve_family(db, &owner, Some(bucket)).await? else {
-        return Ok(());
-    };
-    adjust_for_owner(db, &owner, &family, -estimate.micros()).await
+    finish_capacity_reservation(db, reservation, None).await
 }
 
-/// Releases a reservation on error/cancel (A-020 release): the estimate
-/// returns to the bucket, no attribution is written. Single-bucket keys
-/// only (multi-bucket keys take the `_for` form above).
-pub async fn release_bucket_capacity(
-    db: &Db,
-    provider_key_id: &str,
-    estimate: MicroUsd,
-) -> sqlx::Result<()> {
-    let Some(owner) = key_owner(db, provider_key_id).await? else {
-        return Ok(());
-    };
-    let Some(family) = resolve_family(db, &owner, None).await? else {
-        return Ok(());
-    };
-    adjust_for_owner(db, &owner, &family, -estimate.micros()).await
+pub async fn release_capacity_for_instance(db: &Db, instance_id: &str) -> sqlx::Result<()> {
+    let sql = db.sql(
+        "SELECT id, instance_id, owner, provider_key_id, pool_id, depositor_id, provider, \
+         model_family, estimate_micros FROM depositor_reservation_leases WHERE instance_id = ?",
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(instance_id)
+        .fetch_all(db.pool())
+        .await?;
+    for row in rows {
+        let estimate: i64 = row.get("estimate_micros");
+        let reservation = CapacityReservation {
+            lease_id: row.get("id"),
+            instance_id: row.get("instance_id"),
+            owner: row.get("owner"),
+            provider_key_id: row.get("provider_key_id"),
+            pool_id: row.get("pool_id"),
+            depositor_id: row.get("depositor_id"),
+            provider: row.get("provider"),
+            model_family: row.get("model_family"),
+            estimate: MicroUsd::new(estimate),
+        };
+        release_bucket_capacity_for(db, &reservation).await?;
+    }
+    Ok(())
+}
+
+pub async fn instance_has_capacity_reservations(db: &Db, instance_id: &str) -> sqlx::Result<bool> {
+    let sql =
+        db.sql("SELECT COUNT(*) AS n FROM depositor_reservation_leases WHERE instance_id = ?");
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(instance_id)
+        .fetch_one(db.pool())
+        .await?;
+    Ok(row.get::<i64, _>("n") > 0)
 }

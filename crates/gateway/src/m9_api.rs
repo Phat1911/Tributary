@@ -460,7 +460,7 @@ pub async fn settle_pool(
     let mut distributable_acc: HashMap<Bucket, i128> = HashMap::new();
     let mut attribution_by_depositor: HashMap<String, i64> = HashMap::new();
     for p in &positions {
-        let delta = (p.burned_micros.micros() - p.settled_burn_micros).max(0);
+        let delta = (p.burned_micros.micros() - p.reserved_micros - p.settled_burn_micros).max(0);
         if delta == 0 {
             continue; // nothing un-attributed in this bucket (A-048)
         }
@@ -709,7 +709,7 @@ async fn books_and_positions(
         })
         .collect();
     for p in positions {
-        let delta = (p.burned_micros.micros() - p.settled_burn_micros).max(0);
+        let delta = (p.burned_micros.micros() - p.reserved_micros - p.settled_burn_micros).max(0);
         if delta == 0 {
             continue;
         }

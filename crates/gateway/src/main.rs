@@ -45,7 +45,10 @@ async fn serve() -> anyhow::Result<()> {
     tracing::info!(bind = %bind, "tributary gateway starting");
 
     let db = db::Db::connect(&config.database_url).await?;
-    let app = build_full_app(db, config).await?;
+    let instance = tributary_gateway::quota::QuotaEngine::instance_id(&config);
+    let app = build_full_app(db.clone(), config).await?;
+    db::release_reservations_for_instance(&db, &instance).await?;
+    tributary_gateway::depositor_mode::release_capacity_for_instance(&db, &instance).await?;
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     // A-019: `with_connect_info` stamps each request with the REAL
     // transport socket address (ConnectInfo) — the sanitize middleware's
@@ -56,6 +59,12 @@ async fn serve() -> anyhow::Result<()> {
     )
     .with_graceful_shutdown(shutdown_signal())
     .await?;
+    while db::instance_has_quota_reservations(&db, &instance).await?
+        || tributary_gateway::depositor_mode::instance_has_capacity_reservations(&db, &instance)
+            .await?
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     Ok(())
 }
 

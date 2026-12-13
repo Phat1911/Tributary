@@ -222,6 +222,7 @@ pub struct BucketPosition {
     /// `burned − settled_burn`, which is what the next settle
     /// distributes — the same rows can never re-batch.
     pub settled_burn_micros: i64,
+    pub reserved_micros: i64,
 }
 
 /// Loads a pool's bucket positions (assertion/read path for the suite and
@@ -233,7 +234,7 @@ pub async fn bucket_positions(db: &Db, pool_id: &str) -> sqlx::Result<Vec<Bucket
     // SAME order for the SAME rows — determinism is part of the contract.
     let sql = db.sql(
         "SELECT depositor_id, provider, model_family, contributed_micros, \
-           burned_micros, earned_micros, settled_burn_micros \
+           burned_micros, earned_micros, settled_burn_micros, reserved_micros \
          FROM depositor_bucket_positions WHERE pool_id = ? \
          ORDER BY depositor_id, provider, model_family",
     );
@@ -253,6 +254,7 @@ pub async fn bucket_positions(db: &Db, pool_id: &str) -> sqlx::Result<Vec<Bucket
             burned_micros: MicroUsd::new(row.get("burned_micros")),
             earned_micros: MicroUsd::new(row.get("earned_micros")),
             settled_burn_micros: row.get("settled_burn_micros"),
+            reserved_micros: row.get("reserved_micros"),
         })
         .collect())
 }

@@ -105,8 +105,8 @@ impl AppState {
             classifier_backoff: ClassifierBackoff::default(),
             db,
             http,
+            quota: QuotaEngine::for_instance(QuotaEngine::instance_id(&config)),
             config: Arc::new(config),
-            quota: QuotaEngine::new(),
             recount,
             geo,
         })
