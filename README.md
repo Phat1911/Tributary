@@ -582,6 +582,8 @@ its declaration; challenges and bonds remain the dispute mechanism. The next
 narrows are usage-row commitments and signed receipts, then **R4b** (an
 attested gateway) and **R5** (verifiable inference for open-weight models).
 Those remain research and engineering work, not claims about this count.
+The full mechanism of each layer, with its trust assumptions and what it
+does not claim, is in [`docs/oracle-prevention.md`](docs/oracle-prevention.md).
 
 **And if the pool rewrote the answer, or served a cheaper model under a
 premium name?**
