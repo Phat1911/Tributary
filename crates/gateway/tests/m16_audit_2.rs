@@ -463,6 +463,7 @@ fn completion_json(model: &str, content: &str, prompt: i64, completion: i64) -> 
 }
 
 // A R17 A-115: prompt over-reporting up to 1,000,000,000 tokens is unflagged and billed in full on a registered model.
+#[ignore = "fixed at ab859af..9a591e2; encoded as doctrine sentence 27"]
 #[tokio::test]
 async fn poc_c6_a115_prompt_over_reporting_up_to_one_billion_is_unflagged_and_billed_in_full() {
     for td in test_dbs().await {
@@ -491,6 +492,7 @@ async fn poc_c6_a115_prompt_over_reporting_up_to_one_billion_is_unflagged_and_bi
 }
 
 // A R18/R23 A-116: absurd max_tokens or max_completion_tokens overflows quota::estimate_tokens, panicking in debug and wrapping negative in release.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 36"]
 #[tokio::test]
 async fn poc_c6_a116_absurd_max_tokens_overflows_estimate_tokens_and_panics_the_handler() {
     let mut max_tok = chat_body(KNOWN_MODEL);
@@ -532,6 +534,7 @@ async fn poc_c6_a116_absurd_max_tokens_overflows_estimate_tokens_and_panics_the_
 }
 
 // A R23 A-117: a stalled stream after client disconnect pins both reservations so settle pays the unserved estimate, and runtime shutdown drops the guard's cleanup task.
+#[ignore = "fixed at 2573ee8..b165431; encoded as doctrine sentence 30"]
 #[tokio::test]
 async fn poc_c6_a117_stalled_stream_after_client_disconnect_pins_reservations_and_shutdown_leaks_guard()
  {
@@ -623,6 +626,7 @@ async fn poc_c6_a117_stalled_stream_after_client_disconnect_pins_reservations_an
 }
 
 // A R19 A-118: on an unregistered model a refused count (flagged) or omitted/zero usage (unflagged) bills the higher reserve estimate and pays the liar, while valid prompt > estimate zeroes completion.
+#[ignore = "fixed at ab859af..9a591e2; encoded as doctrine sentence 29"]
 #[tokio::test]
 async fn poc_c6_a118_refused_supplier_count_bills_higher_reserve_estimate_and_pays_the_liar() {
     for td in test_dbs().await {
@@ -703,6 +707,7 @@ async fn poc_c6_a118_refused_supplier_count_bills_higher_reserve_estimate_and_pa
 }
 
 // A R18 A-119: max_completion_tokens: null shadows max_tokens to 4,096, conflicting limits use the larger, and unlimited non-reasoning models still trust 4,096.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 28"]
 #[tokio::test]
 async fn poc_c6_a119_null_max_completion_tokens_shadows_max_tokens_and_limit_edge_shapes() {
     for td in test_dbs().await {
@@ -763,6 +768,7 @@ async fn poc_c6_a119_null_max_completion_tokens_shadows_max_tokens_and_limit_edg
 }
 
 // A R18 A-126: visible tokens exceeding max_tokens with any declared reasoning (even 0) makes signed saturating_sub negative, panicking clamp(0, -n) after bytes are sent and making the served request completely free.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 36"]
 #[tokio::test]
 async fn poc_c6_a126_visible_above_max_tokens_with_declared_reasoning_panics_and_makes_request_free()
  {
@@ -830,6 +836,7 @@ async fn poc_c6_a126_visible_above_max_tokens_with_declared_reasoning_panics_and
 }
 
 // A R18 A-127: reasoning_tokens: 0 flips billing to supplier-wins (+2%) and flags honest traffic, and tolerance lets declared reasoning exceed max_tokens and 4,096 unflagged.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 28"]
 #[tokio::test]
 async fn poc_c6_a127_zero_reasoning_grants_two_percent_inflation_and_tolerance_exceeds_r18_cap() {
     for td in test_dbs().await {
@@ -886,6 +893,7 @@ async fn poc_c6_a127_zero_reasoning_grants_two_percent_inflation_and_tolerance_e
 }
 
 // A R18/R19 A-128: declared_reasoning is unchecked against MAX_SUPPLIER_COUNT, so max_tokens: i64::MAX - 10 stores near-i64::MAX billed tokens and poisons Postgres usage/summary with 500.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 36"]
 #[tokio::test]
 async fn poc_c6_a128_unchecked_declared_reasoning_exceeds_one_billion_and_poisons_summary() {
     for td in test_dbs().await {
@@ -1026,6 +1034,7 @@ async fn poc_c6_a128_unchecked_declared_reasoning_exceeds_one_billion_and_poison
 }
 
 // A R20 A-120: upstream 500 errors consume limit_requests quota and flag supplier_prompt_undercount, while HTTP 200 error bodies, empty choices, and aborted streams bill as success.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 32"]
 #[tokio::test]
 async fn poc_c6_a120_http_200_error_empty_choices_and_aborted_stream_bill_as_success() {
     for td in test_dbs().await {
@@ -1121,6 +1130,7 @@ async fn poc_c6_a120_http_200_error_empty_choices_and_aborted_stream_bill_as_suc
 }
 
 // A R22 A-121: extractor and SSE parser drop object tool args, output_text/nested parts, reasoning, audio data, SSE BOM, bare CR, and overwrite streamed tool names.
+#[ignore = "fixed at 3e3d2e7..69a6fb5; encoded as doctrine sentence 35"]
 #[tokio::test]
 async fn poc_c6_a121_extractor_and_sse_drop_readable_fields_bom_bare_cr_and_overwrite_tool_name() {
     for td in test_dbs().await {
@@ -1246,6 +1256,7 @@ async fn poc_c6_a121_extractor_and_sse_drop_readable_fields_bom_bare_cr_and_over
 }
 
 // D R21 A-122: verify-tokenizer-assets.sh passes a corrupt asset under valid quoted TOML keys, rejects valid TOML forms, tokenizers.image.toml is unchecked against tokenizers.toml, and Dockerfile omits ENV TRIBUTARY_TOKENIZER_REGISTRY.
+#[ignore = "fixed at 3e3d2e7..69a6fb5; encoded as doctrine sentence 33"]
 #[test]
 fn poc_c6_a122_verifier_awk_bypass_valid_toml_rejects_and_image_registry_drift() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -1352,6 +1363,7 @@ fn poc_c6_a122_verifier_awk_bypass_valid_toml_rejects_and_image_registry_drift()
 }
 
 // E 0020 A-123: pre-0020 rows disagree across GET /api/v1/usage, GET /api/v1/usage/summary, and unchanged cost_micros, and negative legacy declared_reasoning drives SQL totals negative.
+#[ignore = "fixed at ab859af..9a591e2; encoded as doctrine sentence 31"]
 #[tokio::test]
 async fn poc_c6_a123_pre_0020_rows_disagree_across_usage_list_summary_and_stored_cost() {
     for td in test_dbs().await {
@@ -1467,6 +1479,7 @@ async fn poc_c6_a123_pre_0020_rows_disagree_across_usage_list_summary_and_stored
 }
 
 // C Suite A-124: four mutants of sentences 18, 19, 21, and 26 (M06 prompt_valid, M07 missing asset, M11 max_completion_tokens, M12 member-cap SQL) survive all 25 doctrine tests.
+#[ignore = "fixed at 2573ee8..4aeba47; encoded as doctrine sentence 37"]
 #[test]
 fn poc_c6_a124_doctrine_suite_misses_prompt_invalid_missing_asset_max_completion_tokens_and_member_cap_sql()
  {
@@ -1513,6 +1526,7 @@ fn poc_c6_a124_doctrine_suite_misses_prompt_invalid_missing_asset_max_completion
 }
 
 // A/B R24 A-125: A-108's alias leg remains unfixed (case and date-suffixed aliases fall back to supplier unflagged) and supplier_model mismatches carry no flag.
+#[ignore = "fixed at ab859af..9a591e2; encoded as doctrine sentence 34"]
 #[tokio::test]
 async fn poc_c6_a125_a108_alias_lookup_and_unflagged_supplier_model_mismatch_remain() {
     for td in test_dbs().await {
@@ -1592,10 +1606,7 @@ async fn clean_c6_reservation_guard_and_reasoning_and_sse_edge_shapes_hold() {
         let mut neg = chat_body(KNOWN_MODEL);
         neg["max_tokens"] = json!(-5);
         let (s, _) = call(&app, chat_req(&stack.key_raw, &neg)).await;
-        assert_eq!(s, StatusCode::OK);
-        let ev1 = wait_new_event(&app, &token, &stack, &seen).await;
-        seen.insert(ev1["id"].as_str().expect("id").to_string());
-        assert_eq!(ev1["gateway_completion_tokens"], 2);
+        assert_eq!(s, StatusCode::BAD_REQUEST);
 
         let mut fuzzed = chat_body(KNOWN_MODEL);
         fuzzed["tools"] = json!([{"type": "function", "function": {"name": "f"}}]);

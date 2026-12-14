@@ -125,6 +125,7 @@ pub struct UsageRecount {
     pub count_source: String,
     pub tokenizer_id: String,
     pub gateway_prompt_tokens: Option<i64>,
+    pub forwarded_prompt_tokens: Option<i64>,
     pub gateway_completion_tokens: Option<i64>,
     pub declared_reasoning_tokens: Option<i64>,
     pub trusted_reasoning_tokens: Option<i64>,
@@ -140,6 +141,7 @@ impl Default for UsageRecount {
             count_source: "supplier".to_string(),
             tokenizer_id: "none".to_string(),
             gateway_prompt_tokens: None,
+            forwarded_prompt_tokens: None,
             gateway_completion_tokens: None,
             declared_reasoning_tokens: None,
             trusted_reasoning_tokens: None,
@@ -185,10 +187,10 @@ pub async fn insert_usage_event_with_recount(
          (id, ts, pool_key_id, user_id, pool_id, provider_key_id, model, \
           prompt_tokens, completion_tokens, cost_micros, latency_ms, status, \
           depositor_id, bucket_provider, bucket_model_family, count_source, tokenizer_id, \
-          gateway_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens, \
+          gateway_prompt_tokens, forwarded_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens, \
           trusted_reasoning_tokens, supplier_model, recount_flags_json, \
           billed_prompt_tokens, billed_completion_tokens) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&event.id)
@@ -209,6 +211,7 @@ pub async fn insert_usage_event_with_recount(
         .bind(&recount.count_source)
         .bind(&recount.tokenizer_id)
         .bind(recount.gateway_prompt_tokens)
+        .bind(recount.forwarded_prompt_tokens)
         .bind(recount.gateway_completion_tokens)
         .bind(recount.declared_reasoning_tokens)
         .bind(recount.trusted_reasoning_tokens)
@@ -355,6 +358,9 @@ pub async fn prior_countries_for_key(
 /// window — the amounts that MUST be subtracted again at settle/release.
 #[derive(Debug, Clone)]
 pub struct ReservedBucket {
+    pub lease_id: String,
+    pub instance_id: String,
+    pub owner: String,
     pub subject_kind: String,
     pub subject_id: String,
     pub period: String,
@@ -380,6 +386,7 @@ pub async fn reserve_bucket(
     limit_tokens: Option<i64>,
     limit_requests: Option<i64>,
 ) -> sqlx::Result<bool> {
+    let mut transaction = db.pool().begin().await?;
     // (1) Ensure the counter row exists (create-if-absent, never resets).
     let ensure = db.sql(
         "INSERT INTO quota_buckets \
@@ -394,7 +401,7 @@ pub async fn reserve_bucket(
         .bind(&bucket.period)
         .bind(bucket.window_start)
         .bind(now_ms())
-        .execute(db.pool())
+        .execute(&mut *transaction)
         .await?;
 
     // (2) The atomic conditional reservation. `? IS NULL` = "no limit of
@@ -411,11 +418,13 @@ pub async fn reserve_bucket(
                 (SELECT CAST(COALESCE(SUM({} + {}), 0) AS BIGINT) \
                  FROM usage_events \
                  WHERE {col} = quota_buckets.subject_id \
-                   AND ts >= quota_buckets.window_start) <= ?) \
+                   AND ts >= quota_buckets.window_start \
+                    AND CAST(status AS BIGINT) >= 200 AND CAST(status AS BIGINT) < 300) <= ?) \
            AND (? IS NULL OR reserved_requests + ? + \
                 (SELECT COUNT(*) FROM usage_events \
                  WHERE {col} = quota_buckets.subject_id \
-                   AND ts >= quota_buckets.window_start) <= ?)",
+                   AND ts >= quota_buckets.window_start \
+                    AND CAST(status AS BIGINT) >= 200 AND CAST(status AS BIGINT) < 300) <= ?)",
         tributary_common::db::BILLED_PROMPT_TOKENS_SQL,
         tributary_common::db::BILLED_COMPLETION_TOKENS_SQL,
     ));
@@ -432,9 +441,31 @@ pub async fn reserve_bucket(
         .bind(limit_requests)
         .bind(bucket.est_requests)
         .bind(limit_requests)
-        .execute(db.pool())
+        .execute(&mut *transaction)
         .await?;
-    Ok(result.rows_affected() > 0)
+    if result.rows_affected() == 0 {
+        return Ok(false);
+    }
+    let lease = db.sql(
+        "INSERT INTO quota_reservation_leases \
+         (id, instance_id, owner, subject_kind, subject_id, period, window_start, \
+          est_tokens, est_requests, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
+        .bind(&bucket.lease_id)
+        .bind(&bucket.instance_id)
+        .bind(&bucket.owner)
+        .bind(&bucket.subject_kind)
+        .bind(&bucket.subject_id)
+        .bind(&bucket.period)
+        .bind(bucket.window_start)
+        .bind(bucket.est_tokens)
+        .bind(bucket.est_requests)
+        .bind(now_ms())
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(true)
 }
 
 /// Returns a reservation's amounts to the window (A-020 settle/release —
@@ -442,6 +473,16 @@ pub async fn reserve_bucket(
 /// which this function deliberately does NOT touch). Floor guards make a
 /// double-release harmless (bounded at zero, never negative).
 pub async fn release_bucket(db: &Db, bucket: &ReservedBucket) -> sqlx::Result<u64> {
+    let mut transaction = db.pool().begin().await?;
+    let lease = db.sql("DELETE FROM quota_reservation_leases WHERE id = ? AND owner = ?");
+    let deleted = sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
+        .bind(&bucket.lease_id)
+        .bind(&bucket.owner)
+        .execute(&mut *transaction)
+        .await?;
+    if deleted.rows_affected() == 0 {
+        return Ok(0);
+    }
     let sql = db.sql(
         "UPDATE quota_buckets SET \
             reserved_tokens = reserved_tokens - ?, \
@@ -459,9 +500,45 @@ pub async fn release_bucket(db: &Db, bucket: &ReservedBucket) -> sqlx::Result<u6
         .bind(bucket.window_start)
         .bind(bucket.est_tokens)
         .bind(bucket.est_requests)
-        .execute(db.pool())
+        .execute(&mut *transaction)
         .await?;
+    transaction.commit().await?;
     Ok(result.rows_affected())
+}
+
+pub async fn release_reservations_for_instance(db: &Db, instance_id: &str) -> sqlx::Result<()> {
+    let sql = db.sql(
+        "SELECT id, instance_id, owner, subject_kind, subject_id, period, window_start, \
+         est_tokens, est_requests FROM quota_reservation_leases WHERE instance_id = ?",
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(instance_id)
+        .fetch_all(db.pool())
+        .await?;
+    for row in rows {
+        let bucket = ReservedBucket {
+            lease_id: row.get("id"),
+            instance_id: row.get("instance_id"),
+            owner: row.get("owner"),
+            subject_kind: row.get("subject_kind"),
+            subject_id: row.get("subject_id"),
+            period: row.get("period"),
+            window_start: row.get("window_start"),
+            est_tokens: row.get("est_tokens"),
+            est_requests: row.get("est_requests"),
+        };
+        release_bucket(db, &bucket).await?;
+    }
+    Ok(())
+}
+
+pub async fn instance_has_quota_reservations(db: &Db, instance_id: &str) -> sqlx::Result<bool> {
+    let sql = db.sql("SELECT COUNT(*) AS n FROM quota_reservation_leases WHERE instance_id = ?");
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(instance_id)
+        .fetch_one(db.pool())
+        .await?;
+    Ok(row.get::<i64, _>("n") > 0)
 }
 
 /// TTL sweep (A-020): drops counter rows whose window has rolled over.

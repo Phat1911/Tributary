@@ -1,4 +1,4 @@
-//! `tributary-gateway` binary: `serve`, `migrate`, and `create-admin`.
+//! `tributary-gateway` binary: `serve`, `migrate`, `create-admin`, and `verify-tokenizers`.
 //!
 //! Hand-rolled arg parsing on purpose — three fixed subcommands do not
 //! justify a CLI-framework dependency (supply-chain discipline, workflow
@@ -16,9 +16,10 @@ async fn main() -> anyhow::Result<()> {
         Some("serve") => serve().await,
         Some("migrate") => migrate().await,
         Some("create-admin") => create_admin(&args[1..]).await,
+        Some("verify-tokenizers") => verify_tokenizers(&args[1..]),
         _ => {
             eprintln!(
-                "usage: tributary-gateway <serve|migrate|create-admin>\n\
+                "usage: tributary-gateway <serve|migrate|create-admin|verify-tokenizers>\n\
                  \n\
                  serve         run gateway + control API (env: TRIBUTARY_DATABASE_URL,\n\
                  \x20             TRIBUTARY_MASTER_KEY [64-hex], [TRIBUTARY_BIND,\n\
@@ -30,11 +31,27 @@ async fn main() -> anyhow::Result<()> {
                  \x20             exist); further users are created via the admin API\n\
                  \x20             (options: --email <addr>; password via the\n\
                  \x20             TRIBUTARY_ADMIN_PASSWORD env var — preferred — or\n\
-                 \x20             --password <secret>, which lands in shell history)"
+                 \x20             --password <secret>, which lands in shell history)\n\
+                 verify-tokenizers <registry> [--derive-image <output>]\n\
+                 \x20             verify every registry asset with the runtime parser"
             );
             std::process::exit(2);
         }
     }
+}
+
+fn verify_tokenizers(args: &[String]) -> anyhow::Result<()> {
+    let Some(registry) = args.first() else {
+        anyhow::bail!("verify-tokenizers requires a registry path");
+    };
+    match args {
+        [_] => tributary_recount::verify_registry(registry)?,
+        [_, flag, output] if flag == "--derive-image" => {
+            tributary_recount::derive_image_registry(registry, output)?
+        }
+        _ => anyhow::bail!("usage: verify-tokenizers <registry> [--derive-image <output>]"),
+    }
+    Ok(())
 }
 
 /// Runs the single binary: data plane (`/v1/*`) + control plane (`/api/v1/*`).
@@ -45,7 +62,10 @@ async fn serve() -> anyhow::Result<()> {
     tracing::info!(bind = %bind, "tributary gateway starting");
 
     let db = db::Db::connect(&config.database_url).await?;
-    let app = build_full_app(db, config).await?;
+    let instance = tributary_gateway::quota::QuotaEngine::instance_id(&config);
+    let app = build_full_app(db.clone(), config).await?;
+    db::release_reservations_for_instance(&db, &instance).await?;
+    tributary_gateway::depositor_mode::release_capacity_for_instance(&db, &instance).await?;
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     // A-019: `with_connect_info` stamps each request with the REAL
     // transport socket address (ConnectInfo) — the sanitize middleware's
@@ -56,6 +76,21 @@ async fn serve() -> anyhow::Result<()> {
     )
     .with_graceful_shutdown(shutdown_signal())
     .await?;
+    let drain = async {
+        while db::instance_has_quota_reservations(&db, &instance).await?
+            || tributary_gateway::depositor_mode::instance_has_capacity_reservations(&db, &instance)
+                .await?
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        Ok::<(), sqlx::Error>(())
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(120 + 30), drain).await {
+        Ok(result) => result?,
+        Err(_) => {
+            tracing::warn!("shutdown reservation drain timed out; next start will release the rest")
+        }
+    }
     Ok(())
 }
 

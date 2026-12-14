@@ -404,16 +404,16 @@ async fn every_consumption_is_attributed_to_exactly_the_depositor_whose_key_burn
             (key_a.clone(), dep_a.clone()),
             (key_b.clone(), dep_b.clone()),
         ];
-        for _ in 0..6 {
+        for _ in 0..64 {
             let (status, body) = call(&app, chat_req(&raw, &chat_body("m-test"))).await;
             assert_eq!(status, StatusCode::OK, "[{td_name}] chat: {body}");
         }
-        let rows = common::wait_for_usage(&td.pool, &key_id, 6).await;
-        assert_eq!(rows.len(), 6, "[{td_name}] six metered rows");
+        let rows = common::wait_for_usage(&td.pool, &key_id, 64).await;
+        assert_eq!(rows.len(), 64, "[{td_name}] 64 metered rows");
 
         // (a) every row attributed to the owning depositor, in the bucket.
         let attributed = attribution_rows(&td.pool, &pool).await;
-        assert_eq!(attributed.len(), 6, "[{td_name}] pool-scoped rows");
+        assert_eq!(attributed.len(), 64, "[{td_name}] pool-scoped rows");
         for row in &attributed {
             let owner = owners
                 .iter()

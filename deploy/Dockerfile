@@ -83,9 +83,12 @@ RUN apt-get update \
 COPY --from=build /build/target/release/tributary-gateway /usr/local/bin/tributary
 COPY --from=dashboard /build/apps/dashboard/out /usr/share/tributary/dashboard
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
+ENV TRIBUTARY_TOKENIZER_REGISTRY=/usr/share/tributary/tokenizers/tokenizers.toml
 COPY crates/recount/tokenizers.image.toml /usr/share/tributary/tokenizers/tokenizers.toml
+COPY crates/recount/tokenizers.toml /usr/share/tributary/tokenizers/source.toml
 COPY crates/recount/assets /usr/share/tributary/tokenizers/assets
 COPY deploy/verify-tokenizer-assets.sh /usr/local/bin/verify-tokenizer-assets.sh
+RUN tributary verify-tokenizers /usr/share/tributary/tokenizers/source.toml --derive-image /usr/share/tributary/tokenizers/tokenizers.toml
 RUN sh /usr/local/bin/verify-tokenizer-assets.sh /usr/share/tributary/tokenizers/tokenizers.toml
 # 0755, not just +x: COPY preserves the source mode, and a SHELL script
 # must be READABLE by the runtime user (711 works for binaries, not

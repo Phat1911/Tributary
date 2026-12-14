@@ -41,6 +41,37 @@ const RESERVATION_SWEEP_EVERY: Duration = Duration::from_secs(5);
 /// request's estimate — that is the documented reservation semantics.
 const DEFAULT_COMPLETION_ESTIMATE_TOKENS: i64 = 256;
 
+const MAX_COMPLETION_LIMIT: i64 = 1_000_000_000;
+
+pub fn validate_completion_limits(body: &serde_json::Value) -> Result<(), String> {
+    for field in ["max_tokens", "max_completion_tokens"] {
+        let Some(value) = body.get(field).filter(|value| !value.is_null()) else {
+            continue;
+        };
+        let valid = value
+            .as_i64()
+            .is_some_and(|limit| (0..=MAX_COMPLETION_LIMIT).contains(&limit));
+        if !valid {
+            return Err(format!(
+                "{field} must be an integer from 0 to {MAX_COMPLETION_LIMIT}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn completion_limit(body: &serde_json::Value) -> Option<i64> {
+    let newer = body
+        .get("max_completion_tokens")
+        .and_then(serde_json::Value::as_i64);
+    let older = body.get("max_tokens").and_then(serde_json::Value::as_i64);
+    match (newer, older) {
+        (Some(newer), Some(older)) => Some(newer.min(older)),
+        (Some(limit), None) | (None, Some(limit)) => Some(limit),
+        (None, None) => None,
+    }
+}
+
 /// A request's pessimistic token footprint (A-020): estimated prompt
 /// (≈4 chars/token over message content) + the client-declared completion
 /// cap, or the default. Cost-unit reservation joins with the D23 price
@@ -61,14 +92,12 @@ pub fn estimate_tokens(body: &serde_json::Value) -> i64 {
                 .sum()
         })
         .unwrap_or(0);
-    // Ceil-divide: a 1-char prompt is still one token.
-    let prompt_est = ((prompt_chars as i64) + 3) / 4;
-    let completion_cap = body
-        .get("max_completion_tokens")
-        .or_else(|| body.get("max_tokens"))
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(DEFAULT_COMPLETION_ESTIMATE_TOKENS);
-    prompt_est.max(1) + completion_cap.max(0)
+    let prompt_est = i64::try_from(prompt_chars)
+        .unwrap_or(i64::MAX)
+        .saturating_add(3)
+        / 4;
+    let completion_cap = completion_limit(body).unwrap_or(DEFAULT_COMPLETION_ESTIMATE_TOKENS);
+    prompt_est.max(1).saturating_add(completion_cap.max(0))
 }
 
 /// A live admitted request's reservations (A-020). Dropped by value; the
@@ -135,15 +164,55 @@ struct Inner {
 }
 
 /// Cloneable handle held by [`crate::state::AppState`].
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct QuotaEngine {
     inner: Arc<Mutex<Inner>>,
+    instance_id: Arc<String>,
+    owner: Arc<String>,
+}
+
+impl Default for QuotaEngine {
+    fn default() -> Self {
+        Self::for_instance("test")
+    }
 }
 
 impl QuotaEngine {
     /// Fresh engine (per AppState / process).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn for_instance(instance_id: impl Into<String>) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Inner::default())),
+            instance_id: Arc::new(instance_id.into()),
+            owner: Arc::new(crate::db::new_id()),
+        }
+    }
+
+    pub fn instance_id(config: &crate::config::Config) -> String {
+        std::env::var("TRIBUTARY_INSTANCE_ID").unwrap_or_else(|_| {
+            let hostname = std::env::var("HOSTNAME")
+                .ok()
+                .or_else(|| std::env::var("COMPUTERNAME").ok())
+                .or_else(|| {
+                    std::fs::read_to_string("/etc/hostname")
+                        .ok()
+                        .map(|hostname| hostname.trim().to_string())
+                })
+                .filter(|hostname| !hostname.is_empty())
+                .unwrap_or_else(|| "unknown-host".to_string());
+            format!("{hostname}@{}", config.bind)
+        })
+    }
+
+    pub fn instance(&self) -> &str {
+        &self.instance_id
+    }
+
+    pub fn owner(&self) -> &str {
+        &self.owner
     }
 
     /// Runs every applicable rule for the subject (rule 4 admission gate).
@@ -186,10 +255,7 @@ impl QuotaEngine {
         Ok(Decision::Allow)
     }
 
-    /// Records an admitted request in the in-process rate counters.
-    ///
-    /// Called exactly once per request that proceeds to upstream — the DB
-    /// side of the counters is the usage row the chat path writes.
+    /// Records a successful request after its usage row lands (A-120).
     pub fn record_request(&self, subject: &QuotaSubject, now_ms: i64) {
         let bucket = period_start_ms(Period::Minute, now_ms);
         let mut inner = self.inner.lock().expect("quota engine lock");
@@ -227,6 +293,9 @@ impl QuotaEngine {
                 let period = Period::parse(&rule.period).unwrap_or(Period::Day);
                 let window_start = period_start_ms(period, now_epoch_ms);
                 let bucket = crate::db::ReservedBucket {
+                    lease_id: crate::db::new_id(),
+                    instance_id: self.instance().to_string(),
+                    owner: self.owner().to_string(),
                     subject_kind: kind.to_string(),
                     subject_id: id.to_string(),
                     period: rule.period.clone(),
@@ -414,7 +483,8 @@ pub(crate) fn usage_column(kind: &str) -> &'static str {
 async fn usage_count(db: &Db, kind: &str, id: &str, since_ms: i64) -> sqlx::Result<i64> {
     use sqlx::Row;
     let sql = db.sql(&format!(
-        "SELECT COUNT(*) AS n FROM usage_events WHERE {} = ? AND ts >= ?",
+        "SELECT COUNT(*) AS n FROM usage_events \
+         WHERE {} = ? AND ts >= ? AND CAST(status AS BIGINT) >= 200 AND CAST(status AS BIGINT) < 300",
         usage_column(kind)
     ));
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))

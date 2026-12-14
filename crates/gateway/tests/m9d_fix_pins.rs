@@ -16,7 +16,7 @@
 //! * settle_posts_the_books_and_positions_are_caches … (A-049)
 //! * claims_mirror_unburned_principal_and_capacity_mirrors_gross … (A-049)
 //! * an_adjacent_window_settles_only_new_burns … (A-048 delta attribution)
-//! * a_zero_usage_report_burns_the_reserve_estimate … (A-053 leg 2)
+//! * a_zero_usage_report_is_never_free … (A-053 leg 2)
 //! * a_refused_pick_falls_back_to_sibling_capacity … (A-052)
 //! * a_hyphen_prefix_declarer_serves_the_longer_model … (A-050 leg 2)
 //! * burn_clamps_at_the_contribution_and_overage_never_distributes … (A-047)
@@ -672,17 +672,16 @@ async fn an_adjacent_window_settles_only_the_new_burns() {
     }
 }
 
-/// A-053 leg 2: an upstream reporting usage 0/0 bills the reserve
-/// estimate — capacity depletes, the key can serve free FOREVER no more.
+/// R24 A-053 leg 2: zero usage bills the character count, never zero or the reserve.
 #[tokio::test]
-async fn a_zero_usage_report_burns_the_reserve_estimate() {
+async fn a_zero_usage_report_is_never_free() {
     for td in test_dbs().await {
         let td_name = td.name;
         let mock = spawn_mock_usage(0, 0).await;
         let app = test_app(td.pool.clone(), &mock).await;
         let token = bootstrap_admin_and_login(&td.pool, &app).await;
         let (org, pool) = org_and_root_pool(&app, &token, &["m-test"]).await;
-        let (dep, _key) = deposit(
+        let (_, _key) = deposit(
             &app,
             &token,
             &pool,
@@ -693,27 +692,56 @@ async fn a_zero_usage_report_burns_the_reserve_estimate() {
         )
         .await;
         let raw = member_key(&app, &token, &org, &pool).await;
-
-        // Five zero-report requests burn 5 × 38,550 (the no-cap estimate)…
-        for _ in 0..5 {
-            let (status, resp) = call(&app, chat_req(&raw, &plain_chat_body("m-test"))).await;
+        let body = plain_chat_body("m-test");
+        let prompt = tributary_recount::character_count_prompt(&body);
+        let completion = tributary_recount::character_count("Hello!");
+        let expected_cost = (prompt + completion) * 150;
+        assert_eq!(expected_cost, 450);
+        let mut served = 0_usize;
+        let mut refused = false;
+        for _ in 0..2_000 {
+            let (status, resp) = call(&app, chat_req(&raw, &body)).await;
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                refused = true;
+                break;
+            }
             assert_eq!(status, StatusCode::OK, "[{td_name}] served: {resp}");
+            served += 1;
         }
-        let rows = positions(&app, &token, &pool).await;
-        let burned = pos_sum(&rows, &dep, "burned_micros");
-        assert_eq!(
-            burned,
-            5 * 38_550,
-            "[{td_name}] zero reports bill the estimate"
-        );
-
-        // …and the sixth REFUSES: remaining 7,250 < the 38,550 estimate.
-        let (status, resp) = call(&app, chat_req(&raw, &plain_chat_body("m-test"))).await;
-        assert_eq!(
-            status,
-            StatusCode::TOO_MANY_REQUESTS,
-            "[{td_name}] floored burns exhaust the bucket: {resp}"
-        );
+        assert!(refused, "[{td_name}] bucket never exhausted");
+        assert!(served > 0);
+        use sqlx::Row;
+        let count_sql = td
+            .pool
+            .sql("SELECT CAST(COUNT(*) AS BIGINT) AS n FROM usage_events WHERE pool_id = ?");
+        for _ in 0..100 {
+            let landed: i64 = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()))
+                .bind(&pool)
+                .fetch_one(td.pool.pool())
+                .await
+                .expect("usage row count")
+                .get("n");
+            if landed == served as i64 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+        let sql = td
+            .pool
+            .sql("SELECT cost_micros, recount_flags_json FROM usage_events WHERE pool_id = ?");
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(&pool)
+            .fetch_all(td.pool.pool())
+            .await
+            .expect("zero-usage rows");
+        assert_eq!(rows.len(), served);
+        for row in rows {
+            let cost: i64 = row.get("cost_micros");
+            assert!(cost > 0);
+            assert_eq!(cost, expected_cost);
+            let flags: Option<String> = row.get("recount_flags_json");
+            assert!(flags.unwrap_or_default().contains("supplier_usage_missing"));
+        }
     }
 }
 
