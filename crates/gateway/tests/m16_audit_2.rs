@@ -1524,6 +1524,7 @@ fn poc_c6_a124_doctrine_suite_misses_prompt_invalid_missing_asset_max_completion
 }
 
 // A/B R24 A-125: A-108's alias leg remains unfixed (case and date-suffixed aliases fall back to supplier unflagged) and supplier_model mismatches carry no flag.
+#[ignore = "fixed at ab859af..9a591e2; encoded as doctrine sentence 34"]
 #[tokio::test]
 async fn poc_c6_a125_a108_alias_lookup_and_unflagged_supplier_model_mismatch_remain() {
     for td in test_dbs().await {
