@@ -626,6 +626,7 @@ async fn poc_c6_a117_stalled_stream_after_client_disconnect_pins_reservations_an
 }
 
 // A R19 A-118: on an unregistered model a refused count (flagged) or omitted/zero usage (unflagged) bills the higher reserve estimate and pays the liar, while valid prompt > estimate zeroes completion.
+#[ignore = "fixed at ab859af..9a591e2; encoded as doctrine sentence 29"]
 #[tokio::test]
 async fn poc_c6_a118_refused_supplier_count_bills_higher_reserve_estimate_and_pays_the_liar() {
     for td in test_dbs().await {
