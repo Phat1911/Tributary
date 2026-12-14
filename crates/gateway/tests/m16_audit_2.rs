@@ -1361,6 +1361,7 @@ fn poc_c6_a122_verifier_awk_bypass_valid_toml_rejects_and_image_registry_drift()
 }
 
 // E 0020 A-123: pre-0020 rows disagree across GET /api/v1/usage, GET /api/v1/usage/summary, and unchanged cost_micros, and negative legacy declared_reasoning drives SQL totals negative.
+#[ignore = "fixed at ab859af..9a591e2; encoded as doctrine sentence 31"]
 #[tokio::test]
 async fn poc_c6_a123_pre_0020_rows_disagree_across_usage_list_summary_and_stored_cost() {
     for td in test_dbs().await {
