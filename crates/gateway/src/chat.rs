@@ -1105,6 +1105,7 @@ fn recount_usage(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reconcile_usage(
     outcome: &mut UsageOutcome,
     recount: &mut db::UsageRecount,

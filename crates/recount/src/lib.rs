@@ -732,7 +732,8 @@ pub fn reconcile_counts_with_bounds(
         billed_prompt_tokens: billed_prompt.max(0),
         billed_completion_tokens: billed_completion.max(0),
         flags,
-        used_character_estimate: gateway_prompt.is_none()
+        used_character_estimate: success
+            && gateway_prompt.is_none()
             && gateway_completion.is_none()
             && bounds.character_prompt.is_some()
             && (missing_usage || !prompt_valid || !completion_valid),
