@@ -1945,7 +1945,7 @@ async fn the_gateways_prompt_count_is_a_floor_the_billed_prompt_count_is_the_sup
         let mock = spawn_scripted(vec![
             answer("alpha beta", 12, 2),
             answer("alpha beta", 1, 2),
-            answer("alpha beta", 1_200, 2),
+            answer("alpha beta", 60, 2),
         ])
         .await;
         let app = test_app(td.pool.clone(), &mock).await;
@@ -2041,9 +2041,9 @@ async fn declared_reasoning_is_bounded_by_the_callers_limit_accepted_up_to_max_t
     }
 }
 
-// 19 R19 A-106 A-107 RED at c4036ae: negative and above-one-billion supplier counts remain evidence, can drive the window negative, and are not replaced by an estimate or gateway count.
+// 19 R19 R24 A-106 A-107: invalid supplier counts fall back to the gateway's character count, never the reserve estimate.
 #[tokio::test]
-async fn a_supplier_count_that_is_negative_or_absurd_is_refused_as_evidence_it_counts_as_zero_and_is_flagged_and_the_billed_count_is_the_gateways_or_the_estimate_when_there_is_none()
+async fn a_supplier_count_that_is_negative_or_absurd_is_refused_as_evidence_it_counts_as_zero_and_is_flagged_and_the_billed_count_is_the_gateways_or_the_gateways_character_count_when_there_is_none()
  {
     for td in test_dbs().await {
         let negative_mock = spawn_raw(vec![
@@ -2056,7 +2056,6 @@ async fn a_supplier_count_that_is_negative_or_absurd_is_refused_as_evidence_it_c
         let stack = provision_root(&app, &token, &negative_mock, &[UNKNOWN_MODEL]).await;
         let mut request = chat_body(UNKNOWN_MODEL);
         request["max_tokens"] = json!(8);
-        let estimate = tributary_gateway::quota::estimate_tokens(&request);
         let (status, response) = call(&app, chat_req(&stack.key_raw, &request)).await;
         assert_eq!(status, StatusCode::OK, "honest chat: {response}");
         let honest = wait_new_event(&app, &token, &stack, &HashSet::new()).await;
@@ -2075,12 +2074,12 @@ async fn a_supplier_count_that_is_negative_or_absurd_is_refused_as_evidence_it_c
         );
         assert_eq!(
             negative["cost_micros"],
-            estimate * PRICE_MICROS_PER_TOKEN,
+            9 * PRICE_MICROS_PER_TOKEN,
             "{negative}"
         );
         assert_eq!(
             usage_window_tokens(&app, &token, &stack).await,
-            json!(10 + estimate)
+            json!(10 + 9)
         );
         seen.clear();
 
@@ -2105,12 +2104,12 @@ async fn a_supplier_count_that_is_negative_or_absurd_is_refused_as_evidence_it_c
         assert!(has_flag(&absurd, "supplier_completion_invalid"), "{absurd}");
         assert_eq!(
             absurd["cost_micros"],
-            estimate * PRICE_MICROS_PER_TOKEN,
+            9 * PRICE_MICROS_PER_TOKEN,
             "{absurd}"
         );
         assert_eq!(
             usage_window_tokens(&absurd_app, &token, &absurd_stack).await,
-            json!(estimate)
+            json!(9)
         );
 
         let known_mock = spawn_raw(vec![RawAnswer::json(raw_completion(
