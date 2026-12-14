@@ -1256,6 +1256,7 @@ async fn poc_c6_a121_extractor_and_sse_drop_readable_fields_bom_bare_cr_and_over
 }
 
 // D R21 A-122: verify-tokenizer-assets.sh passes a corrupt asset under valid quoted TOML keys, rejects valid TOML forms, tokenizers.image.toml is unchecked against tokenizers.toml, and Dockerfile omits ENV TRIBUTARY_TOKENIZER_REGISTRY.
+#[ignore = "fixed at 3e3d2e7..69a6fb5; encoded as doctrine sentence 33"]
 #[test]
 fn poc_c6_a122_verifier_awk_bypass_valid_toml_rejects_and_image_registry_drift() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
