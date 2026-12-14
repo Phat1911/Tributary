@@ -500,11 +500,12 @@ Stated limits, as of this writing:
 - **The program is on devnet only.** It has no on-chain `security.txt` and
   no verified build yet.
 - **The challenge window is a fixed 100-slot constant,** sized for a demo.
-- **Only models with a registered tokenizer are recounted;** other rows say `tokenizer_id=none`.
-  **The gateway's content-only prompt count is a floor, not a replacement:** a higher supplier count remains the billed count, including tools, roles, chat templates and image tokens the gateway does not count; a lower count is flagged and raised to the floor.
+- **The gateway's content-only prompt count is a floor under a ceiling:** a higher supplier count remains the billed count up to the count of every forwarded text (including names, tools and schemas), plus 64 tokens and 4,096 for each image or audio part; above that ceiling it is cut and flagged `supplier_prompt_overcount`, and below the floor it is flagged and raised.
+  **Without a tokenizer, the gateway counts characters:** four characters per token rounded up, and one token per character of single-character scripts. Missing, zero or invalid usage is billed by those counts, capped by the reserve estimate, with `count_source=estimate` and `tokenizer_id=none`; the reserve estimate itself is never a bill, while valid supplier counts retain `count_source=supplier`.
+  **A gateway instance defaults to the machine hostname plus its bind address:** `TRIBUTARY_INSTANCE_ID` overrides it, and two gateways on two machines must not share a name.
   **Every readable answer field uses one extractor on buffered and streamed paths:** string and text-part content, tool and legacy function calls, refusals, shown reasoning and audio transcripts. Streamed calls are assembled by choice and tool index; SSE `data:` lines are joined and invalid UTF-8 is decoded lossily.
   **Reasoning the caller never saw is bounded trust, not observation:** it is trusted only for models the registry marks as reasoning models and only when the request asks for one answer. The raw declaration and the amount trusted are on the row; trust is capped at the caller's completion limit minus visible tokens, or 4,096 without a limit, and zero means none.
-  **Negative or above-one-billion supplier counts are refused as evidence:** they become zero plus an invalid-count flag, and billing falls back to the gateway count or reserve estimate so they cannot poison an aggregate.
+  **Negative or above-one-billion supplier counts are refused as evidence:** they become zero plus an invalid-count flag, and billing falls back to the gateway count or bounded character count so they cannot poison an aggregate.
   **A failed answer burns nothing and does not count against a request limit:** an upstream HTTP error, a 2xx body with a top-level error object or no choices, and a stream that ends before its first token keep zero billed tokens and zero cost. Both quota and bucket reservations release on errors, cancellation, panics and tokenizer failures. The shipped image carries the registry and its hash-pinned tokenizer assets, verifies them at build, and logs the registry hash at startup and with each settled root.
 
 Non-negotiables, from [`SPEC.md`](SPEC.md): deposits are keys and credits
@@ -566,8 +567,8 @@ prepaid rate below list. Status: user one is still our own team.
 For a model with a registered tokenizer, the gateway recounts every readable
 answer field and the content of the messages it forwarded. Its visible
 completion count is billed, with bounded supplier-declared reasoning added;
-its content-only prompt count is a floor, so a higher supplier prompt count
-still stands and a lower one is flagged and raised. Supplier figures remain
+its content-only prompt count is a floor under a ceiling, so a higher supplier
+prompt count stands up to the forwarded-text allowance and a lower one is flagged and raised. Supplier figures remain
 on the row for reconciliation, with a two-percent completion tolerance.
 Negative or absurd figures are zeroed and flagged, an upstream error bills
 zero, and every row names the requested model, the supplier's claimed model,
