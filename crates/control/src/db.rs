@@ -845,6 +845,7 @@ pub struct UsageEventPublic {
     pub supplier_prompt_tokens: i64,
     pub supplier_completion_tokens: i64,
     pub gateway_prompt_tokens: Option<i64>,
+    pub forwarded_prompt_tokens: Option<i64>,
     pub gateway_completion_tokens: Option<i64>,
     pub declared_reasoning_tokens: Option<i64>,
     pub trusted_reasoning_tokens: Option<i64>,
@@ -877,7 +878,7 @@ pub async fn usage_events(
     let mut sql = String::from(
         "SELECT e.id, e.ts, e.pool_id, p.name AS pool_name, e.pool_key_id, k.key_prefix, \
           e.user_id, e.model, e.prompt_tokens, e.completion_tokens, e.cost_micros, \
-          e.latency_ms, e.status, e.gateway_prompt_tokens, e.gateway_completion_tokens, \
+          e.latency_ms, e.status, e.gateway_prompt_tokens, e.forwarded_prompt_tokens, e.gateway_completion_tokens, \
           e.count_source, e.tokenizer_id, e.declared_reasoning_tokens, \
           e.trusted_reasoning_tokens, e.supplier_model, e.recount_flags_json, \
           e.billed_prompt_tokens, e.billed_completion_tokens \
@@ -920,6 +921,7 @@ pub async fn usage_events(
             let trusted_reasoning_tokens: Option<i64> = row.get("trusted_reasoning_tokens");
             let billed_prompt_tokens: Option<i64> = row.get("billed_prompt_tokens");
             let billed_completion_tokens: Option<i64> = row.get("billed_completion_tokens");
+            let count_source: String = row.get("count_source");
             let flags_json: Option<String> = row.get("recount_flags_json");
             let legacy_flags = || {
                 tributary_recount::recount_flags_with_reasoning(
@@ -939,23 +941,30 @@ pub async fn usage_events(
                 key_prefix: row.get("key_prefix"),
                 user_id: row.get("user_id"),
                 model: row.get("model"),
-                prompt_tokens: billed_prompt_tokens
-                    .unwrap_or_else(|| gateway_prompt_tokens.unwrap_or(supplier_prompt_tokens)),
+                prompt_tokens: billed_prompt_tokens.unwrap_or_else(|| {
+                    tributary_recount::legacy_billed_prompt_tokens(
+                        supplier_prompt_tokens,
+                        gateway_prompt_tokens,
+                        &count_source,
+                    )
+                }),
                 completion_tokens: billed_completion_tokens.unwrap_or_else(|| {
-                    tributary_recount::effective_completion_tokens(
+                    tributary_recount::legacy_billed_completion_tokens(
                         supplier_completion_tokens,
                         gateway_completion_tokens,
                         trusted_reasoning_tokens.or(declared_reasoning_tokens),
+                        &count_source,
                     )
                 }),
                 supplier_prompt_tokens,
                 supplier_completion_tokens,
                 gateway_prompt_tokens,
+                forwarded_prompt_tokens: row.get("forwarded_prompt_tokens"),
                 gateway_completion_tokens,
                 declared_reasoning_tokens,
                 trusted_reasoning_tokens,
                 supplier_model: row.get("supplier_model"),
-                count_source: row.get("count_source"),
+                count_source,
                 tokenizer_id: row.get("tokenizer_id"),
                 recount_flags: flags_json
                     .and_then(|json| serde_json::from_str(&json).ok())

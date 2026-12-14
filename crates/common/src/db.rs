@@ -289,9 +289,26 @@ async fn run_append_only_guards(db: &Db) -> anyhow::Result<()> {
     Ok(())
 }
 
-// A-114
-pub const BILLED_PROMPT_TOKENS_SQL: &str = "COALESCE(billed_prompt_tokens, CASE WHEN gateway_prompt_tokens IS NULL THEN CASE WHEN prompt_tokens >= 0 AND prompt_tokens <= 1000000000 THEN prompt_tokens ELSE 0 END WHEN prompt_tokens < gateway_prompt_tokens OR prompt_tokens < 0 OR prompt_tokens > 1000000000 THEN gateway_prompt_tokens ELSE prompt_tokens END)";
-pub const BILLED_COMPLETION_TOKENS_SQL: &str = "COALESCE(billed_completion_tokens, CASE WHEN gateway_completion_tokens IS NULL THEN CASE WHEN completion_tokens >= 0 AND completion_tokens <= 1000000000 THEN completion_tokens ELSE 0 END WHEN COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens) IS NULL THEN gateway_completion_tokens WHEN ABS(CASE WHEN completion_tokens >= 0 AND completion_tokens <= 1000000000 THEN completion_tokens ELSE 0 END - (gateway_completion_tokens + COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens)) ) > (gateway_completion_tokens + COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens)) / 50 THEN gateway_completion_tokens + COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens) ELSE CASE WHEN completion_tokens >= 0 AND completion_tokens <= 1000000000 THEN completion_tokens ELSE 0 END END)";
+// A-114 A-123 R26
+pub const BILLED_PROMPT_TOKENS_SQL: &str = concat!(
+    "COALESCE(billed_prompt_tokens, CASE WHEN count_source = 'gateway' THEN ",
+    "CASE WHEN COALESCE(gateway_prompt_tokens, 0) < 0 THEN 0 ELSE COALESCE(gateway_prompt_tokens, 0) END ",
+    "ELSE CASE WHEN prompt_tokens < 0 THEN 0 ELSE prompt_tokens END END)"
+);
+pub const BILLED_COMPLETION_TOKENS_SQL: &str = concat!(
+    "COALESCE(billed_completion_tokens, CASE WHEN count_source <> 'gateway' THEN ",
+    "CASE WHEN completion_tokens < 0 THEN 0 ELSE completion_tokens END ",
+    "WHEN COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) > 0 AND ABS(",
+    "(CASE WHEN completion_tokens < 0 THEN 0 ELSE completion_tokens END) - ",
+    "((CASE WHEN COALESCE(gateway_completion_tokens, 0) < 0 THEN 0 ELSE COALESCE(gateway_completion_tokens, 0) END) + ",
+    "(CASE WHEN COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) < 0 THEN 0 ELSE COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) END))",
+    ") * 100 <= ",
+    "((CASE WHEN COALESCE(gateway_completion_tokens, 0) < 0 THEN 0 ELSE COALESCE(gateway_completion_tokens, 0) END) + ",
+    "(CASE WHEN COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) < 0 THEN 0 ELSE COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) END)) * 2 ",
+    "THEN CASE WHEN completion_tokens < 0 THEN 0 ELSE completion_tokens END ELSE ",
+    "(CASE WHEN COALESCE(gateway_completion_tokens, 0) < 0 THEN 0 ELSE COALESCE(gateway_completion_tokens, 0) END) + ",
+    "(CASE WHEN COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) < 0 THEN 0 ELSE COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) END) END)"
+);
 
 /// Current time as unix epoch milliseconds.
 pub fn now_ms() -> i64 {

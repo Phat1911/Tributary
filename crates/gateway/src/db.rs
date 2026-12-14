@@ -125,6 +125,7 @@ pub struct UsageRecount {
     pub count_source: String,
     pub tokenizer_id: String,
     pub gateway_prompt_tokens: Option<i64>,
+    pub forwarded_prompt_tokens: Option<i64>,
     pub gateway_completion_tokens: Option<i64>,
     pub declared_reasoning_tokens: Option<i64>,
     pub trusted_reasoning_tokens: Option<i64>,
@@ -140,6 +141,7 @@ impl Default for UsageRecount {
             count_source: "supplier".to_string(),
             tokenizer_id: "none".to_string(),
             gateway_prompt_tokens: None,
+            forwarded_prompt_tokens: None,
             gateway_completion_tokens: None,
             declared_reasoning_tokens: None,
             trusted_reasoning_tokens: None,
@@ -185,10 +187,10 @@ pub async fn insert_usage_event_with_recount(
          (id, ts, pool_key_id, user_id, pool_id, provider_key_id, model, \
           prompt_tokens, completion_tokens, cost_micros, latency_ms, status, \
           depositor_id, bucket_provider, bucket_model_family, count_source, tokenizer_id, \
-          gateway_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens, \
+          gateway_prompt_tokens, forwarded_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens, \
           trusted_reasoning_tokens, supplier_model, recount_flags_json, \
           billed_prompt_tokens, billed_completion_tokens) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&event.id)
@@ -209,6 +211,7 @@ pub async fn insert_usage_event_with_recount(
         .bind(&recount.count_source)
         .bind(&recount.tokenizer_id)
         .bind(recount.gateway_prompt_tokens)
+        .bind(recount.forwarded_prompt_tokens)
         .bind(recount.gateway_completion_tokens)
         .bind(recount.declared_reasoning_tokens)
         .bind(recount.trusted_reasoning_tokens)

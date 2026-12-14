@@ -793,7 +793,7 @@ async fn buffered_response(
     let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(1);
     tokio::spawn(async move {
         let _ = tx.send(Ok(bytes)).await;
-        let mut recount = match recount_usage(
+        let (mut recount, bounds) = match recount_usage(
             admission.tokenizer.as_ref(),
             &admission.prompt_body,
             &completion_text,
@@ -813,6 +813,9 @@ async fn buffered_response(
             admission.estimate_tokens,
             success,
             admission.trust_declared_reasoning,
+            &admission.requested_model,
+            admission.tokenizer.as_ref(),
+            bounds,
         );
         let cost_micros = usage_cost(admission.root.as_ref(), &recount);
         let event = UsageEvent {
@@ -985,7 +988,7 @@ async fn streaming_response(
             return;
         }
         let mut outcome: UsageOutcome = meter.outcome();
-        let mut recount = match recount_usage(
+        let (mut recount, bounds) = match recount_usage(
             tokenizer.as_ref(),
             &prompt_body,
             &meter.counted_completion_text(),
@@ -1006,6 +1009,9 @@ async fn streaming_response(
             estimate_tokens,
             true,
             trust_declared_reasoning,
+            &requested_model,
+            tokenizer.as_ref(),
+            bounds,
         );
         let cost_micros = usage_cost(root.as_ref(), &recount);
         let event = UsageEvent {
@@ -1058,23 +1064,45 @@ fn recount_usage(
     prompt_body: &Value,
     completion_text: &str,
     declared_reasoning_tokens: Option<i64>,
-) -> Result<db::UsageRecount, tributary_recount::TokenizerError> {
+) -> Result<(db::UsageRecount, tributary_recount::RecountBounds), tributary_recount::TokenizerError>
+{
     let Some(tokenizer) = tokenizer else {
-        return Ok(db::UsageRecount {
-            declared_reasoning_tokens,
-            ..db::UsageRecount::default()
-        });
+        let forwarded = tributary_recount::character_count_forwarded_prompt(prompt_body);
+        return Ok((
+            db::UsageRecount {
+                forwarded_prompt_tokens: Some(forwarded),
+                declared_reasoning_tokens,
+                ..db::UsageRecount::default()
+            },
+            tributary_recount::RecountBounds {
+                forwarded_prompt: Some(forwarded),
+                prompt_media_parts: tributary_recount::prompt_media_parts(prompt_body),
+                character_prompt: Some(tributary_recount::character_count_prompt(prompt_body)),
+                character_completion: Some(tributary_recount::character_count(completion_text)),
+            },
+        ));
     };
     let gateway_prompt = tributary_recount::try_count_prompt(tokenizer, prompt_body)?;
+    let forwarded_prompt = tributary_recount::try_count_forwarded_prompt(tokenizer, prompt_body)?;
     let gateway_completion = tokenizer.try_count(completion_text)?;
-    Ok(db::UsageRecount {
-        count_source: "gateway".to_string(),
-        tokenizer_id: tokenizer.tokenizer_id().to_string(),
-        gateway_prompt_tokens: Some(i64::try_from(gateway_prompt).unwrap_or(i64::MAX)),
-        gateway_completion_tokens: Some(i64::try_from(gateway_completion).unwrap_or(i64::MAX)),
-        declared_reasoning_tokens,
-        ..db::UsageRecount::default()
-    })
+    let forwarded_prompt = i64::try_from(forwarded_prompt).unwrap_or(i64::MAX);
+    Ok((
+        db::UsageRecount {
+            count_source: "gateway".to_string(),
+            tokenizer_id: tokenizer.tokenizer_id().to_string(),
+            gateway_prompt_tokens: Some(i64::try_from(gateway_prompt).unwrap_or(i64::MAX)),
+            forwarded_prompt_tokens: Some(forwarded_prompt),
+            gateway_completion_tokens: Some(i64::try_from(gateway_completion).unwrap_or(i64::MAX)),
+            declared_reasoning_tokens,
+            ..db::UsageRecount::default()
+        },
+        tributary_recount::RecountBounds {
+            forwarded_prompt: Some(forwarded_prompt),
+            prompt_media_parts: tributary_recount::prompt_media_parts(prompt_body),
+            character_prompt: None,
+            character_completion: None,
+        },
+    ))
 }
 
 fn reconcile_usage(
@@ -1084,8 +1112,11 @@ fn reconcile_usage(
     estimate_tokens: i64,
     success: bool,
     trust_declared_reasoning: bool,
+    requested_model: &str,
+    tokenizer: Option<&tributary_recount::PreparedTokenizer>,
+    bounds: tributary_recount::RecountBounds,
 ) {
-    let reconciled = tributary_recount::reconcile_counts_with_policy(
+    let mut reconciled = tributary_recount::reconcile_counts_with_bounds(
         tributary_recount::RecountInput {
             supplier_prompt: outcome.prompt_tokens,
             supplier_completion: outcome.completion_tokens,
@@ -1097,7 +1128,19 @@ fn reconcile_usage(
             success,
         },
         trust_declared_reasoning,
+        bounds,
     );
+    if reconciled.used_character_estimate {
+        recount.count_source = "estimate".to_string();
+    }
+    if success
+        && outcome.model.as_deref().is_some_and(|supplier| {
+            !supplier.eq_ignore_ascii_case(requested_model)
+                && tokenizer.is_none_or(|tokenizer| !tokenizer.matches_model(supplier))
+        })
+    {
+        reconciled.flags.push("supplier_model_mismatch".to_string());
+    }
     outcome.prompt_tokens = reconciled.supplier_prompt_tokens;
     outcome.completion_tokens = reconciled.supplier_completion_tokens;
     recount.trusted_reasoning_tokens = reconciled.trusted_reasoning_tokens;

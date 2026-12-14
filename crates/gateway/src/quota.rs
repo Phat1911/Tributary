@@ -192,7 +192,19 @@ impl QuotaEngine {
     }
 
     pub fn instance_id(config: &crate::config::Config) -> String {
-        std::env::var("TRIBUTARY_INSTANCE_ID").unwrap_or_else(|_| config.bind.clone())
+        std::env::var("TRIBUTARY_INSTANCE_ID").unwrap_or_else(|_| {
+            let hostname = std::env::var("HOSTNAME")
+                .ok()
+                .or_else(|| std::env::var("COMPUTERNAME").ok())
+                .or_else(|| {
+                    std::fs::read_to_string("/etc/hostname")
+                        .ok()
+                        .map(|hostname| hostname.trim().to_string())
+                })
+                .filter(|hostname| !hostname.is_empty())
+                .unwrap_or_else(|| "unknown-host".to_string());
+            format!("{hostname}@{}", config.bind)
+        })
     }
 
     pub fn instance(&self) -> &str {

@@ -59,11 +59,20 @@ async fn serve() -> anyhow::Result<()> {
     )
     .with_graceful_shutdown(shutdown_signal())
     .await?;
-    while db::instance_has_quota_reservations(&db, &instance).await?
-        || tributary_gateway::depositor_mode::instance_has_capacity_reservations(&db, &instance)
-            .await?
+    let drain = async {
+        while db::instance_has_quota_reservations(&db, &instance).await?
+            || tributary_gateway::depositor_mode::instance_has_capacity_reservations(&db, &instance)
+                .await?
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        Ok::<(), sqlx::Error>(())
+    };
+    if tokio::time::timeout(std::time::Duration::from_secs(120 + 30), drain)
+        .await
+        .is_err()
     {
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        tracing::warn!("shutdown reservation drain timed out; next start will release the rest");
     }
     Ok(())
 }
