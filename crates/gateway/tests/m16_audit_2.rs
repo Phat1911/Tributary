@@ -1600,10 +1600,7 @@ async fn clean_c6_reservation_guard_and_reasoning_and_sse_edge_shapes_hold() {
         let mut neg = chat_body(KNOWN_MODEL);
         neg["max_tokens"] = json!(-5);
         let (s, _) = call(&app, chat_req(&stack.key_raw, &neg)).await;
-        assert_eq!(s, StatusCode::OK);
-        let ev1 = wait_new_event(&app, &token, &stack, &seen).await;
-        seen.insert(ev1["id"].as_str().expect("id").to_string());
-        assert_eq!(ev1["gateway_completion_tokens"], 2);
+        assert_eq!(s, StatusCode::BAD_REQUEST);
 
         let mut fuzzed = chat_body(KNOWN_MODEL);
         fuzzed["tools"] = json!([{"type": "function", "function": {"name": "f"}}]);
