@@ -83,9 +83,14 @@ RUN apt-get update \
 COPY --from=build /build/target/release/tributary-gateway /usr/local/bin/tributary
 COPY --from=dashboard /build/apps/dashboard/out /usr/share/tributary/dashboard
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
-COPY crates/recount/tokenizers.image.toml /usr/share/tributary/tokenizers/tokenizers.toml
+ENV TRIBUTARY_TOKENIZER_REGISTRY=/usr/share/tributary/tokenizers/tokenizers.toml
+COPY crates/recount/tokenizers.toml /usr/share/tributary/tokenizers/tokenizers.toml
 COPY crates/recount/assets /usr/share/tributary/tokenizers/assets
+COPY crates/gateway/tests/fixtures/m16_word_tokenizer.json /usr/share/tributary/gateway/tests/fixtures/m16_word_tokenizer.json
+COPY crates/gateway/tests/fixtures/m16_corrupt_tokenizer.json /usr/share/tributary/gateway/tests/fixtures/m16_corrupt_tokenizer.json
+COPY crates/recount/missing/m16_missing_tokenizer.json /usr/share/tributary/tokenizers/missing/m16_missing_tokenizer.json
 COPY deploy/verify-tokenizer-assets.sh /usr/local/bin/verify-tokenizer-assets.sh
+RUN tributary verify-tokenizers /usr/share/tributary/tokenizers/tokenizers.toml --derive-image /usr/share/tributary/tokenizers/tokenizers.toml
 RUN sh /usr/local/bin/verify-tokenizer-assets.sh /usr/share/tributary/tokenizers/tokenizers.toml
 # 0755, not just +x: COPY preserves the source mode, and a SHELL script
 # must be READABLE by the runtime user (711 works for binaries, not

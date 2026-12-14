@@ -12,8 +12,6 @@
 //!   delta is ~1 token) and `prompt_tokens` stays 0; `exact` marks the
 //!   difference so callers/tests can tell.
 
-use serde_json::Value;
-
 /// Token usage extracted from a stream (or approximated when absent upstream).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageOutcome {
@@ -68,7 +66,7 @@ impl SseMeter {
     pub fn feed(&mut self, chunk: &[u8]) -> Vec<u8> {
         self.pending.extend_from_slice(chunk);
         let mut out = Vec::new();
-        while let Some(pos) = self.pending.iter().position(|&b| b == b'\n') {
+        while let Some(pos) = self.pending.iter().position(|&b| b == b'\n' || b == b'\r') {
             let line: Vec<u8> = self.pending.drain(..=pos).collect();
             self.handle_line(&line, &mut out);
         }
@@ -114,9 +112,17 @@ impl SseMeter {
         self.declared_reasoning_tokens
     }
 
+    pub fn answer_uncounted(&self) -> bool {
+        self.extractor.answer_uncounted()
+    }
+
     fn handle_line(&mut self, raw_with_nl: &[u8], out: &mut Vec<u8>) {
-        let raw = &raw_with_nl[..raw_with_nl.len() - 1];
-        let is_blank = raw.is_empty() || raw == b"\r";
+        let raw = raw_with_nl
+            .strip_suffix(b"\r\n")
+            .or_else(|| raw_with_nl.strip_suffix(b"\n"))
+            .or_else(|| raw_with_nl.strip_suffix(b"\r"))
+            .unwrap_or(raw_with_nl);
+        let is_blank = raw.is_empty();
         self.event.extend_from_slice(raw_with_nl);
         if is_blank {
             self.finish_event(out);
@@ -146,7 +152,7 @@ impl SseMeter {
 
     fn ingest_payload(&mut self, payload: &[u8]) {
         let payload = String::from_utf8_lossy(payload);
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload) else {
+        let Ok(value) = tributary_recount::parse_response_json(&payload) else {
             return;
         };
         if self.model.is_none()
@@ -156,7 +162,8 @@ impl SseMeter {
         }
         if let Some(choices) = value.get("choices").and_then(|c| c.as_array()) {
             for choice in choices {
-                let choice_index = choice.get("index").and_then(Value::as_i64).unwrap_or(0);
+                let choice_index =
+                    tributary_recount::choice_index(choice.get("index")).unwrap_or(0);
                 if let Some(delta) = choice.get("delta") {
                     self.extractor.ingest(choice_index, delta);
                 }

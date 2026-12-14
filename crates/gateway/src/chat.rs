@@ -778,7 +778,7 @@ async fn buffered_response(
             )));
         }
     };
-    let (mut outcome, completion_text, declared_reasoning_tokens, valid_answer) =
+    let (mut outcome, completion_text, declared_reasoning_tokens, valid_answer, answer_uncounted) =
         parse_nonstream_usage(&bytes);
     let success = status.is_success() && valid_answer;
     let metered_status = if success {
@@ -793,7 +793,7 @@ async fn buffered_response(
     let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(1);
     tokio::spawn(async move {
         let _ = tx.send(Ok(bytes)).await;
-        let (mut recount, bounds) = match recount_usage(
+        let (mut recount, mut bounds) = match recount_usage(
             admission.tokenizer.as_ref(),
             &admission.prompt_body,
             &completion_text,
@@ -806,6 +806,7 @@ async fn buffered_response(
                 return;
             }
         };
+        bounds.answer_uncounted = answer_uncounted;
         reconcile_usage(
             &mut outcome,
             &mut recount,
@@ -988,7 +989,7 @@ async fn streaming_response(
             return;
         }
         let mut outcome: UsageOutcome = meter.outcome();
-        let (mut recount, bounds) = match recount_usage(
+        let (mut recount, mut bounds) = match recount_usage(
             tokenizer.as_ref(),
             &prompt_body,
             &meter.counted_completion_text(),
@@ -1002,6 +1003,7 @@ async fn streaming_response(
                 return;
             }
         };
+        bounds.answer_uncounted = meter.answer_uncounted();
         reconcile_usage(
             &mut outcome,
             &mut recount,
@@ -1079,6 +1081,7 @@ fn recount_usage(
                 prompt_media_parts: tributary_recount::prompt_media_parts(prompt_body),
                 character_prompt: Some(tributary_recount::character_count_prompt(prompt_body)),
                 character_completion: Some(tributary_recount::character_count(completion_text)),
+                answer_uncounted: false,
             },
         ));
     };
@@ -1101,6 +1104,7 @@ fn recount_usage(
             prompt_media_parts: tributary_recount::prompt_media_parts(prompt_body),
             character_prompt: None,
             character_completion: None,
+            answer_uncounted: false,
         },
     ))
 }
@@ -1163,9 +1167,9 @@ fn usage_cost(root: Option<&RootRouting>, recount: &db::UsageRecount) -> i64 {
     .micros()
 }
 
-fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>, bool) {
+fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>, bool, bool) {
     let text = String::from_utf8_lossy(bytes);
-    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+    let Ok(value) = tributary_recount::parse_response_json(&text) else {
         return (
             UsageOutcome {
                 prompt_tokens: 0,
@@ -1176,6 +1180,7 @@ fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>, bo
             String::new(),
             None,
             false,
+            false,
         );
     };
     let mut extractor = tributary_recount::CompletionExtractor::default();
@@ -1185,7 +1190,7 @@ fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>, bo
         .into_iter()
         .flatten()
     {
-        let choice_index = choice.get("index").and_then(Value::as_i64).unwrap_or(0);
+        let choice_index = tributary_recount::choice_index(choice.get("index")).unwrap_or(0);
         if let Some(message) = choice.get("message") {
             extractor.ingest(choice_index, message);
         }
@@ -1228,5 +1233,6 @@ fn parse_nonstream_usage(bytes: &[u8]) -> (UsageOutcome, String, Option<i64>, bo
         completion_text,
         declared_reasoning_tokens,
         valid_answer,
+        extractor.answer_uncounted(),
     )
 }

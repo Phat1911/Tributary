@@ -1,4 +1,4 @@
-//! `tributary-gateway` binary: `serve`, `migrate`, and `create-admin`.
+//! `tributary-gateway` binary: `serve`, `migrate`, `create-admin`, and `verify-tokenizers`.
 //!
 //! Hand-rolled arg parsing on purpose — three fixed subcommands do not
 //! justify a CLI-framework dependency (supply-chain discipline, workflow
@@ -16,9 +16,10 @@ async fn main() -> anyhow::Result<()> {
         Some("serve") => serve().await,
         Some("migrate") => migrate().await,
         Some("create-admin") => create_admin(&args[1..]).await,
+        Some("verify-tokenizers") => verify_tokenizers(&args[1..]),
         _ => {
             eprintln!(
-                "usage: tributary-gateway <serve|migrate|create-admin>\n\
+                "usage: tributary-gateway <serve|migrate|create-admin|verify-tokenizers>\n\
                  \n\
                  serve         run gateway + control API (env: TRIBUTARY_DATABASE_URL,\n\
                  \x20             TRIBUTARY_MASTER_KEY [64-hex], [TRIBUTARY_BIND,\n\
@@ -30,11 +31,27 @@ async fn main() -> anyhow::Result<()> {
                  \x20             exist); further users are created via the admin API\n\
                  \x20             (options: --email <addr>; password via the\n\
                  \x20             TRIBUTARY_ADMIN_PASSWORD env var — preferred — or\n\
-                 \x20             --password <secret>, which lands in shell history)"
+                 \x20             --password <secret>, which lands in shell history)\n\
+                 verify-tokenizers <registry> [--derive-image <output>]\n\
+                 \x20             verify every registry asset with the runtime parser"
             );
             std::process::exit(2);
         }
     }
+}
+
+fn verify_tokenizers(args: &[String]) -> anyhow::Result<()> {
+    let Some(registry) = args.first() else {
+        anyhow::bail!("verify-tokenizers requires a registry path");
+    };
+    match args {
+        [_] => tributary_recount::verify_registry(registry)?,
+        [_, flag, output] if flag == "--derive-image" => {
+            tributary_recount::derive_image_registry(registry, output)?
+        }
+        _ => anyhow::bail!("usage: verify-tokenizers <registry> [--derive-image <output>]"),
+    }
+    Ok(())
 }
 
 /// Runs the single binary: data plane (`/v1/*`) + control plane (`/api/v1/*`).

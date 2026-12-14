@@ -711,9 +711,9 @@ async fn a_zero_usage_report_is_never_free() {
         assert!(refused, "[{td_name}] bucket never exhausted");
         assert!(served > 0);
         use sqlx::Row;
-        let count_sql = td.pool.sql(
-            "SELECT CAST(COUNT(*) AS BIGINT) AS n FROM usage_events WHERE pool_id = ?",
-        );
+        let count_sql = td
+            .pool
+            .sql("SELECT CAST(COUNT(*) AS BIGINT) AS n FROM usage_events WHERE pool_id = ?");
         for _ in 0..100 {
             let landed: i64 = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()))
                 .bind(&pool)
@@ -726,9 +726,9 @@ async fn a_zero_usage_report_is_never_free() {
             }
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         }
-        let sql = td.pool.sql(
-            "SELECT cost_micros, recount_flags_json FROM usage_events WHERE pool_id = ?",
-        );
+        let sql = td
+            .pool
+            .sql("SELECT cost_micros, recount_flags_json FROM usage_events WHERE pool_id = ?");
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&pool)
             .fetch_all(td.pool.pool())
@@ -740,11 +740,7 @@ async fn a_zero_usage_report_is_never_free() {
             assert!(cost > 0);
             assert_eq!(cost, expected_cost);
             let flags: Option<String> = row.get("recount_flags_json");
-            assert!(
-                flags
-                    .unwrap_or_default()
-                    .contains("supplier_usage_missing")
-            );
+            assert!(flags.unwrap_or_default().contains("supplier_usage_missing"));
         }
     }
 }

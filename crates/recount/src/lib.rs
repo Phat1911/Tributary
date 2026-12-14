@@ -62,6 +62,8 @@ struct RegistryEntry {
     reasoning: bool,
     #[serde(default)]
     aliases: Vec<String>,
+    #[serde(default, rename = "fixture")]
+    _fixture: bool,
 }
 
 struct RegisteredModel {
@@ -147,6 +149,20 @@ impl TokenizerRegistry {
         &self.inner.sha256
     }
 
+    pub fn verify_all(&self) -> Result<(), TokenizerError> {
+        if self.inner.models.is_empty() {
+            return Err(TokenizerError(
+                "tokenizer registry has no models".to_string(),
+            ));
+        }
+        let mut model_ids: Vec<_> = self.inner.models.keys().collect();
+        model_ids.sort();
+        for model_id in model_ids {
+            self.prepare(model_id)?;
+        }
+        Ok(())
+    }
+
     pub fn prepare(&self, model_id: &str) -> Result<Option<PreparedTokenizer>, TokenizerError> {
         let Some(model) = self.inner.models.get(model_id).or_else(|| {
             self.inner.models.iter().find_map(|(canonical, model)| {
@@ -172,6 +188,41 @@ impl TokenizerRegistry {
             reasoning: model.reasoning,
         }))
     }
+}
+
+pub fn verify_registry(path: impl AsRef<Path>) -> Result<(), TokenizerError> {
+    TokenizerRegistry::open(path)?.verify_all()
+}
+
+pub fn derive_image_registry(
+    source: impl AsRef<Path>,
+    output: impl AsRef<Path>,
+) -> Result<(), TokenizerError> {
+    let source = source.as_ref();
+    let output = output.as_ref();
+    TokenizerRegistry::open(source)?;
+    let text = std::fs::read_to_string(source)
+        .map_err(|err| TokenizerError(format!("tokenizer registry {}: {err}", source.display())))?;
+    let mut document: toml::Value = toml::from_str(&text)
+        .map_err(|err| TokenizerError(format!("invalid tokenizer registry: {err}")))?;
+    let models = document
+        .get_mut("models")
+        .and_then(toml::Value::as_array_mut)
+        .ok_or_else(|| TokenizerError("tokenizer registry has no models".to_string()))?;
+    models.retain(|entry| {
+        !entry
+            .get("fixture")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false)
+    });
+    let rendered = toml::to_string(&document)
+        .map_err(|err| TokenizerError(format!("image registry serialization: {err}")))?;
+    let derived = format!("# GENERATED FROM tokenizers.toml\n{rendered}");
+    std::fs::write(output, &derived).map_err(|err| {
+        TokenizerError(format!("write image registry {}: {err}", output.display()))
+    })?;
+    TokenizerRegistry::parse(&derived, source.parent().unwrap_or_else(|| Path::new(".")))?
+        .verify_all()
 }
 
 fn load_verified(
@@ -374,6 +425,7 @@ struct CallText {
 pub struct CompletionExtractor {
     choices: BTreeMap<i64, ChoiceText>,
     calls: BTreeMap<(i64, i64), CallText>,
+    answer_uncounted: bool,
 }
 
 impl CompletionExtractor {
@@ -382,14 +434,17 @@ impl CompletionExtractor {
             match content {
                 Value::String(text) => self.append(choice_index, "content", text),
                 Value::Array(parts) => {
-                    for part in parts
-                        .iter()
-                        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-                        .filter_map(|part| part.get("text").and_then(Value::as_str))
-                    {
-                        let choice = self.choices.entry(choice_index).or_default();
-                        append_counted_text(&mut choice.text, part);
-                        choice.open_field = None;
+                    for part in parts {
+                        let text = part.get("text").and_then(|text| match text {
+                            Value::String(text) => Some(text.as_str()),
+                            Value::Object(object) => object.get("value").and_then(Value::as_str),
+                            _ => None,
+                        });
+                        if let Some(text) = text {
+                            let choice = self.choices.entry(choice_index).or_default();
+                            append_counted_text(&mut choice.text, text);
+                            choice.open_field = None;
+                        }
                     }
                 }
                 _ => {}
@@ -397,6 +452,7 @@ impl CompletionExtractor {
         }
         for (field, value) in [
             ("reasoning_content", message.get("reasoning_content")),
+            ("reasoning", message.get("reasoning")),
             ("refusal", message.get("refusal")),
             ("audio_transcript", message.pointer("/audio/transcript")),
         ] {
@@ -404,9 +460,19 @@ impl CompletionExtractor {
                 self.append(choice_index, field, text);
             }
         }
+        if message
+            .pointer("/audio/data")
+            .is_some_and(|data| !data.is_null())
+            && message
+                .pointer("/audio/transcript")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        {
+            self.answer_uncounted = true;
+        }
         if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
             for (position, call) in calls.iter().enumerate() {
-                let index = call_index(call.get("index")).unwrap_or(position as i64);
+                let index = crate::choice_index(call.get("index")).unwrap_or(position as i64);
                 self.ingest_call(choice_index, index, call);
             }
         }
@@ -426,6 +492,10 @@ impl CompletionExtractor {
         text
     }
 
+    pub fn answer_uncounted(&self) -> bool {
+        self.answer_uncounted
+    }
+
     fn append(&mut self, choice_index: i64, field: &'static str, fragment: &str) {
         let fragment = fragment.replace('\u{fffd}', "");
         let choice = self.choices.entry(choice_index).or_default();
@@ -443,20 +513,24 @@ impl CompletionExtractor {
             .pointer("/function/name")
             .or_else(|| call.get("name"))
             .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
         {
             accumulated.name = name.to_string();
         }
         if let Some(arguments) = call
             .pointer("/function/arguments")
             .or_else(|| call.get("arguments"))
-            .and_then(Value::as_str)
+            .filter(|arguments| !arguments.is_null())
         {
-            accumulated.arguments.push_str(arguments);
+            match arguments {
+                Value::String(arguments) => accumulated.arguments.push_str(arguments),
+                arguments => accumulated.arguments.push_str(&arguments.to_string()),
+            }
         }
     }
 }
 
-fn call_index(index: Option<&Value>) -> Option<i64> {
+pub fn choice_index(index: Option<&Value>) -> Option<i64> {
     match index {
         Some(Value::Number(number)) => number.as_i64().or_else(|| {
             number.as_f64().and_then(|index| {
@@ -469,6 +543,61 @@ fn call_index(index: Option<&Value>) -> Option<i64> {
         }),
         _ => None,
     }
+}
+
+pub fn parse_response_json(text: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(&replace_lone_surrogate_escapes(text))
+}
+
+fn replace_lone_surrogate_escapes(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    let mut in_string = false;
+    while index < bytes.len() {
+        if bytes[index] == b'"' {
+            in_string = !in_string;
+            output.push(bytes[index]);
+            index += 1;
+        } else if in_string && bytes[index] == b'\\' && index + 1 < bytes.len() {
+            if bytes[index + 1] == b'u'
+                && index + 6 <= bytes.len()
+                && let Some(code) = hex_surrogate(&bytes[index + 2..index + 6])
+            {
+                if (0xd800..0xdc00).contains(&code) {
+                    if index + 12 <= bytes.len()
+                        && bytes[index + 6] == b'\\'
+                        && bytes[index + 7] == b'u'
+                        && hex_surrogate(&bytes[index + 8..index + 12])
+                            .is_some_and(|low| (0xdc00..0xe000).contains(&low))
+                    {
+                        output.extend_from_slice(&bytes[index..index + 12]);
+                        index += 12;
+                    } else {
+                        output.extend_from_slice(b"\\ufffd");
+                        index += 6;
+                    }
+                } else if (0xdc00..0xe000).contains(&code) {
+                    output.extend_from_slice(b"\\ufffd");
+                    index += 6;
+                } else {
+                    output.extend_from_slice(&bytes[index..index + 6]);
+                    index += 6;
+                }
+                continue;
+            }
+            output.extend_from_slice(&bytes[index..index + 2]);
+            index += 2;
+        } else {
+            output.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(output).expect("JSON sanitization preserves UTF-8")
+}
+
+fn hex_surrogate(bytes: &[u8]) -> Option<u16> {
+    u16::from_str_radix(std::str::from_utf8(bytes).ok()?, 16).ok()
 }
 
 pub fn completion_is_outside_tolerance(gateway: i64, supplier: i64) -> bool {
@@ -568,6 +697,7 @@ pub struct RecountBounds {
     pub prompt_media_parts: i64,
     pub character_prompt: Option<i64>,
     pub character_completion: Option<i64>,
+    pub answer_uncounted: bool,
 }
 
 // R18 R19 R23 A-102 A-106 A-107 A-109 A-116 A-119 A-126 A-127 A-128
@@ -691,6 +821,9 @@ pub fn reconcile_counts_with_bounds(
     }
     if missing_usage && bounds.character_prompt.is_some() {
         flags.push("supplier_usage_missing".to_string());
+    }
+    if bounds.answer_uncounted {
+        flags.push("answer_uncounted".to_string());
     }
     let expected =
         gateway_completion.map(|gateway| gateway.saturating_add(trusted_reasoning.unwrap_or(0)));
