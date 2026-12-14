@@ -1964,7 +1964,7 @@ async fn the_gateways_prompt_count_is_a_floor_the_billed_prompt_count_is_the_sup
         for (body, billed_prompt, undercounted) in [
             (chat_body(KNOWN_MODEL), 12, false),
             (chat_body(KNOWN_MODEL), 4, true),
-            (tools, 1_200, false),
+            (tools, 60, false),
         ] {
             let (status, response) = call(&app, chat_req(&stack.key_raw, &body)).await;
             assert_eq!(status, StatusCode::OK, "chat: {response}");
@@ -2952,7 +2952,7 @@ async fn the_gateway_counts_every_text_it_forwards_tools_and_schemas_included_an
             assert_eq!(status, StatusCode::OK, "{label}: {response}");
             let event = wait_new_event(&app, &token, &stack, &seen).await;
             seen.insert(event["id"].as_str().expect("event id").to_string());
-            let gateway = event["gateway_prompt_tokens"].as_i64().unwrap_or(0);
+            let gateway = event["forwarded_prompt_tokens"].as_i64().unwrap_or(0);
             let expected = if label == "tools and schemas" {
                 if gateway < 196 {
                     failures.push(format!("{label}: gateway prompt {gateway} omits forwarded tool/schema text: {event}"));
