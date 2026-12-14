@@ -32,7 +32,8 @@ on:
     # m16/suite-4: M16-A5 (2026-12-13), sentences 27 to 37 — expected-red
     # doctrine GO-gate run; drop it when the third M16 round closes.
     # m16/fix-3a: M16-D3a, so the pushed fix head has a CI verdict.
-    branches: [main, m16/suite-4, m16/fix-3a]
+    # m16/fix-3b: M16-D3b, so the pushed fix head has a CI verdict.
+    branches: [main, m16/suite-4, m16/fix-3a, m16/fix-3b]
   pull_request:
 
 env:
