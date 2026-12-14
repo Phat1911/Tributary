@@ -1130,6 +1130,7 @@ async fn poc_c6_a120_http_200_error_empty_choices_and_aborted_stream_bill_as_suc
 }
 
 // A R22 A-121: extractor and SSE parser drop object tool args, output_text/nested parts, reasoning, audio data, SSE BOM, bare CR, and overwrite streamed tool names.
+#[ignore = "fixed at 3e3d2e7..69a6fb5; encoded as doctrine sentence 35"]
 #[tokio::test]
 async fn poc_c6_a121_extractor_and_sse_drop_readable_fields_bom_bare_cr_and_overwrite_tool_name() {
     for td in test_dbs().await {
