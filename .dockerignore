@@ -2,8 +2,10 @@
 # Nothing here is needed to build the image — and .env* must never enter
 # an image layer.
 
-# Rust build artifacts (huge; rebuilt inside the image)
+# Rust build artifacts (huge; rebuilt inside the image; also the ops tools' own
+target directories under scripts/, 9.6 GB on a dev machine: 2026-12-14)
 target/
+**/target/
 
 # Node / pnpm
 node_modules/

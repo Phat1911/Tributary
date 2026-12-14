@@ -34,7 +34,7 @@ on:
     # m16/fix-3a: M16-D3a, so the pushed fix head has a CI verdict.
     # m16/fix-3b: M16-D3b, so the pushed fix head has a CI verdict.
     # m16/fix-3c: M16-D3c, so the pushed fix head has a CI verdict.
-    branches: [main, m16/suite-4, m16/fix-3a, m16/fix-3b, m16/fix-3c]
+    branches: [main]
   pull_request:
 
 env:
