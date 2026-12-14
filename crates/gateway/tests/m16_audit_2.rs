@@ -463,6 +463,7 @@ fn completion_json(model: &str, content: &str, prompt: i64, completion: i64) -> 
 }
 
 // A R17 A-115: prompt over-reporting up to 1,000,000,000 tokens is unflagged and billed in full on a registered model.
+#[ignore = "fixed at ab859af..9a591e2; encoded as doctrine sentence 27"]
 #[tokio::test]
 async fn poc_c6_a115_prompt_over_reporting_up_to_one_billion_is_unflagged_and_billed_in_full() {
     for td in test_dbs().await {
