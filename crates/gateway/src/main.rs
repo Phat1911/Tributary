@@ -68,11 +68,11 @@ async fn serve() -> anyhow::Result<()> {
         }
         Ok::<(), sqlx::Error>(())
     };
-    if tokio::time::timeout(std::time::Duration::from_secs(120 + 30), drain)
-        .await
-        .is_err()
-    {
-        tracing::warn!("shutdown reservation drain timed out; next start will release the rest");
+    match tokio::time::timeout(std::time::Duration::from_secs(120 + 30), drain).await {
+        Ok(result) => result?,
+        Err(_) => {
+            tracing::warn!("shutdown reservation drain timed out; next start will release the rest")
+        }
     }
     Ok(())
 }
