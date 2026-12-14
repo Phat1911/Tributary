@@ -92,16 +92,34 @@
 
 **Persona:** payment-fraud specialist, systems accountant, Rust auditor. **Branch:** `m16/audit-3` cut from `origin/main` `8bb47af`; not merged. No product code, no existing test and no `DIRECTOR.md` was edited. Proof file: `crates/gateway/tests/m16_audit_3.rs` (every `poc_*` passes while its flaw reproduces; 17/17 green on SQLite + Postgres). Comment budget: 17 comment lines / 1,904 code lines (one leading line per test; no essays). No new dependency.
 
-- **Task B — the retired proofs:** all 30 ignored PoCs in `m16_audit.rs` (16) and `m16_audit_2.rs` (14) FAIL with `--ignored` on the fixed code, each at its exploit assertion; none passes. (Table in AUDIT.md C7 observations.)
+- **Task B — the retired proofs (`--ignored`):** 30/30 fail on the fixed code (0 regressions):
+  | File | Retired PoCs | Failed (fixed) | Passed |
+  |---|---|---|---|
+  | `crates/gateway/tests/m16_audit.rs` | 16 (A-097..A-113) | 16 | 0 |
+  | `crates/gateway/tests/m16_audit_2.rs` | 14 (A-115..A-128) | 14 | 0 |
 - **Task A — re-attack (findings by severity):**
   - **High:** A-142 `CleanupStream::drop` steals the reservation guard after `drop(tx)` on every normal completed stream — the usage row carries the cost, the position stays at zero and `/settle` pays the depositor 0; A-143 `burned_micros` carries live reservations under the `contributed_micros` clamp, so a concurrent release permanently erases metered burn (75,600 billed, 61,600 paid).
   - **Med:** A-132 CRLF multi-line SSE events count zero tokens (the A-121 fix split `\r\n` into two lines); A-133 a usage-then-abort stream and a 200 SSE error object are billed and consume `limit_requests`; A-134 R24's cap uses a string-only, bytes/4 estimate (parts prompt 2 tokens, CJK 75%); A-135 an empty registry starts silently and every model is served on the supplier's word; A-136 a restart under a shared instance name releases a LIVE peer's leases and its served request is never paid; A-137 a dead boot under an ephemeral instance id never releases its leases (capacity pinned for good); A-138 the forwarded count omits legacy `functions`, `response_schema` and `file` parts (honest supplier cut to 68 and flagged); A-141 four suite mutants survive.
   - **Low:** A-139 `n: null` / `n: 1.0` disables reasoning trust; A-140 migration 0023 rewrites a legacy zero-declaration row under the new rule.
-- **Task C — the suite, recursively (12 mutants, SQLite, sentence 30's 121 s leg skipped):** KILLED — M01 (ceiling on the content-only count: 26, 27, 29), M02 (no single-character scripts: 29), M03 (lease released without deleting its row: 11, 26), M05 (limit check after the reserve: 26, 28, 36), M06 (reasoning trusted for every model: 26, 28), M07 (0023 under the new rule: 31), M11 (no `supplier_model_mismatch`: 34), M12 (no `answer_uncounted`: 35). **SURVIVED — M04 (settle forgets `reserved_micros`), M08 (derive skips `verify_all`), M09 (surrogate scanner rewrites valid pairs), M10 (failed 2xx keeps its status): A-141**; pins in the audit file kill each.
+- **Task C — the suite, recursively (12 mutants of sentences 17–37 against `m16_doctrine`, SQLite, sentence 30's 121 s leg skipped — 8 killed, 4 survived):**
+  | Mutant | Mutation | Result | Caught by |
+  |---|---|---|---|
+  | M01 | `prompt_ceiling` uses content-only `gateway_prompt` | KILLED | Sentences 26, 27, 29 |
+  | M02 | `is_single_character_script` returns `false` | KILLED | Sentence 29 |
+  | M03 | `release_bucket` skips `DELETE FROM quota_reservation_leases` | KILLED | Sentences 11, 26 |
+  | M04 | `settle_pool` omits `- p.reserved_micros` | **SURVIVED** | none (A-141) |
+  | M05 | `validate_completion_limits` removed before reserve | KILLED | Sentences 26, 28, 36 |
+  | M06 | `trust_declared_reasoning` ignores `tokenizer.reasoning()` | KILLED | Sentences 26, 28 |
+  | M07 | Migration `0023` uses `prompt_tokens` instead of `gateway_prompt_tokens` | KILLED | Sentence 31 |
+  | M08 | `derive_image_registry` skips `verify_all()` | **SURVIVED** | none (A-141) |
+  | M09 | `replace_lone_surrogate_escapes` rewrites valid pairs to `\ufffd` | **SURVIVED** | none (A-141) |
+  | M10 | `buffered_response` writes 200 instead of 502 on `valid_answer == false` | **SURVIVED** | none (A-141) |
+  | M11 | `reconcile_usage` skips `supplier_model_mismatch` | KILLED | Sentence 34 |
+  | M12 | `CompletionExtractor::ingest` never sets `answer_uncounted = true` | KILLED | Sentence 35 |
 - **Task D — the whole journey (`journey_c7_buyer_end_to_end_lying_registered_honest_unregistered_and_stalled_stream`):** lying supplier on a registered model (prompt cut 1e9 → 68, flagged overcount + completion mismatch), honest supplier on an unregistered model (8/9, unflagged), a stalled stream released on disconnect; the row, the 30-day summary (87 tokens / 2 requests), the member cap (87), `/settle` (13,050 micros, fee 1,044) and the root's `settle_runs` record all agree — green on both databases.
 - **Task E — attempted-clean:** distinct-instance restarts spare live leases; double-release is idempotent; a settle during a live stream pays nothing; surrogate pairs, uppercase escapes, escaped quotes, truncated escapes; 200 `{}`, 201, 204 (written as 502), 429 with `Retry-After`; non-string text parts, empty-transcript audio, array tool arguments; limits on aliases, exactly one billion; pre-0018 rows upgrade to `supplier`/11/7; symlinked assets re-verified on fresh load; a missing installed registry refuses to start; never-free bills positive tokens on 0/0. **Not attempted / by reading:** a real SIGKILL (A-137 emulates the dead boot by never finishing its stream), Postgres dead-runtime pool connections (observed once as a transient settle 500 under concurrent guard drops; not reproducible on demand — left as an observation), the 119-second stall-resume (the idle timer is per chunk; a keep-alive every <120 s holds a stream open indefinitely by ruling).
 - **Disk hygiene:** 8.3 GB reclaimed during the session (7.2 GB `target/debug/incremental`, 1.1 GB this session's test binaries); 23 GB of older sessions' test binaries remain in `target/debug/deps` (not touched; a `cargo clean` between sessions would clear it); the throwaway `m16c7-pg` Postgres container and `target/m16c7_*.log` are removed at close.
-- **Push state / CI:** see the close-out line below.
+- **Push state / CI:** `m16/audit-3` added to `.github/workflows/ci.yml` push trigger and `m16_audit_3` appended to the gateway test step. Pushed code head `fb3f4f1`: CI **GREEN** across all 6 jobs — [run 49287376313](https://github.com/Phat1911/Tributary/actions/runs/49287376313). Final docs-head CI is in the session report.
 
 **Scope and branch.** `m16/fix-3c` was cut from `origin/m16/fix-3b` `ec9f4840100061df2b321cc3682770c119b02183`. `3e3d2e7` applies only T3/T4/T5 under R22/R24; `69a6fb5` implements sentences 33/35; `4864b6e` generates the production image registry; `91c1dc8` adds the branch to CI's push trigger. No dependency, lockfile, migration, repository-layout line or `DIRECTOR.md` changed. The only test edits are the authorized corrections and two ignore attributes.
 
