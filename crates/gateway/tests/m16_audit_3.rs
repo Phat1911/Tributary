@@ -1255,6 +1255,7 @@ async fn poc_c7_a136_a_restart_under_a_shared_instance_name_releases_a_live_peer
 
 // Reservations A-137: a boot that dies under an ephemeral instance id never has its leases released — the next boot carries a new name and the TTL sweep covers quota windows only — so the estimate stays burned and reserved in the depositor's position for good.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 40"]
 async fn poc_c7_a137_a_dead_boot_under_a_new_instance_name_never_releases_its_leases_and_the_estimate_stays_pinned_forever()
  {
     for td in test_dbs().await {
