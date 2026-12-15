@@ -653,6 +653,7 @@ async fn app_with_registry(pool: &Db, registry: &Path) -> axum::Router {
 
 // Extractor A-132: SseMeter::feed splits CRLF (\r\n) into \r and \n, firing finish_event after every line and dropping multi-line CRLF SSE events to 0 completion tokens.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 42"]
 async fn poc_c7_a132_crlf_multiline_sse_event_counts_zero_completion_tokens() {
     for td in test_dbs().await {
         let crlf_split = format!(
