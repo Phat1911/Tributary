@@ -1991,6 +1991,7 @@ async fn poc_c7_a142_completed_stream_drops_cleanup_stream_before_settle_so_depo
 
 // Settle A-143: burned_micros mixes metered burn and in-flight reserved_micros under one contributed_micros clamp, so a concurrent reservation clips a settling request's burn and permanently erases honest depositor earnings when it releases.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 39"]
 async fn poc_c7_a143_concurrent_reservation_clamp_erases_metered_burn_and_underpays_settle() {
     for td in test_dbs().await {
         let gate = Arc::new(Notify::new());
