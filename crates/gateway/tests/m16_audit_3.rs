@@ -1185,6 +1185,7 @@ fn poc_c7_a141_four_mutants_of_sentences_30_32_33_35_survive_the_doctrine_suite(
 
 // Reservations A-136: a boot under a shared instance name releases a LIVE peer's leases; the peer's in-flight request then settles into the void — its row carries the cost, the position never does, settle pays nothing.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 40"]
 async fn poc_c7_a136_a_restart_under_a_shared_instance_name_releases_a_live_peers_leases_and_its_served_request_is_never_paid()
  {
     for td in test_dbs().await {
