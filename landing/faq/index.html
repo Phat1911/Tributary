@@ -1,0 +1,123 @@
+<!doctype html>
+<!-- Tributary — the questions judges and mentors asked, with the answers.
+
+     A sibling of ../index.html, same posture: plain HTML + the one
+     stylesheet, no build step, no external requests, no scripts, no
+     tracking. Served at /faq/ on Vercel and on GitHub Pages; every
+     reference is RELATIVE so the same file serves on both.
+
+     The answers are the founder's text, fixed: not rewritten, not
+     shortened. The page names no date — none, anywhere, link text and
+     markup included. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tributary — Questions and answers</title>
+  <meta name="description" content="Questions put to the founder by judges and mentors, and Tributary's answers. Each answer says what is built, what is designed and what is research.">
+
+  <!-- Share-preview tags: the same shape as ../index.html. No image: the
+       site's screenshots show the product, and this page is prose. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Tributary">
+  <meta property="og:title" content="Tributary — Questions and answers">
+  <meta property="og:description" content="Questions put to the founder by judges and mentors, and Tributary's answers. Each answer says what is built, what is designed and what is research.">
+  <meta property="og:url" content="https://tributary-landing-woad.vercel.app/faq/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Tributary — Questions and answers">
+  <meta name="twitter:description" content="Questions put to the founder by judges and mentors, and Tributary's answers. Each answer says what is built, what is designed and what is research.">
+
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <!-- ================= header (the landing's, with the FAQ link) ================= -->
+  <header class="site-header">
+    <a class="brand" href="../">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 3 C5 8, 12 8.5, 12 12"/><path d="M12 3 L12 12"/><path d="M19 3 C19 8, 12 8.5, 12 12"/><circle cx="12" cy="16.5" r="4.6"/><path d="M12 16.5 L12 16.5" stroke-width="3.6"/></g></svg>
+      Tributary
+    </a>
+    <nav>
+      <a href="./" aria-current="page">FAQ</a>
+      <a href="https://github.com/Phat1911/Tributary">Code</a>
+      <a href="https://github.com/Phat1911/Tributary/blob/main/deploy/README.md">Deploy guide</a>
+      <a href="https://github.com/Phat1911/Tributary/blob/main/AUDIT.md">Audit</a>
+    </nav>
+  </header>
+
+  <main class="faq-page">
+    <h1>Questions judges and mentors asked</h1>
+    <p class="intro">
+      Questions put to the founder by judges and mentors, and Tributary's answers. Each answer says what is built, what is designed and what is research. Nine earlier questions, from Dev3pack to the Winter Challenge, are answered in the README, under "<a href="https://github.com/Phat1911/Tributary#questions-we-were-asked">Questions we were asked</a>".
+    </p>
+
+    <nav class="toc" aria-label="The five questions">
+      <ol>
+        <li><a href="#q1">How does Tributary ensure verifiable AI inference without requiring verification to be built into the model?</a></li>
+        <li><a href="#q2">How does Tributary objectively prove that a model provider has delivered an incorrect output, and resolve potential disputes?</a></li>
+        <li><a href="#q3">What incentives do model providers have to join Tributary, when verifiable inference could work against their existing economic interests?</a></li>
+        <li><a href="#q4">How does Tributary plan to attract model providers and bootstrap the supply side of its marketplace?</a></li>
+        <li><a href="#q5">Even if the technical solution works, what is Tributary's go-to-market strategy to drive adoption?</a></li>
+      </ol>
+    </nav>
+
+    <article class="qa">
+      <h2 id="q1">1. How does Tributary ensure verifiable AI inference without requiring verification to be built into the model?</h2>
+      <p>We never touch the model. Verification sits around it, in layers, and we label each one.</p>
+      <ul>
+        <li><strong>Built:</strong> the gateway recounts the text that came back, with the model's own public tokenizer, so the supplier's number is not what you pay. This works for the one model whose tokenizer is registered.</li>
+        <li><strong>Built:</strong> on Solana, a bonded operator posts a root of the payouts, depositors can challenge it inside a window, and a root ruled false loses part of its bond.</li>
+        <li><strong>Designed, not built:</strong> an attested gateway that proves the counting code is the published code.</li>
+        <li><strong>Research:</strong> proving which weights answered, for open weights only. The founder's machine cannot do it.</li>
+      </ul>
+      <p>And the uncomfortable part, said by us. In the pools we run first, the supplier is the operator. The bond bounds what the supplier claims it is owed; receipts and committed rows would bound what it says it served. Those are the next thing we build.</p>
+    </article>
+
+    <article class="qa">
+      <h2 id="q2">2. How does Tributary objectively prove that a model provider has delivered an incorrect output, and resolve potential disputes?</h2>
+      <p>There are two kinds of incorrect.</p>
+      <p>A <strong>wrong count</strong> is provable: the returned text, the public tokenizer, the gateway's number on the row, and anyone gets the same number from the same text.</p>
+      <p>A <strong>wrong answer</strong>, in the sense of quality, is provable by nobody, us included. And we cannot prove that the bytes reached you unmodified, because the gateway is ours and the attested one is designed, not built.</p>
+      <p>Disputes run on-chain: the operator posts a root, a depositor challenges inside the window, the multisig rules, and a root ruled false is slashed. We ran it on devnet: a phantom claim refused with <code>InvalidProof</code>, and a false root ruled false and slashed (50,000 units, five cents), challenged and ruled by the founder. A drill of the mechanics, not a dispute.</p>
+      <p>Before a stranger is involved, four things change: the window becomes days, the evidence becomes a package a verifier can check, the keys become two of three outside the founder, and a watcher tells depositors a root has posted. All four are open on our list.</p>
+    </article>
+
+    <article class="qa">
+      <h2 id="q3">3. What incentives do model providers have to join Tributary, when verifiable inference could work against their existing economic interests?</h2>
+      <p>It works against one interest only: over-billing.</p>
+      <p>A provider gets from us what it does not get from a router: paid per settlement window under a published rule, instead of a monthly invoice, with no credit risk on a company that holds the float.</p>
+      <p>And not no intake; a different one: a bond and a gateway, instead of an NDA and an invoice. OpenRouter's provider page asks for a company email, a mutual NDA, a security questionnaire and monthly invoicing, and says it cannot accept every provider. A lab with one GPU and an open-weight model is not who that intake was built for.</p>
+      <p>We do not claim new buyers: OpenRouter already takes USDC, and a provider that can get in there should. And we have no provider: zero. Three were asked; none said yes in writing; their answers are not recorded in the README, and the README says so.</p>
+    </article>
+
+    <article class="qa">
+      <h2 id="q4">4. How does Tributary plan to attract model providers and bootstrap the supply side of its marketplace?</h2>
+      <p>In order, and with the numbers we have.</p>
+      <p>The first supplier is the founder: an open-weight model on his own machine.</p>
+      <p>The first demand is his own team's use of the gateway: four people, a few hundred requests a day, under a hundred US dollars a month (estimates). That is the only demand there is.</p>
+      <p>Then the cohort: the teams and labs with a GPU, the suppliers no router lists. No team has said yes in writing. Three providers were asked; none said yes in writing.</p>
+      <p>The first trade between strangers, one supplier team and one buyer team we do not control, is the goal. If it does not happen, the marketplace has not been tested; the gateway stands as a free tool, and the miss goes into the README.</p>
+    </article>
+
+    <article class="qa">
+      <h2 id="q5">5. Even if the technical solution works, what is Tributary's go-to-market strategy to drive adoption?</h2>
+      <p>Bottom-up, self-hosted first.</p>
+      <p>The open-source gateway is the wedge: a team adopts it for its own keys, no wallet needed, the way companies adopt any open-source tool. It earns nothing: the core is free, and the operator fee, five to ten percent of settled volume, moves no money because no volume is settled.</p>
+      <p>A team puts USDC into the escrow on the day it buys capacity from a supplier it does not trust and cannot pay by invoice. A team that has not reached that point should keep using the free tool; that is the design, not a failure. We cannot name a team that has reached it, so adoption would prove distribution, not demand for the escrow; the second trade would prove that.</p>
+      <p>What it costs (estimates): about two hundred US dollars a month in model credits and sessions, about ten in hosting, nothing on devnet, and about fifty hours of the founder's time a week. Revenue: zero.</p>
+    </article>
+  </main>
+
+  <!-- ================= footer (the landing's) ================= -->
+  <footer class="site-footer">
+    <p>
+      <a href="https://github.com/Phat1911/Tributary">Code</a> ·
+      <a href="https://github.com/Phat1911/Tributary/blob/main/deploy/README.md">Deploy guide</a> ·
+      <a href="https://github.com/Phat1911/Tributary/blob/main/SPEC.md">SPEC</a> ·
+      <a href="https://github.com/Phat1911/Tributary/blob/main/AUDIT.md">Audit</a> ·
+      <a href="https://github.com/Phat1911/Tributary/blob/main/LICENSE">FSL-1.1-ALv2</a>
+    </p>
+    <p>Free to self-host — all of it. No analytics, no tracking, no cookies on this page.</p>
+  </footer>
+</body>
+</html>
