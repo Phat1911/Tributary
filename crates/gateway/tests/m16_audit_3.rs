@@ -1957,6 +1957,7 @@ fn stream_body() -> Value {
 
 // Reservations A-142: on a normal completed stream, drop(tx) lets hyper drop CleanupStream before the metering task settles, stealing ReservationGuard and releasing capacity so burned_micros and settle payout are zero.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 38"]
 async fn poc_c7_a142_completed_stream_drops_cleanup_stream_before_settle_so_depositor_is_paid_zero()
 {
     for td in test_dbs().await {
