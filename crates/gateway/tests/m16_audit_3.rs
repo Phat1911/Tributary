@@ -679,6 +679,7 @@ async fn poc_c7_a132_crlf_multiline_sse_event_counts_zero_completion_tokens() {
 
 // Failures A-133: a stream that emits a usage chunk and aborts before any token, or a 200 SSE stream carrying an error object, bills as a served 200 and consumes a request limit.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 42"]
 async fn poc_c7_a133_stream_usage_then_abort_and_200_sse_error_object_bill_and_consume_request_limit()
  {
     for td in test_dbs().await {
