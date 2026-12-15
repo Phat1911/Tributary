@@ -41,6 +41,7 @@ pub struct SseMeter {
     model: Option<String>,
     exact: bool,
     error: bool,
+    byte_order_mark: bool,
     /// Set when the current event should be dropped at its boundary.
     drop_current: bool,
 }
@@ -60,6 +61,7 @@ impl SseMeter {
             model: None,
             exact: false,
             error: false,
+            byte_order_mark: false,
             drop_current: false,
         }
     }
@@ -67,6 +69,9 @@ impl SseMeter {
     /// Feed a raw upstream chunk; returns the bytes to forward downstream.
     pub fn feed(&mut self, chunk: &[u8]) -> Vec<u8> {
         self.pending.extend_from_slice(chunk);
+        if self.pending.starts_with(b"\xef\xbb\xbf") {
+            self.byte_order_mark = true;
+        }
         let mut out = Vec::new();
         while let Some(pos) = self.pending.iter().position(|&b| b == b'\n' || b == b'\r') {
             if self.pending[pos] == b'\r' && pos + 1 == self.pending.len() {
@@ -128,6 +133,10 @@ impl SseMeter {
 
     pub fn has_error(&self) -> bool {
         self.error
+    }
+
+    pub fn has_byte_order_mark(&self) -> bool {
+        self.byte_order_mark
     }
 
     fn handle_line(&mut self, raw_with_nl: &[u8], out: &mut Vec<u8>) {

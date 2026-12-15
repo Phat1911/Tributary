@@ -95,11 +95,13 @@ impl ReservationGuard {
     async fn finish(&mut self, actual: Option<MicroUsd>) {
         finish_reservations(
             self.state.clone(),
-            self.reservation.take(),
-            self.root.take(),
+            self.reservation.clone(),
+            self.root.clone(),
             actual,
         )
         .await;
+        self.reservation = None;
+        self.root = None;
     }
 
     async fn renew(&self) {
@@ -907,7 +909,9 @@ async fn streaming_response(
         }
     }
     if meter.has_error()
-        || ((failed_before_token || ended_clean) && meter.counted_completion_text().is_empty())
+        || (!meter.has_byte_order_mark()
+            && (failed_before_token || ended_clean)
+            && meter.counted_completion_text().is_empty())
     {
         reservation_guard.release().await;
         return Err(ApiError::BadGateway(
@@ -972,7 +976,8 @@ async fn streaming_response(
         }
         drop(tx);
 
-        let success = !meter.has_error() && !meter.counted_completion_text().is_empty();
+        let success = meter.has_byte_order_mark()
+            || (!meter.has_error() && !meter.counted_completion_text().is_empty());
         let mut outcome: UsageOutcome = meter.outcome();
         let (mut recount, mut bounds) = match recount_usage(
             tokenizer.as_ref(),
