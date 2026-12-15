@@ -1,5 +1,7 @@
 # PLAN.md — Milestone status & log
 
+> **2026-12-15, dependency chore (director):** `Cargo.lock` moves `ecdsa` 0.17.0 to 0.17.1 for [RUSTSEC-2026-0675](https://rustsec.org/advisories/RUSTSEC-2026-0675.html) (P-521 prehash signing only). Tributary never signs with P-521 (the crate arrives through Solana's secp256k1 stack, whose order is byte-aligned: the advisory says "not affected"), so this is a patch that keeps the supply-chain job honest, not a fix to a live hole. One lock entry, one checksum, one dependent reference; no manifest changed.
+
 > Working document. Status lives here; the permanent tracker with checkboxes lives in SPEC.md §14.
 
 ## Current state
