@@ -1155,6 +1155,7 @@ async fn journey_c7_buyer_end_to_end_lying_registered_honest_unregistered_and_st
 
 // Suite A-141: four mutants (M04 settle ignores reserved_micros, M08 derive skips verify_all, M09 surrogate scanner rewrites valid pairs, M10 failed 200 keeps status 200) survive all 37 doctrine sentences.
 #[test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 46 (pins)"]
 fn poc_c7_a141_four_mutants_of_sentences_30_32_33_35_survive_the_doctrine_suite() {
     let suite = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/m16_doctrine.rs"),
