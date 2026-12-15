@@ -38,7 +38,8 @@ on:
     # so its pushed head gets a CI verdict (workflow step 8); drop when closed.
     # m16/suite-5: M16-A6 (2026-12-15), sentences 38 to 46 — expected-red
     # doctrine GO-gate run; drop it when the fourth M16 round closes.
-    branches: [main, m16/suite-5]
+    # m16/fix-4a: M16-D4a, so the pushed fix head has a CI verdict.
+    branches: [main, m16/suite-5, m16/fix-4a]
   pull_request:
 
 env:
