@@ -18,8 +18,6 @@ on:
     paths: ["landing/**"]
   workflow_dispatch:
 
-  workflow_dispatch:
-
 # Pages needs these: `pages` to create the deployment, `id-token` for the
 # short-lived deployment credential. Scope is deliberately minimal.
 permissions:
