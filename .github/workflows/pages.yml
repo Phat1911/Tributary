@@ -18,6 +18,8 @@ on:
     paths: ["landing/**"]
   workflow_dispatch:
 
+  workflow_dispatch:
+
 # Pages needs these: `pages` to create the deployment, `id-token` for the
 # short-lived deployment credential. Scope is deliberately minimal.
 permissions:
@@ -44,6 +46,11 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: landing
+      # GitHub lists an uploaded artifact a few seconds after the upload ends;
+      # without this pause deploy-pages reports "No artifacts named github-pages"
+      # (three failed deploys on 2026-12-15) and a rerun then finds two of them.
+      - name: Wait for the artifact to be listed
+        run: sleep 30
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
