@@ -59,6 +59,16 @@ demo: run it locally with the Quickstart below.
 - **Governance that leaves a record.** Leak signals (for example one key
   seen from two networks) raise review flags. An audit log, enforced
   append-only by the database, records every control-plane action.
+- **By the numbers (15 December 2026).** One founder. Zero providers outside
+  him and zero customers outside his own team. One settlement program on
+  devnet: 38 doctrine sentences, four adversarial audit rounds, every finding
+  closed. One gateway recount on `main`: 36 doctrine sentences (numbered 1 to
+  37), three adversarial audit rounds, and the last round's twelve findings
+  still open, two of them high, in their fourth fix round; one model's
+  tokenizer registered. Two multisig keys, both the founder's. Two devnet
+  receipts anyone can open: a claim refused with `InvalidProof`, and a false
+  root ruled false and slashed by 50,000 units (five cents; a drill in which
+  the founder held every role).
 - **Tests before code, in public.** Security-critical features are written
   as failing tests first and then implemented to green. CI runs on every
   push to `main` and on every pull request. The security findings log,
@@ -626,8 +636,8 @@ supplier who sees that volume. A provider lets us sit in front of its API
 for what it cannot get alone: demand it did not buy, in regions it cannot
 bill; load that fills GPU hours it has already paid for; and prepaid balances
 without holding anyone's money. Status: no provider has said yes in writing;
-five providers' terms are being read and three asked, with every answer,
-including silence, recorded here.
+five providers' terms are being read and three were asked. Their answers are
+not recorded here yet; until they are, this sentence is the record.
 
 **Is the demand for an escrow proven?**
 No. Fifteen million developers leave deposits with a router and most never
