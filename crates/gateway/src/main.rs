@@ -64,8 +64,18 @@ async fn serve() -> anyhow::Result<()> {
     let db = db::Db::connect(&config.database_url).await?;
     let instance = tributary_gateway::quota::QuotaEngine::instance_id(&config);
     let app = build_full_app(db.clone(), config).await?;
-    db::release_reservations_for_instance(&db, &instance).await?;
-    tributary_gateway::depositor_mode::release_capacity_for_instance(&db, &instance).await?;
+    tributary_gateway::quota::sweep_expired_reservations(&db).await?;
+    let sweep_db = db.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            if let Err(err) = tributary_gateway::quota::sweep_expired_reservations(&sweep_db).await
+            {
+                tracing::warn!("reservation expiry sweep failed: {err:#}");
+            }
+        }
+    });
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     // A-019: `with_connect_info` stamps each request with the REAL
     // transport socket address (ConnectInfo) — the sanitize middleware's
