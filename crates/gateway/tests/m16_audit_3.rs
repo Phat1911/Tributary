@@ -752,6 +752,7 @@ async fn poc_c7_a133_stream_usage_then_abort_and_200_sse_error_object_bill_and_c
 
 // Character fallback A-134: quota::estimate_tokens ignores array-of-parts content and counts UTF-8 bytes/4 for CJK, capping unregistered character fallback far below actual text.
 #[tokio::test]
+#[ignore = "fixed at 3a014e8..637f6cf; encoded as doctrine sentence 43"]
 async fn poc_c7_a134_unregistered_character_fallback_capped_by_string_only_estimate_underbills_parts_and_cjk()
  {
     for td in test_dbs().await {
