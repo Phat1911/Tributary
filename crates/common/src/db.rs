@@ -298,7 +298,8 @@ pub const BILLED_PROMPT_TOKENS_SQL: &str = concat!(
 pub const BILLED_COMPLETION_TOKENS_SQL: &str = concat!(
     "COALESCE(billed_completion_tokens, CASE WHEN count_source <> 'gateway' THEN ",
     "CASE WHEN completion_tokens < 0 THEN 0 ELSE completion_tokens END ",
-    "WHEN COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) > 0 AND ABS(",
+    "WHEN (trusted_reasoning_tokens IS NOT NULL OR declared_reasoning_tokens IS NOT NULL) ",
+    "AND COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) >= 0 AND ABS(",
     "(CASE WHEN completion_tokens < 0 THEN 0 ELSE completion_tokens END) - ",
     "((CASE WHEN COALESCE(gateway_completion_tokens, 0) < 0 THEN 0 ELSE COALESCE(gateway_completion_tokens, 0) END) + ",
     "(CASE WHEN COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) < 0 THEN 0 ELSE COALESCE(trusted_reasoning_tokens, declared_reasoning_tokens, 0) END))",

@@ -543,12 +543,14 @@ pub async fn chat_completions(
         }
     };
 
+    let one_answer = match request_body.get("n") {
+        None | Some(Value::Null) => true,
+        value => tributary_recount::choice_index(value) == Some(1),
+    };
     let trust_declared_reasoning = tokenizer
         .as_ref()
         .is_some_and(tributary_recount::PreparedTokenizer::reasoning)
-        && request_body
-            .get("n")
-            .is_none_or(|choices| choices.as_i64() == Some(1));
+        && one_answer;
     let admission = Admission {
         requested_model,
         prompt_body: request_body.clone(),
