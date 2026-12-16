@@ -793,6 +793,7 @@ async fn poc_c7_a134_unregistered_character_fallback_capped_by_string_only_estim
 
 // Verifier A-135: derive_image_registry writes an empty registry file before verify_all() fails, and the gateway starts silently on an empty registry.
 #[tokio::test]
+#[ignore = "fixed at 3a014e8..637f6cf; encoded as doctrine sentence 41"]
 async fn poc_c7_a135_derive_image_registry_leaves_empty_file_and_empty_registry_starts_silently() {
     let dir = tempfile::tempdir().expect("tempdir");
     let good = std::fs::read(
