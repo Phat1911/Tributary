@@ -78,9 +78,10 @@
     <details name="faq" id="q2">
       <summary>2. How does Tributary objectively prove that a model provider has delivered an incorrect output, and resolve potential disputes?</summary>
       <div class="answer">
-        <p>There are two kinds of incorrect.</p>
-        <p>A <strong>wrong count</strong> is provable: the returned text, the public tokenizer, the gateway's number on the row, and anyone gets the same number from the same text.</p>
-        <p>A <strong>wrong answer</strong>, in the sense of quality, is provable by nobody, us included. And we cannot prove that the bytes reached you unmodified, because the gateway is ours and the attested one is designed, not built.</p>
+        <p>An incorrect output means one of three things, and each has its own answer.</p>
+        <p><strong>The count is wrong</strong>: more was billed than served. Built: the returned text, the public tokenizer, the gateway's number on the row, and anyone gets the same number from the same text.</p>
+        <p><strong>The answer is not from the model that was asked for</strong>: a cheaper model under the name. The mechanism for this is verifiable inference for open weights. The machine that runs the model runs inside a hardware-measured boundary; its attestation names the weights it loaded, by hash; every answer is signed inside that boundary. A receipt says which model, with which weights, and anyone can check that hash against the one the model's authors published. Designed, not built, on our side; in its cryptographic form, a proof that these weights produced this answer, it is research. For a model behind a company's API nobody can prove it, and we say so. Fixed prompts with known answers catch a crude swap: a tripwire, not a proof.</p>
+        <p><strong>The answer is bad</strong>, in the sense of quality. That is provable by nobody, us included. What we can prove is that the bytes reached you as the model produced them: that takes a gateway whose forwarding code is the published code, attested by the hardware it runs on. Designed, not built.</p>
         <p>Disputes run on-chain: the operator posts a root, a depositor challenges inside the window, the multisig rules, and a root ruled false is slashed. We ran it on devnet: a phantom claim refused with <code>InvalidProof</code>, and a false root ruled false and slashed (50,000 units, five cents), challenged and ruled by the founder. A drill of the mechanics, not a dispute.</p>
         <p>For a stranger to be involved, four things must change: the window becomes days, the evidence becomes a package a verifier can check, the keys become two of three outside the founder, and a watcher tells depositors a root has posted. All four are open on our list.</p>
       </div>
