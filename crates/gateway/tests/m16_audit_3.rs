@@ -1315,6 +1315,7 @@ async fn poc_c7_a137_a_dead_boot_under_a_new_instance_name_never_releases_its_le
 
 // Ceiling A-138: the forwarded count misses the legacy `functions` array, a top-level `response_schema`, and `file` parts, so an honest supplier that reports the tokens it really processed is cut to 68 and flagged supplier_prompt_overcount.
 #[tokio::test]
+#[ignore = "fixed at 3a014e8..637f6cf; encoded as doctrine sentence 44"]
 async fn poc_c7_a138_forwarded_prompt_omits_legacy_functions_response_schema_and_file_parts_so_an_honest_supplier_is_cut_and_flagged()
  {
     let tokenizer = tributary_recount::TokenizerRegistry::open_default()
