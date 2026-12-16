@@ -1534,6 +1534,7 @@ async fn assert_history_numbers(
 
 // History A-140: migration 0023 freezes a legacy zero-declaration row under the NEW rule (gateway count 100) although it was billed 102, so the list, the summary and the member cap disagree with the stored cost.
 #[tokio::test]
+#[ignore = "fixed at 3a014e8..637f6cf; encoded as doctrine sentence 46"]
 async fn poc_c7_a140_migration_0023_rewrites_a_legacy_zero_declaration_row_under_the_new_rule() {
     let insert = |pool: &Db, with_billed: bool| {
         let columns = "id, ts, pool_key_id, pool_id, model, prompt_tokens, completion_tokens, cost_micros, latency_ms, status, count_source, tokenizer_id, gateway_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens";
