@@ -1427,6 +1427,7 @@ async fn poc_c7_a138_forwarded_prompt_omits_legacy_functions_response_schema_and
 
 // Limits A-139: `n: null` (the default, one choice) and `n: 1.0` read as "not one choice", so a reasoning model's declared reasoning is refused as untrusted and the honest supplier is billed the visible count and flagged.
 #[tokio::test]
+#[ignore = "fixed at 3a014e8..637f6cf; encoded as doctrine sentence 45"]
 async fn poc_c7_a139_a_null_or_float_one_n_disables_declared_reasoning_trust() {
     for td in test_dbs().await {
         let mut declared: Value =
