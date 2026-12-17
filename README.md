@@ -640,8 +640,8 @@ five providers' terms are being read and three were asked. Their answers are
 not recorded here yet; until they are, this sentence is the record.
 
 **Is the demand for an escrow proven?**
-No. Fifteen million developers leave deposits with a router and most never
-think about it (OpenRouter, as of December 2026). The pain exists at the
+No. OpenRouter reports fifteen million developers; most leave deposits with a
+router and never think about it (OpenRouter, as of December 2026). The pain exists at the
 margin: credits expiring after a year, a 24-hour refund window, accounts
 suspended with the balance lost. And as a preference: bring-your-own-key is
 the cheapest and a popular way to use a router, which means many users
