@@ -64,14 +64,10 @@
     <details name="faq" id="q1">
       <summary>1. How does Tributary ensure verifiable AI inference without requiring verification to be built into the model?</summary>
       <div class="answer">
-        <p>We never touch the model. Verification sits around it, in layers, and we label each one.</p>
-        <ul>
-          <li><strong>Built:</strong> the gateway recounts the text that came back, with the model's own public tokenizer, so the supplier's number is not what you pay. This works for the one model whose tokenizer is registered.</li>
-          <li><strong>Built:</strong> on Solana, a bonded operator posts a root of the payouts, depositors can challenge it inside a window, and a root ruled false loses part of its bond.</li>
-          <li><strong>Designed, not built:</strong> an attested gateway that proves the counting code is the published code.</li>
-          <li><strong>Research:</strong> proving which weights answered, for open weights only. The founder's machine cannot do it.</li>
-        </ul>
-        <p>And the uncomfortable part, said by us. In the pools we run first, the supplier is the operator. The bond bounds what the supplier claims it is owed. Receipts and committed rows are what bound what it says it served: designed, not built.</p>
+        <p>We never touch the model. The heart of our answer is one rule: the only gateway whose receipts count is the official one, running inside a sealed box in the processor.</p>
+        <p>The sealed box (a "confidential computing" enclave: a place inside the CPU that even the machine's owner cannot read or change while it runs). At start the chip measures the exact program in the box, and gives a signing key only to that exact program: the official gateway. A modified gateway, a swapped tokenizer, a rewritten log: none of them can get the key.</p>
+        <p>The signature. The chip issues a certificate, "this box runs exactly this program, and its key is this", signed by the chip maker (AMD or Intel), the way a website's certificate is signed. Anyone can check it against the chip maker's public root and against the published hash of our gateway.</p>
+        <p>What it buys. Inside the box the gateway counts every token with a public tokenizer and signs each receipt: a count by code everyone can read, proven to be that code. An operator can run anything on its own machine; it cannot make another program's receipts count.</p>
       </div>
     </details>
 
