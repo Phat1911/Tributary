@@ -146,7 +146,7 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 0 1.25rem; }
   padding: .9rem 0 .25rem 1.15rem;
 }
 .faq-page p { color: var(--ink-dim); max-width: 46rem; margin: 0 0 1rem; }
-.faq-page ul { max-width: 46rem; margin: 0 0 1rem; padding-left: 1.5rem; }
+.faq-page ul, .faq-page ol { max-width: 46rem; margin: 0 0 1rem; padding-left: 1.5rem; }
 .faq-page li { color: var(--ink-dim); margin: .4rem 0; }
 .faq-page strong { color: var(--ink); }
 .faq-page code {

@@ -90,21 +90,32 @@
     <details name="faq" id="q3">
       <summary>3. What incentives do model providers have to join Tributary, when verifiable inference could work against their existing economic interests?</summary>
       <div class="answer">
-        <p>It works against one interest only: over-billing.</p>
-        <p>A provider gets from us what it does not get from a router: paid per settlement window under a published rule, instead of a monthly invoice, with no credit risk on a company that holds the float.</p>
-        <p>And not no intake; a different one: a bond and a gateway, instead of an NDA and an invoice. OpenRouter's provider page asks for a company email, a mutual NDA, a security questionnaire and monthly invoicing, and says it cannot accept every provider. A lab with one GPU and an open-weight model is not who that intake was built for.</p>
-        <p>We do not claim new buyers: OpenRouter already takes USDC, and a provider that can get in there should. And we have no provider: zero. Three were asked; none said yes in writing; their answers are not recorded in the README, and the README says so.</p>
+        <p>We do not compete on technology. A big provider can build anything we build, and build it better. A big provider joins for two reasons only: buyers, and what it earns by joining. (Buyers: the question after this one.)</p>
+        <p>What a provider earns by joining us, in our design:</p>
+        <ul>
+          <li><strong>More work when it does well.</strong> Requests go to the supplier with the best price, speed and uptime.</li>
+          <li><strong>Pay by rule, not by invoice.</strong> Money is paid out from an escrow (a locked account that only a program can move) at each settlement, with no risk that a company owes you.</li>
+          <li><strong>A public record.</strong> Every payout is written down, and a supplier caught lying loses its bond (a deposit it must put up).</li>
+          <li><strong>One clear fee:</strong> five to ten percent of what is paid out, and nothing on a top-up.</li>
+        </ul>
+        <p>OpenRouter does the first two with a company in the middle. We do them with a program and a bond, so small suppliers get in without a company interview. One limit: closed-weight models (OpenAI, Anthropic) cannot be verified, so for those we list only the provider itself or a known reseller.</p>
       </div>
     </details>
 
     <details name="faq" id="q4">
       <summary>4. How does Tributary plan to attract model providers and bootstrap the supply side of its marketplace?</summary>
       <div class="answer">
-        <p>In order, and with the numbers we have.</p>
-        <p>The first supplier is the founder: an open-weight model on his own machine.</p>
-        <p>The first demand is his own team's use of the gateway: four people, a few hundred requests a day, under a hundred US dollars a month (estimates). That is the only demand there is.</p>
-        <p>After that, the cohort: the teams and labs with a GPU, the suppliers no router lists. No team has said yes in writing. Three providers were asked; none said yes in writing.</p>
-        <p>The first trade between strangers, one supplier team and one buyer team we do not control, is the goal. If it does not happen, the marketplace has not been tested; the gateway stands as a free tool, and the README is where we say so.</p>
+        <p>The plan is users first, providers after. A big provider joins for buyers, so we ask nothing from a provider until we have something to show.</p>
+        <p>Our tool for winning users is the free gateway a team runs on its own keys. No wallet is needed.</p>
+        <p>Four steps, each with a number:</p>
+        <ol>
+          <li>Teams running the gateway.</li>
+          <li>Requests going through it.</li>
+          <li>Teams paying in advance for capacity.</li>
+          <li>Suppliers listing.</li>
+        </ol>
+        <p>Each number proves the step before it, and each is what we show a provider.</p>
+        <p>Where it stands: only step one has anything behind it. One team uses the gateway: the founder's own. Teams outside: zero. Providers: zero. Advance payment and listing: designed, not built.</p>
       </div>
     </details>
 
