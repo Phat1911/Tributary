@@ -772,6 +772,18 @@ impl RawAnswer {
         }
     }
 
+    fn stalled_after_sse(gate: Arc<Notify>, body: Vec<u8>) -> Self {
+        Self::stalled_after_chunks(vec![body], 0, gate)
+    }
+
+    fn stalled_after_chunks(chunks: Vec<Vec<u8>>, delay_ms: u64, gate: Arc<Notify>) -> Self {
+        Self {
+            stall: Some(gate),
+            chunk_delay_ms: delay_ms,
+            ..Self::chunked_sse(chunks)
+        }
+    }
+
     fn with_content_type(mut self, content_type: &'static str) -> Self {
         self.content_type = content_type;
         self
@@ -823,6 +835,24 @@ async fn spawn_raw(answers: Vec<RawAnswer>) -> MockUpstream {
                             }
                         },
                     ))
+                } else if !answer.chunks.is_empty() {
+                    let chunks = VecDeque::from(answer.chunks);
+                    let delay = answer.chunk_delay_ms;
+                    let gate = answer.stall;
+                    Body::from_stream(futures_util::stream::unfold(
+                        (chunks, delay, gate),
+                        |(mut chunks, delay, gate)| async move {
+                            if let Some(next) = chunks.pop_front() {
+                                tokio::time::sleep(Duration::from_millis(delay)).await;
+                                return Some((
+                                    Ok::<Bytes, std::io::Error>(Bytes::from(next)),
+                                    (chunks, delay, gate),
+                                ));
+                            }
+                            gate?.notified().await;
+                            None
+                        },
+                    ))
                 } else if let Some(gate) = answer.stall {
                     let held = answer.body;
                     Body::from_stream(futures_util::stream::unfold(
@@ -838,20 +868,6 @@ async fn spawn_raw(answers: Vec<RawAnswer>) -> MockUpstream {
                                     (None, held),
                                 ))
                             }
-                        },
-                    ))
-                } else if !answer.chunks.is_empty() {
-                    let chunks = VecDeque::from(answer.chunks);
-                    let delay = answer.chunk_delay_ms;
-                    Body::from_stream(futures_util::stream::unfold(
-                        (chunks, delay),
-                        |(mut chunks, delay)| async move {
-                            let next = chunks.pop_front()?;
-                            tokio::time::sleep(Duration::from_millis(delay)).await;
-                            Some((
-                                Ok::<Bytes, std::io::Error>(Bytes::from(next)),
-                                (chunks, delay),
-                            ))
                         },
                     ))
                 } else {
@@ -992,6 +1008,13 @@ fn raw_content_chunk(text: &str) -> String {
 fn raw_usage_chunk(prompt: i64, completion: i64) -> String {
     format!(
         "data: {{\"model\":\"{KNOWN_MODEL}\",\"choices\":[],\"usage\":{{\"prompt_tokens\":{prompt},\"completion_tokens\":{completion}}}}}\n\n"
+    )
+}
+
+fn raw_usage_value_chunk(usage: Value) -> String {
+    format!(
+        "data: {}\n\n",
+        json!({"model": KNOWN_MODEL, "choices": [], "usage": usage})
     )
 }
 
@@ -1336,6 +1359,35 @@ async fn position_row(pool: &Db, pool_id: &str, depositor_id: &str) -> (i64, i64
     )
 }
 
+async fn wait_position(
+    pool: &Db,
+    stack: &Stack,
+    expected_burned: i64,
+    expected_reserved: i64,
+) -> (i64, i64, i64) {
+    let mut position = position_row(pool, &stack.pool_id, &stack.depositor_id).await;
+    for _ in 0..100 {
+        if position.0 == expected_burned && position.1 == expected_reserved {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        position = position_row(pool, &stack.pool_id, &stack.depositor_id).await;
+    }
+    position
+}
+
+async fn wait_lease_counts(pool: &Db, stack: &Stack, expected: (i64, i64)) -> (i64, i64) {
+    let mut counts = lease_counts(pool, &stack.pool_id).await;
+    for _ in 0..100 {
+        if counts == expected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        counts = lease_counts(pool, &stack.pool_id).await;
+    }
+    counts
+}
+
 async fn request_limit(app: &axum::Router, token: &str, key_id: &str, limit: i64) {
     let (status, rule) = call(
         app,
@@ -1369,6 +1421,55 @@ async fn drain_holding(response: axum::response::Response) -> (Vec<u8>, Body) {
         }
     }
     (raw, body)
+}
+
+async fn read_until(response: axum::response::Response, marker: &str) -> (Vec<u8>, Body) {
+    let mut body = response.into_body();
+    let mut raw = Vec::new();
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(20), body.frame())
+            .await
+            .unwrap_or_else(|_| panic!("stream did not reach {marker}"))
+            .transpose()
+            .expect("frame");
+        let Some(frame) = frame else {
+            panic!("stream ended before {marker}");
+        };
+        if let Ok(data) = frame.into_data() {
+            raw.extend_from_slice(&data);
+        }
+        if String::from_utf8_lossy(&raw).contains(marker) {
+            return (raw, body);
+        }
+    }
+}
+
+async fn sweep_expired_at(pool: &Db, cutoff: i64) {
+    db::release_expired_reservations(pool, cutoff)
+        .await
+        .expect("quota expiry sweep");
+    tributary_gateway::depositor_mode::release_expired_capacity(pool, cutoff)
+        .await
+        .expect("capacity expiry sweep");
+}
+
+async fn set_lease_heartbeat(pool: &Db, stack: &Stack, at: i64) {
+    let quota =
+        pool.sql("UPDATE quota_reservation_leases SET last_renewed_at = ? WHERE subject_id = ?");
+    sqlx::query(sqlx::AssertSqlSafe(quota.as_str()))
+        .bind(at)
+        .bind(&stack.key_id)
+        .execute(pool.pool())
+        .await
+        .expect("age quota lease");
+    let capacity =
+        pool.sql("UPDATE depositor_reservation_leases SET last_renewed_at = ? WHERE pool_id = ?");
+    sqlx::query(sqlx::AssertSqlSafe(capacity.as_str()))
+        .bind(at)
+        .bind(&stack.pool_id)
+        .execute(pool.pool())
+        .await
+        .expect("age capacity lease");
 }
 
 fn pump_log(
@@ -6007,6 +6108,596 @@ async fn an_old_row_with_a_zero_reasoning_declaration_is_frozen_as_it_was_billed
             &settlement["distributable_micros"],
             &json!(cost),
         );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 47 R25 R33 R34 RED: disconnect after forwarded content releases everything without a row or burn; absent/null/zero/honest usage, repeated reconnects, a split event and stall/resume are driven separately.
+#[tokio::test]
+async fn a_stream_the_client_abandons_after_content_reached_it_is_billed_for_the_content_that_was_forwarded_and_only_the_rest_of_its_reservation_is_released()
+ {
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let content = format!("{} omega", repeated_words(499));
+        let gates: Vec<_> = (0..4).map(|_| Arc::new(Notify::new())).collect();
+        let mut split_event = raw_content_chunk(&content).into_bytes();
+        let split_suffix = split_event.split_off(split_event.len() / 2);
+        let split_answer = vec![split_event, split_suffix];
+        let mock = spawn_raw(vec![
+            RawAnswer::stalled_after_chunks(split_answer, 75, gates[0].clone()),
+            RawAnswer::stalled_after_sse(
+                gates[1].clone(),
+                format!(
+                    "{}{}",
+                    raw_content_chunk(&content),
+                    raw_usage_value_chunk(Value::Null)
+                )
+                .into_bytes(),
+            ),
+            RawAnswer::stalled_after_sse(
+                gates[2].clone(),
+                format!("{}{}", raw_content_chunk(&content), raw_usage_chunk(0, 0)).into_bytes(),
+            ),
+            RawAnswer::stalled_after_sse(
+                gates[3].clone(),
+                format!("{}{}", raw_content_chunk(&content), raw_usage_chunk(4, 510)).into_bytes(),
+            ),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        quota_rule(&app, &token, &stack.key_id, 1_000_000).await;
+        let mut seen = HashSet::new();
+        let mut expected_total = 0;
+        for (index, (label, expected_completion)) in [
+            ("absent usage, split body and resume", 500),
+            ("null usage", 500),
+            ("zero usage", 500),
+            ("honest usage", 510),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let before_burned = position_row(&td.pool, &stack.pool_id, &stack.depositor_id)
+                .await
+                .0;
+            let mut body = stream_chat_body(KNOWN_MODEL);
+            body["max_tokens"] = json!(600);
+            let response = app
+                .clone()
+                .oneshot(chat_req(&stack.key_raw, &body))
+                .await
+                .expect("abandoned content stream headers");
+            record_mismatch(
+                &mut failures,
+                &format!("{label} stream status"),
+                &json!(response.status().as_u16()),
+                &json!(200),
+            );
+            let (_, live_reserved, _) =
+                position_row(&td.pool, &stack.pool_id, &stack.depositor_id).await;
+            if live_reserved <= 0 {
+                failures.push(format!("{label} held no reservation before disconnect"));
+            }
+            let (raw, held) = read_until(response, "omega").await;
+            if word_count(&String::from_utf8_lossy(&raw)) < 500 {
+                failures.push(format!(
+                    "{label} did not deliver all 500 words before disconnect"
+                ));
+            }
+            drop(held);
+            let event = wait_new_event_opt(&app, &token, &stack, &seen, 100).await;
+            let Some(event) = event else {
+                failures.push(format!("{label} has no usage row for forwarded content"));
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} forwarded gateway count"),
+                    &Value::Null,
+                    &json!(500),
+                );
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} billed completion"),
+                    &Value::Null,
+                    &json!(expected_completion),
+                );
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} cost"),
+                    &Value::Null,
+                    &json!((4 + expected_completion) * PRICE_MICROS_PER_TOKEN),
+                );
+                let expected_cost = (4 + expected_completion) * PRICE_MICROS_PER_TOKEN;
+                expected_total += expected_cost;
+                let position =
+                    wait_position(&td.pool, &stack, before_burned + expected_cost, 0).await;
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} bucket after disconnect"),
+                    &json!([position.0 - before_burned, position.1]),
+                    &json!([expected_cost, 0]),
+                );
+                let leases = wait_lease_counts(&td.pool, &stack, (0, 0)).await;
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} leases"),
+                    &json!([leases.0, leases.1]),
+                    &json!([0, 0]),
+                );
+                wait_reserved_tokens(&td.pool, &stack.key_id, 0).await;
+                gates[index].notify_one();
+                continue;
+            };
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            record_mismatch(
+                &mut failures,
+                &format!("{label} forwarded gateway count"),
+                &event["gateway_completion_tokens"],
+                &json!(500),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{label} billed completion"),
+                &event["completion_tokens"],
+                &json!(expected_completion),
+            );
+            let expected_cost = (4 + expected_completion) * PRICE_MICROS_PER_TOKEN;
+            expected_total += expected_cost;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} cost"),
+                &event["cost_micros"],
+                &json!(expected_cost),
+            );
+            let position = wait_position(&td.pool, &stack, before_burned + expected_cost, 0).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} bucket after disconnect"),
+                &json!([position.0 - before_burned, position.1]),
+                &json!([expected_cost, 0]),
+            );
+            let leases = wait_lease_counts(&td.pool, &stack, (0, 0)).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} leases"),
+                &json!([leases.0, leases.1]),
+                &json!([0, 0]),
+            );
+            wait_reserved_tokens(&td.pool, &stack.key_id, 0).await;
+            gates[index].notify_one();
+        }
+        let (status, settlement) = settle(&app, &token, &stack.pool_id).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "abandoned content settle: {settlement}"
+        );
+        record_mismatch(
+            &mut failures,
+            "all abandoned content is paid",
+            &settlement["distributable_micros"],
+            &json!(expected_total),
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 48 R33 RED: EOF is gated after [DONE], so closing at the final client byte makes disconnect the only ready branch; today that branch releases instead of writing and settling the complete answer.
+#[tokio::test]
+async fn a_stream_that_delivered_its_whole_answer_is_settled_even_when_the_client_closes_right_after_the_last_byte()
+ {
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let gate = Arc::new(Notify::new());
+        let stream = format!(
+            "{}{}data: [DONE]\n\n",
+            raw_content_chunk("alpha beta gamma"),
+            raw_usage_chunk(4, 3)
+        );
+        let mock = spawn_raw(vec![
+            RawAnswer::sse(stream.clone().into_bytes()),
+            RawAnswer::stalled_after_sse(gate.clone(), stream.into_bytes()),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        quota_rule(&app, &token, &stack.key_id, 1_000_000).await;
+        let expected_cost = 7 * PRICE_MICROS_PER_TOKEN;
+        let (status, raw) = call_bytes(
+            &app,
+            chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)),
+        )
+        .await;
+        record_mismatch(
+            &mut failures,
+            "read-to-end control status",
+            &json!(status.as_u16()),
+            &json!(200),
+        );
+        if !String::from_utf8_lossy(&raw).contains("[DONE]") {
+            failures.push("read-to-end control missed the final byte".to_string());
+        }
+        let control = wait_new_event(&app, &token, &stack, &HashSet::new()).await;
+        record_mismatch(
+            &mut failures,
+            "read-to-end control cost",
+            &control["cost_micros"],
+            &json!(expected_cost),
+        );
+        let position = wait_position(&td.pool, &stack, expected_cost, 0).await;
+        record_mismatch(
+            &mut failures,
+            "read-to-end control bucket",
+            &json!([position.0, position.1]),
+            &json!([expected_cost, 0]),
+        );
+        let mut seen = HashSet::new();
+        seen.insert(control["id"].as_str().expect("control id").to_string());
+
+        let response = app
+            .clone()
+            .oneshot(chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)))
+            .await
+            .expect("closing stream headers");
+        record_mismatch(
+            &mut failures,
+            "closing stream status",
+            &json!(response.status().as_u16()),
+            &json!(200),
+        );
+        let (raw, held) = read_until(response, "[DONE]").await;
+        if !String::from_utf8_lossy(&raw).contains("alpha beta gamma") {
+            failures.push("closing stream did not deliver its whole answer".to_string());
+        }
+        drop(held);
+        let event = wait_new_event_opt(&app, &token, &stack, &seen, 100).await;
+        let Some(event) = event else {
+            failures.push("close after the final byte lost the usage row".to_string());
+            record_mismatch(
+                &mut failures,
+                "close after the final byte cost",
+                &Value::Null,
+                &json!(expected_cost),
+            );
+            let position = wait_position(&td.pool, &stack, 2 * expected_cost, 0).await;
+            record_mismatch(
+                &mut failures,
+                "close after the final byte bucket",
+                &json!([position.0, position.1]),
+                &json!([2 * expected_cost, 0]),
+            );
+            let leases = wait_lease_counts(&td.pool, &stack, (0, 0)).await;
+            record_mismatch(
+                &mut failures,
+                "close after the final byte leases",
+                &json!([leases.0, leases.1]),
+                &json!([0, 0]),
+            );
+            let (status, settlement) = settle(&app, &token, &stack.pool_id).await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "final-byte close settle: {settlement}"
+            );
+            record_mismatch(
+                &mut failures,
+                "close after the final byte payout",
+                &settlement["distributable_micros"],
+                &json!(2 * expected_cost),
+            );
+            gate.notify_one();
+            continue;
+        };
+        seen.insert(event["id"].as_str().expect("event id").to_string());
+        for (field, expected) in [
+            ("gateway_completion_tokens", 3),
+            ("prompt_tokens", 4),
+            ("completion_tokens", 3),
+            ("cost_micros", expected_cost),
+        ] {
+            record_mismatch(
+                &mut failures,
+                &format!("close after final byte {field}"),
+                &event[field],
+                &json!(expected),
+            );
+        }
+        record_mismatch(
+            &mut failures,
+            "close and control row status agree",
+            &event["status"],
+            &control["status"],
+        );
+        let position = wait_position(&td.pool, &stack, 2 * expected_cost, 0).await;
+        record_mismatch(
+            &mut failures,
+            "close after the final byte bucket",
+            &json!([position.0, position.1]),
+            &json!([2 * expected_cost, 0]),
+        );
+        let leases = wait_lease_counts(&td.pool, &stack, (0, 0)).await;
+        record_mismatch(
+            &mut failures,
+            "close after the final byte leases",
+            &json!([leases.0, leases.1]),
+            &json!([0, 0]),
+        );
+        let (status, settlement) = settle(&app, &token, &stack.pool_id).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "final-byte close settle: {settlement}"
+        );
+        record_mismatch(
+            &mut failures,
+            "close after the final byte payout",
+            &settlement["distributable_micros"],
+            &json!(2 * expected_cost),
+        );
+        gate.notify_one();
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 49 R33 R35 RED: with EOF held after [DONE], the real expiry sweep at equal/just-over cutoffs deletes the lease before settlement; the zero-row delete then returns early and never adds the served cost, while just-under stays live.
+#[tokio::test]
+async fn a_served_request_is_paid_even_when_its_lease_expired_while_its_answer_was_being_counted() {
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let gates: Vec<_> = (0..3).map(|_| Arc::new(Notify::new())).collect();
+        let stream = format!(
+            "{}{}data: [DONE]\n\n",
+            raw_content_chunk("alpha beta"),
+            raw_usage_chunk(4, 2)
+        );
+        let mock = spawn_raw(
+            gates
+                .iter()
+                .map(|gate| RawAnswer::stalled_after_sse(gate.clone(), stream.clone().into_bytes()))
+                .collect(),
+        )
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        quota_rule(&app, &token, &stack.key_id, 1_000_000).await;
+        let expected_cost = 6 * PRICE_MICROS_PER_TOKEN;
+        let mut seen = HashSet::new();
+        for (index, (label, offset)) in [
+            ("equal to expiry", 0),
+            ("just over expiry", -1),
+            ("just under expiry", 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let before_burned = position_row(&td.pool, &stack.pool_id, &stack.depositor_id)
+                .await
+                .0;
+            let mut body = stream_chat_body(KNOWN_MODEL);
+            body["max_tokens"] = json!(2);
+            let response = app
+                .clone()
+                .oneshot(chat_req(&stack.key_raw, &body))
+                .await
+                .expect("expiry stream headers");
+            record_mismatch(
+                &mut failures,
+                &format!("{label} stream status"),
+                &json!(response.status().as_u16()),
+                &json!(200),
+            );
+            let leases = wait_lease_counts(&td.pool, &stack, (1, 1)).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} admitted leases"),
+                &json!([leases.0, leases.1]),
+                &json!([1, 1]),
+            );
+            let (_, reserved_before, _) =
+                position_row(&td.pool, &stack.pool_id, &stack.depositor_id).await;
+            if reserved_before <= 0 {
+                failures.push(format!("{label} held no reservation before the sweep"));
+            }
+            let (raw, held) = read_until(response, "[DONE]").await;
+            if !String::from_utf8_lossy(&raw).contains("alpha beta") {
+                failures.push(format!("{label} did not deliver the served content"));
+            }
+            let cutoff = db::now_ms();
+            set_lease_heartbeat(&td.pool, &stack, cutoff + offset).await;
+            sweep_expired_at(&td.pool, cutoff).await;
+            let expected_live = i64::from(offset > 0);
+            let leases = wait_lease_counts(&td.pool, &stack, (expected_live, expected_live)).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} sweep boundary"),
+                &json!([leases.0, leases.1]),
+                &json!([expected_live, expected_live]),
+            );
+            let (_, reserved, _) =
+                position_row(&td.pool, &stack.pool_id, &stack.depositor_id).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} reservation after sweep"),
+                &json!(reserved),
+                &json!(expected_live * reserved_before),
+            );
+            gates[index].notify_one();
+            axum::body::to_bytes(held, 1024)
+                .await
+                .expect("finish expiry stream");
+            let event = wait_new_event_opt(&app, &token, &stack, &seen, 100).await;
+            let Some(event) = event else {
+                failures.push(format!("{label} served request has no usage row"));
+                continue;
+            };
+            seen.insert(event["id"].as_str().expect("event id").to_string());
+            record_mismatch(
+                &mut failures,
+                &format!("{label} served row cost"),
+                &event["cost_micros"],
+                &json!(expected_cost),
+            );
+            let position = wait_position(&td.pool, &stack, before_burned + expected_cost, 0).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} served burn after lease expiry"),
+                &json!([position.0 - before_burned, position.1]),
+                &json!([expected_cost, 0]),
+            );
+            let leases = wait_lease_counts(&td.pool, &stack, (0, 0)).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} no reservation remains"),
+                &json!([leases.0, leases.1]),
+                &json!([0, 0]),
+            );
+            let (status, settlement) = settle(&app, &token, &stack.pool_id).await;
+            assert_eq!(status, StatusCode::OK, "{label} settle: {settlement}");
+            record_mismatch(
+                &mut failures,
+                &format!("{label} supplier payout"),
+                &settlement["distributable_micros"],
+                &json!(expected_cost),
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 50 R25 R27 RED: an error after content produces a failed but zero-cost row and releases all burn; the delivered prefix must be billed without later text, while a first-event error remains free and consumes no request limit.
+#[tokio::test]
+async fn content_delivered_before_an_error_event_is_billed_and_only_what_came_after_the_error_is_not()
+ {
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let error = b"data: {\"error\":{\"message\":\"overloaded\",\"type\":\"server_error\"}}\n\n"
+            .to_vec();
+        let middle = vec![
+            raw_content_chunk("alpha beta ").into_bytes(),
+            error.clone(),
+            raw_content_chunk("gamma delta").into_bytes(),
+            raw_usage_chunk(4, 2).into_bytes(),
+            b"data: [DONE]\n\n".to_vec(),
+        ];
+        let last = vec![raw_content_chunk("alpha beta").into_bytes(), error.clone()];
+        for (label, answer, caller_status, expected_cost) in [
+            ("error first", RawAnswer::sse(error.clone()), 502, 0),
+            (
+                "error in the middle",
+                RawAnswer::chunked_sse(middle),
+                200,
+                900,
+            ),
+            (
+                "error last without usage",
+                RawAnswer::chunked_sse(last),
+                200,
+                900,
+            ),
+        ] {
+            let mock = spawn_raw(vec![
+                answer,
+                RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 4, 2)),
+            ])
+            .await;
+            let app = test_app(td.pool.clone(), &mock).await;
+            let token = bootstrap_admin_and_login(&td.pool, &app).await;
+            let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+            request_limit(&app, &token, &stack.key_id, 1).await;
+            let (status, raw) = call_bytes(
+                &app,
+                chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)),
+            )
+            .await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} caller status"),
+                &json!(status.as_u16()),
+                &json!(caller_status),
+            );
+            if expected_cost > 0 && !String::from_utf8_lossy(&raw).contains("alpha beta") {
+                failures.push(format!("{label} did not deliver the billable prefix"));
+            }
+            if label == "error in the middle"
+                && !String::from_utf8_lossy(&raw).contains("gamma delta")
+            {
+                failures.push("the middle-error leg did not deliver its suffix".to_string());
+            }
+            let event = wait_new_event_opt(&app, &token, &stack, &HashSet::new(), 100).await;
+            if expected_cost > 0 && event.is_none() {
+                failures.push(format!("{label} has no usage row for delivered content"));
+            }
+            if let Some(event) = event {
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} failed row status"),
+                    &event["status"],
+                    &json!("502"),
+                );
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} failed row flags"),
+                    &event["recount_flags"],
+                    &json!([]),
+                );
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} cost"),
+                    &event["cost_micros"],
+                    &json!(expected_cost),
+                );
+                if expected_cost > 0 {
+                    for (field, expected) in [
+                        ("gateway_completion_tokens", 2),
+                        ("prompt_tokens", 4),
+                        ("completion_tokens", 2),
+                    ] {
+                        record_mismatch(
+                            &mut failures,
+                            &format!("{label} {field} excludes the suffix"),
+                            &event[field],
+                            &json!(expected),
+                        );
+                    }
+                }
+            }
+            let position = wait_position(&td.pool, &stack, expected_cost, 0).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} bucket"),
+                &json!([position.0, position.1]),
+                &json!([expected_cost, 0]),
+            );
+            let leases = wait_lease_counts(&td.pool, &stack, (0, 0)).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} leases"),
+                &json!([leases.0, leases.1]),
+                &json!([0, 0]),
+            );
+            let (status, settlement) = settle(&app, &token, &stack.pool_id).await;
+            assert_eq!(status, StatusCode::OK, "{label} settle: {settlement}");
+            record_mismatch(
+                &mut failures,
+                &format!("{label} payout"),
+                &settlement["distributable_micros"],
+                &json!(expected_cost),
+            );
+            let (status, next) =
+                call(&app, chat_req(&stack.key_raw, &chat_body(KNOWN_MODEL))).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} consumes no request limit"),
+                &json!(status.as_u16()),
+                &json!(200),
+            );
+            if status != StatusCode::OK {
+                failures.push(format!("{label} consumed the request limit: {next}"));
+            }
+        }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
