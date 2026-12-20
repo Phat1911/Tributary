@@ -1165,9 +1165,9 @@ async fn poc_a053_leg2_zero_usage_upstream_serves_free_forever() {
 // A-054 — attempted-clean probes (these assert HONEST behavior)
 // ---------------------------------------------------------------------------
 
-/// A-054a: the fee band (rule 8) holds at its edges — 499 and 1001 are
-/// refused, 500 and 1000 are accepted — and the window validation
-/// refuses empty/reversed windows. Clean.
+/// A-054a: the fee band (rule 8) holds at its edges — 399 and 1001 are
+/// refused, 400 and 1000 are accepted — and the window validation
+/// refuses empty/reversed windows. Expected boundary per founder's D53. Clean.
 #[tokio::test]
 async fn clean_fee_band_edges_and_window_validation_hold() {
     for td in test_dbs().await {
@@ -1179,14 +1179,14 @@ async fn clean_fee_band_edges_and_window_validation_hold() {
         let pool = root_pool(&app, &token, &org, &["m-test"]).await;
 
         let now = db::now_ms();
-        for fee in [499i64, 1001] {
+        for fee in [399i64, 1001] {
             let (status, body) = settle(&app, &token, &pool, 0, now + 60_000, fee).await;
             assert!(
                 status.is_client_error(),
                 "[{td_name}] fee {fee} outside the 5–10% band must 4xx: {status} {body}"
             );
         }
-        for fee in [500i64, 1000] {
+        for fee in [400i64, 1000] {
             let (status, body) = settle(&app, &token, &pool, 0, now + 60_000, fee).await;
             assert_eq!(
                 status,

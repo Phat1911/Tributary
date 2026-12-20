@@ -119,7 +119,7 @@ pub struct BucketPositionResponse {
 pub struct SettleRequest {
     pub from_ms: i64,
     pub to_ms: i64,
-    /// Operator fee in basis points — rule 8's 5–10% band is enforced
+    /// Operator fee in basis points — rule 8's 4–10% band is enforced
     /// here (the pure split stays total; the SURFACE carries doctrine).
     pub fee_bps: i64,
 }
@@ -437,11 +437,11 @@ pub async fn settle_pool(
             "from_ms must be strictly before to_ms".into(),
         ));
     }
-    // Rule 8: the operator fee lives in the 5–10% band (target 8%, D21).
+    // Rule 8: the operator fee lives in the 4–10% band (target 4%, D53).
     // Changing the band is a user-approved D-log matter, not a payload.
-    if !(500..=1000).contains(&body.fee_bps) {
+    if !(400..=1000).contains(&body.fee_bps) {
         return Err(ControlError::BadRequest(
-            "fee_bps must stay inside the 5-10% band (500..=1000) — rule 8".into(),
+            "fee_bps must stay inside the 4-10% band (400..=1000) — rule 8".into(),
         ));
     }
 

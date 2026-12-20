@@ -51,7 +51,7 @@ commit it or `git add -f` it; it is excluded in `.gitignore` by design).
 
 **Economic**
 7. Prepaid renter balances are LIABILITIES, never revenue. Nightly solvency check: `cash:escrow ≥ Σ payable + Σ prepaid` — a violation is a High finding (§11).
-8. Operator fee stays within the 5–10% band (target 8%, D21). Changing it requires explicit user approval + a D-log entry.
+8. Operator fee stays within the 4–10% band (target 4%, D53). Changing it requires explicit user approval + a D-log entry.
 9. No token sale/ICO — shares are ledger claims only (§4.4).
 10. Chain-optional UX: org members never *need* a wallet; chain settlement is back-end only for them (§4.5). **Prepayment is wallet-only (SPEC D50, 2026-12-10): no renter money ever passes through the operator.** A renter prepays by calling `prepay_renter` from their own wallet, co-signed by the backend key for that renter only; the balance becomes spendable only when the on-chain record exists; refunds leave only via `refund_renter`. The custodial step of D44 is retired; the backend must never sign a prepayment whose paying key is not the renter's own (M10's door). Cite D50 when describing the renter side.
 

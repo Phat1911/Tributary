@@ -1,7 +1,7 @@
 // Settlement screen (M9 depositor mode, SPEC D43) — a root pool's books
 // and the run that pays its depositors. One page, one story: pick a
 // root pool → read every depositor × bucket position → settle the last
-// hour at the 8% operator fee → read the payouts, fee and remainder it
+// hour at the 4% operator fee → read the payouts, fee and remainder it
 // produced. Deposits stay an API call for now (no form here, by scope).
 "use client";
 
@@ -50,11 +50,11 @@ import {
 } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
 
-/** The operator fee, in basis points: 8% is rule 8's target (D21) and
- *  the server enforces the 5–10% band. A constant, not a form field, on
+/** The operator fee, in basis points: 4% is rule 8's target (D53) and
+ *  the server enforces the 4–10% band. A constant, not a form field, on
  *  purpose — changing the fee needs explicit user approval and a D-log
  *  entry (rule 8), never a knob on a screen. */
-const FEE_BPS = 800;
+const FEE_BPS = 400;
 const FEE_PERCENT = FEE_BPS / 100;
 
 /** "Last hour", in epoch milliseconds. */

@@ -305,7 +305,7 @@ export interface BucketPosition {
 export interface SettleRequest {
   from_ms: number;
   to_ms: number;
-  /** Basis points. The server enforces rule 8's 5–10% band. */
+  /** Basis points. The server enforces rule 8's 4–10% band. */
   fee_bps: number;
 }
 
