@@ -57,17 +57,17 @@
   <main class="faq-page proof-page">
     <h1>The receipts</h1>
     <p class="intro">
-      Every step of the trade in the pitch, as it ran on Solana's devnet on 28 November 2026, in three drills. Each entry links to the transaction; every number was read back from the chain.
+      Every step of the trade in the pitch, as it ran on Solana's devnet on 28 November 2026: one run for the money, one drill for the dispute. Each entry links to the transaction; every number was read back from the chain.
     </p>
 
     <!-- Six receipts, in the order of the trade. Each transaction URL is the one on the deck's
          proof slide; where the deck links Solscan, the Explorer twin is the one in docs/devnet-m11.md. -->
     <section class="receipts">
       <article class="receipt">
-        <p class="eyebrow">1 · Prepay · Drill B</p>
-        <h2>The team's money enters the escrow.</h2>
+        <p class="eyebrow">1 · Prepay · Drill A</p>
+        <h2>The team's money enters the escrow: the same 0.20 USDC that step 3 pays out of.</h2>
         <p><strong>0.20 USDC</strong> · <code>prepay_renter</code> · slot 527099584</p>
-        <p><a class="cta" href="https://explorer.solana.com/tx/2AVtEgsDuJ4HZLQq5Y3Y2hf3RZfrp9USRU4Lcy8na7cw8xYnKXPxJQjJmbEqyMK3FmAabYaMaBR2g2ZV1auQPj7g?cluster=devnet" target="_blank" rel="noopener">Explorer</a></p>
+        <p><a class="cta" href="https://solscan.io/tx/5jU52D22NyRXuUKRpsyM5rG8X5mMThFjq4v3txdqAK3iKoenkDMYafqLF9ayyeDHA686EiVkctDWWTQ8h9CYCQ6g?cluster=devnet" target="_blank" rel="noopener">Explorer</a></p>
       </article>
 
       <article class="receipt">
@@ -79,7 +79,7 @@
 
       <article class="receipt">
         <p class="eyebrow">3 · Payout · Drill A</p>
-        <h2>The lab is paid from the escrow by rule.</h2>
+        <h2>The lab is paid from the escrow by rule, leaving 0.050960 USDC in it.</h2>
         <p><strong>0.149040 USDC</strong> · <code>claim</code> · slot 527077652</p>
         <p><a class="cta" href="https://explorer.solana.com/tx/278rWKHN8aSEr26Fmbwe9H4CRBXWeU3e6iWjBGVZNj3fuzseHiNiuCtANDowtyvmg1CkkwbskBRoZGNCRuywMpJR?cluster=devnet" target="_blank" rel="noopener">Explorer</a> <a class="cta" href="https://solscan.io/tx/278rWKHN8aSEr26Fmbwe9H4CRBXWeU3e6iWjBGVZNj3fuzseHiNiuCtANDowtyvmg1CkkwbskBRoZGNCRuywMpJR?cluster=devnet" target="_blank" rel="noopener">Solscan</a></p>
       </article>
@@ -106,11 +106,11 @@
       </article>
     </section>
 
-    <p>One run with the same money, from prepayment to refund, is the next drill.</p>
+    <p>Steps 1 to 3 are one run with the same money. One run from prepayment to dispute and refund, on the same root, is the next drill.</p>
 
     <!-- ================= closing: the slide's small print, and the way back ================= -->
     <section class="next">
-      <p>Three drills, each with its own money: 0.20 USDC in (drill B), 0.149 USDC paid out (drill A), and the slash (drill C). Every key in these drills is the founder's. Four audit rounds by independent AI auditors; every problem they found is a test. Next change: two of three signers outside the founder.</p>
+      <p>One run for steps 1 to 3, with the same money: 0.20 USDC in, 0.149 USDC paid out, 0.051 USDC left in the escrow. The dispute on its own root of the same pool (drill C). Every key in these drills is the founder's. Four audit rounds by independent AI auditors; every problem they found is a test. Next change: two of three signers outside the founder.</p>
       <p><a class="cta" href="../slides-sctv/">Back to the deck</a></p>
     </section>
   </main>
