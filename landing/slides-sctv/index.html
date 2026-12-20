@@ -26,6 +26,12 @@
   .no{color:#64748b}
   .small h2{font-size:clamp(34px,5vw,70px)}
   .tiny{position:fixed;bottom:3vh;left:0;right:0;text-align:center;color:#475569;font-size:14px}
+  .rcpt{display:inline-block;padding:.35rem .8rem;border:1px solid #14b8a6;border-radius:999px;background:transparent;color:#14b8a6;font-size:.85em;text-decoration:none}
+  .rcpt:hover{background:rgba(20,184,166,.15)}
+  .proof-row{display:flex;align-items:center;justify-content:center;gap:1.5vw}
+  .proof-row table{flex:none}
+  .proof-qr{flex:none;display:flex;flex-direction:column;align-items:center;gap:.6vh;color:#64748b;font-size:clamp(14px,1.1vw,18px);text-decoration:none}
+  .proof-qr img{width:180px;height:180px;border-radius:14px;background:#fff}
 </style>
 </head>
 <body>
@@ -65,12 +71,15 @@
 <div class="slide">
   <div class="kicker">Proof</div>
   <h2>The trade of slide one,<br><span class="accent">step by step</span>.</h2>
+  <div class="proof-row">
   <table>
-    <tr><td>1</td><td class="trib">PREPAY</td><td>The team's money enters the escrow.</td><td><a class="accent" href="https://explorer.solana.com/tx/2AVtEgsDuJ4HZLQq5Y3Y2hf3RZfrp9USRU4Lcy8na7cw8xYnKXPxJQjJmbEqyMK3FmAabYaMaBR2g2ZV1auQPj7g?cluster=devnet" target="_blank" rel="noopener">2AVtEgsD…</a></td></tr>
-    <tr><td>2</td><td class="trib">COUNT</td><td>The gateway counts the requests; one sealed summary is posted.</td><td><a class="accent" href="https://solscan.io/tx/rCCt6PWnthZxrkkHo9DgmvTishS9QfgWEa7Va6enug39wowTpwVNwXnuPoViy1qNS6e8qSneaywfNqjkfmf3TKR?cluster=devnet" target="_blank" rel="noopener">rCCt6PWn…</a></td></tr>
-    <tr><td>3</td><td class="trib">PAYOUT</td><td>The lab is paid from the escrow by rule.</td><td><a class="accent" href="https://solscan.io/tx/278rWKHN8aSEr26Fmbwe9H4CRBXWeU3e6iWjBGVZNj3fuzseHiNiuCtANDowtyvmg1CkkwbskBRoZGNCRuywMpJR?cluster=devnet" target="_blank" rel="noopener">278rWKHN…</a></td></tr>
-    <tr><td>4</td><td class="trib">DISPUTE</td><td>A false payout is challenged, ruled, slashed.</td><td><a class="accent" href="https://explorer.solana.com/tx/5nkt9mFfe7WfvN9uvD3YdpfdoZKHi9ZHNE4pp9HUUCv8h38Z1vpESqtfD2oQZnqqW7jTSbpFC36o7NHHPDdLQgFM?cluster=devnet" target="_blank" rel="noopener">challenge</a> · <a class="accent" href="https://explorer.solana.com/tx/5EJEwAd8TF3j8yDBZfwW2CbmpXpUhhWpMP3JcquYP6DEk9cFhajWD8akiaEtuNKC7rLu5GLyQfGNBzKyh5Dpkkg3?cluster=devnet" target="_blank" rel="noopener">ruling</a> · <a class="accent" href="https://explorer.solana.com/tx/3CzUi4dssADKACmsnk3t8uyXQZ9qgSoqubrJyw64dRbhH3whSCbauFH4p26gR2RuhKLxYqAh5WD2QXXBp2JTdhkG?cluster=devnet" target="_blank" rel="noopener">slash</a></td></tr>
+    <tr><td>1</td><td class="trib">PREPAY</td><td>The team's money enters the escrow.</td><td><a class="rcpt" href="https://explorer.solana.com/tx/2AVtEgsDuJ4HZLQq5Y3Y2hf3RZfrp9USRU4Lcy8na7cw8xYnKXPxJQjJmbEqyMK3FmAabYaMaBR2g2ZV1auQPj7g?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
+    <tr><td>2</td><td class="trib">COUNT</td><td>The gateway counts the requests; one sealed summary is posted.</td><td><a class="rcpt" href="https://solscan.io/tx/rCCt6PWnthZxrkkHo9DgmvTishS9QfgWEa7Va6enug39wowTpwVNwXnuPoViy1qNS6e8qSneaywfNqjkfmf3TKR?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
+    <tr><td>3</td><td class="trib">PAYOUT</td><td>The lab is paid from the escrow by rule.</td><td><a class="rcpt" href="https://solscan.io/tx/278rWKHN8aSEr26Fmbwe9H4CRBXWeU3e6iWjBGVZNj3fuzseHiNiuCtANDowtyvmg1CkkwbskBRoZGNCRuywMpJR?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
+    <tr><td>4</td><td class="trib">DISPUTE</td><td>A false payout is challenged, ruled, slashed.</td><td><a class="rcpt" href="https://explorer.solana.com/tx/5nkt9mFfe7WfvN9uvD3YdpfdoZKHi9ZHNE4pp9HUUCv8h38Z1vpESqtfD2oQZnqqW7jTSbpFC36o7NHHPDdLQgFM?cluster=devnet" target="_blank" rel="noopener">challenge</a> · <a class="rcpt" href="https://explorer.solana.com/tx/5EJEwAd8TF3j8yDBZfwW2CbmpXpUhhWpMP3JcquYP6DEk9cFhajWD8akiaEtuNKC7rLu5GLyQfGNBzKyh5Dpkkg3?cluster=devnet" target="_blank" rel="noopener">ruling</a> · <a class="rcpt" href="https://explorer.solana.com/tx/3CzUi4dssADKACmsnk3t8uyXQZ9qgSoqubrJyw64dRbhH3whSCbauFH4p26gR2RuhKLxYqAh5WD2QXXBp2JTdhkG?cluster=devnet" target="_blank" rel="noopener">slash</a></td></tr>
   </table>
+  <a class="proof-qr" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">Scan for all six receipts</a>
+  </div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Devnet, 28 November 2026, in three drills: 0.20 USDC in, 0.149 USDC paid out, and the slash, each in its own drill. Every key is the founder's. Four audit rounds by independent AI auditors; every problem they found is a test. Next change: two of three signers outside the founder.</div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Pitch video · <a style="color:#64748b" href="https://youtu.be/kILn3WWyJtI" target="_blank" rel="noopener">youtu.be/kILn3WWyJtI</a> · Full demo · <a style="color:#64748b" href="https://youtu.be/PArKVs8KR2Y" target="_blank" rel="noopener">youtu.be/PArKVs8KR2Y</a></div>
 </div>
