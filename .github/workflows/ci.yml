@@ -36,9 +36,7 @@ on:
     # m16/fix-3c: M16-D3c, so the pushed fix head has a CI verdict.
     # m16/audit-3: M16-C7 (2026-12-14), re-audit after the three fix rounds —
     # so its pushed head gets a CI verdict (workflow step 8); drop when closed.
-    # fee/4-percent: D53 fee chore (2026-12-20), so the pushed head gets a
     # CI verdict before handoff (workflow step 8); drop it when it merges.
-    branches: [main, fee/4-percent]
   pull_request:
 
 env:
