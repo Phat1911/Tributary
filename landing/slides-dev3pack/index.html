@@ -73,33 +73,23 @@
 
 <div class="slide">
   <div class="kicker">Proof · market</div>
-  <h2 style="font-size:clamp(28px,3.2vw,48px)">Antseed is sound. <span class="accent">Tributary differs on one thing: reachability.</span></h2>
+  <h2 style="font-size:clamp(28px,3.2vw,48px)">Who leaves Antseed for Tributary, <span class="accent">and why</span>.</h2>
+  <div class="sub" style="font-size:clamp(18px,1.6vw,30px)">Antseed's users: 367 providers by its own counter; its page asks each for a public address and a node; its buyers pay by card or USDC on Base.</div>
   <div class="proof-row">
-  <table style="font-size:clamp(14px,min(1.3vw,2.35vh),22px)">
-    <tr><th></th><th>Antseed</th><th class="trib">Tributary</th></tr>
-    <tr><td>Reachability</td><td>"<a style="color:inherit" href="https://github.com/AntSeed/antseed/issues/1975" target="_blank" rel="noopener">The DHT records the IP your announces come from, not seller.publicAddress</a>" · "<a style="color:inherit" href="https://github.com/AntSeed/antseed/issues/1975" target="_blank" rel="noopener">it was listed at an IP on a different network … and that address doesn't answer</a>"</td><td>"<a style="color:inherit" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">Custom (OpenAI-compatible — anything else, including self-hosted)</a>"<br>The gateway dials the seller's address: no exposed ports, one outbound tunnel.</td></tr>
-    <tr><td>Who counts</td><td>"<a style="color:inherit" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">The buyer … recomputes the cost from the seller's published prices. It signs only when the seller's claim is within its tolerance</a>"</td><td>"<a style="color:inherit" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">anyone can challenge the root within 100 slots</a>" · "<a style="color:inherit" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">a false root's bond has been slashed</a>"</td></tr>
-    <tr><td>Settlement shape</td><td>"<a style="color:inherit" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">the buyer opens a payment channel … then signs a running total after each request</a>"</td><td>"<a style="color:inherit" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">earnings become one Merkle root</a>"</td></tr>
-    <tr><td>Chain and token</td><td>"<a style="color:inherit" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">the Antseed Deposits contract on Base</a>"</td><td>Solana · no token</td></tr>
+  <table style="font-size:clamp(14px,min(1.2vw,2.1vh),20px);flex:1">
+    <tr><td>The seller with no public IP of its own, whom the network lists at an address that does not answer.</td><td style="width:1%"><a style="color:inherit;white-space:nowrap" href="https://github.com/AntSeed/antseed/issues/1975" target="_blank" rel="noopener">Antseed #1975, 4 Dec 2026, open</a><br><span style="color:#64748b;font-size:.8em">one real case; the switch itself unconfirmed</span></td></tr>
+    <tr><td>The seller who will not do what its page asks: a public address or forwarded ports, UDP 6881 and TCP 6882; ETH for gas; Node.js 20.</td><td><a style="color:inherit;white-space:nowrap" href="https://antseed.com/docs/provide/" target="_blank" rel="noopener">Antseed, become a provider</a><br><span style="color:#64748b;font-size:.8em">in theory; no such seller has spoken</span></td></tr>
+    <tr><td>The buyer or seller whose money is on Solana: Antseed's chains are Base mainnet and its testnet.<br>Solana asks for "a shared gateway to AI models where providers can join without a central listing process"</td><td><a style="color:inherit;white-space:nowrap" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">Antseed, payments</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/solana-foundation/solana-com/blob/main/apps/web/public/request-for-startups.md" target="_blank" rel="noopener">Request for Startups, request 2</a><br><span style="color:#64748b;font-size:.8em">in theory; a sponsor's wish, not a buyer's order</span></td></tr>
   </table>
-  <a class="proof-qr" style="max-width:230px" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">It runs on Solana's test network; every key is the founder's. Receipts</a>
+  <a class="proof-qr" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">The receipts</a>
   </div>
-  <div class="proof-row">
-  <div style="display:flex;flex-direction:column;gap:2.4vh">
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">4 Dec 2026, <a style="color:#64748b" href="https://github.com/AntSeed/antseed/issues/1975" target="_blank" rel="noopener">Antseed #1975</a>, open: a seller with no public IP of its own, listed at an address that does not answer.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">3 Nov 2026, <a style="color:#64748b" href="https://github.com/AntSeed/antseed/issues/1425" target="_blank" rel="noopener">Antseed #1425</a>, closed: a seller overbilling by up to 235%, caught by a buyer node.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">A single trial trade is lighter on Tributary: true for the one-off trial buyer only. Antseed's channel fee is paid once per buyer-seller pair and amortises; its buyer pays by card; ours needs a wallet and SOL.</div>
-  </div>
-  <div style="display:flex;flex-direction:column;gap:2.4vh">
-  <div class="sub">Would you switch? Asked 0 · Yes 0</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Today the founder adds a seller by hand. A seller with no public address uses one outbound tunnel; a built-in connector is designed, not built. Before any outside prepayment: two of three signers outside the founder. Antseed is ahead on fee, cards and mainnet.</div>
-  </div>
-  </div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)"><b>Better where it counts, in theory: reachability.</b><br>Ours: the gateway dials the seller, through one outbound tunnel.<br>Theirs: "Carrier-grade NAT (CGNAT) usually prevents port forwarding entirely; request a public IP from the ISP or use a VPS pattern instead" (<a class="accent" href="https://antseed.com/docs/transport/" target="_blank" rel="noopener">Antseed, transport</a>).<br>Ahead on Antseed's side: cards, mainnet, built verification. Fee: 4% on both.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">No user has confirmed a switch. Asked 0 · Yes 0. Test network only; no real money has moved; every key is the founder's. Receipts: the questions slide.<br>Before any outside prepayment: two of three signers outside the founder.<br>Five interviews with users of Antseed and OpenRouter; if three of five say that nobody ever asked for this, the thesis ends, with every answer published.</div>
 </div>
 
 <div class="slide">
   <div class="kicker">Opportunity</div>
-  <h2 style="font-size:clamp(28px,3.2vw,48px)">The opportunity is the size of the <span class="accent">yes</span>.</h2>
+  <h2 style="font-size:clamp(28px,3.2vw,48px)">The opportunity is the size of the <span class="accent">switch</span>.</h2>
   <div class="proof-row">
   <div style="display:flex;flex-direction:column;gap:2.4vh">
   <div class="sub">1 hour a day: $105 a month, $4 to Tributary<br>a tenth of the month: $253, $10<br>100 sellers: $1,000 a month</div>
@@ -139,7 +129,7 @@
     <tr><td>1</td><td class="trib">PREPAY</td><td>The team's money enters the escrow (mine today).</td><td><a class="rcpt" href="https://solscan.io/tx/5jU52D22NyRXuUKRpsyM5rG8X5mMThFjq4v3txdqAK3iKoenkDMYafqLF9ayyeDHA686EiVkctDWWTQ8h9CYCQ6g?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
     <tr><td>2</td><td class="trib">COUNT</td><td>The gateway counts the requests; one sealed summary is posted.</td><td><a class="rcpt" href="https://solscan.io/tx/rCCt6PWnthZxrkkHo9DgmvTishS9QfgWEa7Va6enug39wowTpwVNwXnuPoViy1qNS6e8qSneaywfNqjkfmf3TKR?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
     <tr><td>3</td><td class="trib">PAYOUT</td><td>The lab is paid from the escrow by rule (me today).</td><td><a class="rcpt" href="https://solscan.io/tx/278rWKHN8aSEr26Fmbwe9H4CRBXWeU3e6iWjBGVZNj3fuzseHiNiuCtANDowtyvmg1CkkwbskBRoZGNCRuywMpJR?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
-    <tr><td>4</td><td class="trib">DISPUTE</td><td>A false payout is challenged, ruled false, and the seller's deposit is taken.</td><td><a class="rcpt" href="https://explorer.solana.com/tx/5nkt9mFfe7WfvN9uvD3YdpfdoZKHi9ZHNE4pp9HUUCv8h38Z1vpESqtfD2oQZnqqW7jTSbpFC36o7NHHPDdLQgFM?cluster=devnet" target="_blank" rel="noopener">challenge</a> · <a class="rcpt" href="https://explorer.solana.com/tx/5EJEwAd8TF3j8yDBZfwW2CbmpXpUhhWpMP3JcquYP6DEk9cFhajWD8akiaEtuNKC7rLu5GLyQfGNBzKyh5Dpkkg3?cluster=devnet" target="_blank" rel="noopener">ruling</a> · <a class="rcpt" href="https://explorer.solana.com/tx/3CzUi4dssADKACmsnk3t8uyXQZ9qgSoqubrJyw64dRbhH3whSCbauFH4p26gR2RuhKLxYqAh5WD2QXXBp2JTdhkG?cluster=devnet" target="_blank" rel="noopener">slash</a></td></tr>
+    <tr><td>4</td><td class="trib">DISPUTE</td><td>A false payout is challenged, ruled false, and the operator's deposit is taken.</td><td><a class="rcpt" href="https://explorer.solana.com/tx/5nkt9mFfe7WfvN9uvD3YdpfdoZKHi9ZHNE4pp9HUUCv8h38Z1vpESqtfD2oQZnqqW7jTSbpFC36o7NHHPDdLQgFM?cluster=devnet" target="_blank" rel="noopener">challenge</a> · <a class="rcpt" href="https://explorer.solana.com/tx/5EJEwAd8TF3j8yDBZfwW2CbmpXpUhhWpMP3JcquYP6DEk9cFhajWD8akiaEtuNKC7rLu5GLyQfGNBzKyh5Dpkkg3?cluster=devnet" target="_blank" rel="noopener">ruling</a> · <a class="rcpt" href="https://explorer.solana.com/tx/3CzUi4dssADKACmsnk3t8uyXQZ9qgSoqubrJyw64dRbhH3whSCbauFH4p26gR2RuhKLxYqAh5WD2QXXBp2JTdhkG?cluster=devnet" target="_blank" rel="noopener">slash</a></td></tr>
   </table>
   <a class="proof-qr" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">Scan for all six receipts</a>
   </div>
