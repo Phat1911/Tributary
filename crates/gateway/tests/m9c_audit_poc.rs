@@ -1183,7 +1183,7 @@ async fn clean_fee_band_edges_and_window_validation_hold() {
             let (status, body) = settle(&app, &token, &pool, 0, now + 60_000, fee).await;
             assert!(
                 status.is_client_error(),
-                "[{td_name}] fee {fee} outside the 5–10% band must 4xx: {status} {body}"
+                "[{td_name}] fee {fee} outside the 4–10% band must 4xx: {status} {body}"
             );
         }
         for fee in [400i64, 1000] {
