@@ -74,17 +74,17 @@
 
 <div class="slide">
   <div class="kicker">Proof · market</div>
-  <h2 style="font-size:clamp(28px,3.2vw,48px)">Antseed's own tracker holds <span class="accent">the buyer I serve</span>.</h2>
+  <h2 style="font-size:clamp(28px,3.2vw,48px)">Antseed's own tracker records <span class="accent">a buyer I can serve</span>.</h2>
   <div class="sub" style="font-size:clamp(18px,1.6vw,30px)">Antseed's users: 367 providers by its own counter; its buyers run its software and pay on Base.</div>
   <div class="proof-row">
   <table style="font-size:clamp(14px,min(1.2vw,1.9vh),20px);flex:1">
-    <tr><td>The buyer behind a restricted network.<br>Theirs: "Default ICE config is STUN-only — new users behind symmetric NAT / CGNAT / corp firewall cannot connect to any peer", open since 24 April 2026; "Still current on main" and "No default TURN server run by Antseed" on 16 November Ours: a member "calls the gateway with their own pool key, using the OpenAI-compatible API": plain web traffic to one gateway, a key, and a wallet to prepay from.</td><td><a style="color:inherit;white-space:nowrap" href="https://github.com/AntSeed/antseed/issues/355" target="_blank" rel="noopener">Antseed #355</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a><br><span style="color:#64748b;font-size:.8em">a dated, open record; the switch unconfirmed</span></td></tr>
+    <tr><td>The buyer behind a restricted network.<br>Theirs: "Default ICE config is STUN-only — new users behind symmetric NAT / CGNAT / corp firewall cannot connect to any peer", open since 24 April 2026; "Still current on main" and "No default TURN server run by Antseed" on 16 November Ours: a member "calls the gateway with their own pool key, using the OpenAI-compatible API": plain web traffic to one gateway, a key, and a wallet to prepay from.</td><td><a style="color:inherit;white-space:nowrap" href="https://github.com/AntSeed/antseed/issues/355" target="_blank" rel="noopener">Antseed #355</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a><br><span style="color:#64748b;font-size:.8em">a report by their own team on a new user; open since 24 April; the switch unconfirmed</span></td></tr>
     <tr><td>The seller who wants less to run.<br>Theirs: "Node.js 20 or newer" · "A little ETH on Base for the gas your seller spends" · their seller software Ours: "Custom (OpenAI-compatible — anything else, including self-hosted)"; any tunnel.</td><td style="width:1%"><a style="color:inherit;white-space:nowrap" href="https://antseed.com/docs/provide/" target="_blank" rel="noopener">become a provider</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">onboarding, step 6</a><br><span style="color:#64748b;font-size:.8em">in theory; no such seller has spoken</span></td></tr>
     <tr><td>The author who cannot pass OpenRouter's door.<br>Theirs: "A work email on your company domain" · "Monthly invoicing to OpenRouter. Required" Ours: an endpoint and a wallet; paid by rule from the escrow.</td><td><a style="color:inherit;white-space:nowrap" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">OpenRouter, become a provider</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a><br><span style="color:#64748b;font-size:.8em">in theory; no such author has spoken</span></td></tr>
   </table>
   <a class="proof-qr" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">The receipts</a>
   </div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)"><b>Better where it counts: what each is spared.</b><br>Seller: a node, gas. Buyer: its own node and peer-to-peer ports. Not spared: a wallet, and paying in advance, where Antseed takes cards.<br>Said fairly: Antseed ships antseed tunnel start and antseed seller forward, "Public entry point for a seller without a reachable IP" (<a class="accent" href="https://antseed.com/docs/commands/" target="_blank" rel="noopener">commands</a>), and #936 was closed on 16 November 2026 as "Solved differently".<br>For the buyer, operators may add their own relay; by their own words "We ship no TURN relay anywhere in the default build".<br>Ahead on Antseed's side: cards, mainnet, built verification. Fee: 4% on both.</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)"><b>Better where it counts: what each is spared.</b><br>Seller: a node, and gas to pay. Buyer: its own node and peer-to-peer ports. Not spared: a wallet, and paying in advance, where Antseed takes cards.<br>Said fairly: Antseed ships antseed tunnel start and antseed seller forward, "Public entry point for a seller without a reachable IP" (<a class="accent" href="https://antseed.com/docs/commands/" target="_blank" rel="noopener">commands</a>), and #936 was closed on 16 November 2026 as "Solved differently".<br>For the buyer, operators may add their own relay; by their own words "We ship no TURN relay anywhere in the default build".<br>Ahead on Antseed's side: cards, mainnet, built verification. Fee: 4% on both.</div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">No user has confirmed a switch. Asked 0 · Yes 0. Test network only; no real money has moved; every key is the founder's. Receipts: the questions slide.<br>Before any outside prepayment: two of three signers outside the founder.<br>Five interviews with users of Antseed and OpenRouter; if three of five say that nobody ever asked for this, the thesis ends, with every answer published.</div>
 </div>
 
@@ -98,7 +98,7 @@
   </div>
   <div style="display:flex;flex-direction:column;gap:2.4vh">
   <div class="sub">0. Interviews with users of OpenRouter, Antseed and Replicate<br>1. Teams running the gateway<br>2. Requests through it<br>3. Teams paying in advance<br>4. Sellers listing</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Today: one team (ours). Zero outside. Zero sellers.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Today: one team (ours) and one seller (me). Zero outside.</div>
   </div>
   </div>
   <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">The pool: <a class="accent" href="https://zenodo.org/records/24570374" target="_blank" rel="noopener">950,468 derivative models on the Hub</a>. If one author in a thousand (a guess, untested) lists and sells a tenth of the month: about 950 sellers, about $9,600 a month to Tributary. One in a hundred: about $96,000.</div>
@@ -113,7 +113,7 @@
   <div class="sub">Hong Phat · second-year IT student, Da Nang · the team on slide one.<br>I felt the monthly cost of AI. OpenRouter solved the price, not paying a person for a model no company sells.</div>
   <p class="sub"><a class="accent" href="https://github.com/Phat1911">github.com/Phat1911</a></p>
   <h2 class="en">"I build, audit, repeat."</h2>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">600 commits in two months, alone · 4 audit rounds, each by an AI model that wrote none of the code</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">600 commits in two months, alone · 4 review rounds, each by an AI model that wrote none of the code</div>
 </div>
 
 <div class="slide">
@@ -139,7 +139,7 @@
   </table>
   <a class="proof-qr" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">Scan for all six receipts</a>
   </div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Devnet, 28 November 2026. Steps 1 to 3: one run, the same money, 0.051 left in the escrow. The dispute: its own root, the same pool. Every key is the founder's. A multisig: an account that needs two signatures. Four audit rounds, each by an AI model that wrote none of the code; every problem they found is a test. Next change: two of three signers outside the founder.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Devnet, 28 November 2026. Steps 1 to 3: one run, the same money, 0.051 left in the escrow. The dispute: its own root, the same pool. Every key is the founder's. A multisig: an account that needs two signatures. Four review rounds, each by an AI model that wrote none of the code; every problem they found is a test. Next change: two of three signers outside the founder.</div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Pitch video · <a style="color:#64748b" href="https://youtu.be/kILn3WWyJtI" target="_blank" rel="noopener">youtu.be/kILn3WWyJtI</a> · Full demo · <a style="color:#64748b" href="https://youtu.be/PArKVs8KR2Y" target="_blank" rel="noopener">youtu.be/PArKVs8KR2Y</a></div>
 </div>
 
