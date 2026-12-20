@@ -46,7 +46,7 @@ demo: run it locally with the Quickstart below.
   provider accounts or capacity it holds under an agreement. Each request's cost is metered to the micro-unit against the
   depositor whose credits burned, and posted to the books when the window
   is settled. A settle run pays each depositor what their credits earned,
-  minus an 8% operator fee, once per window. The roles, in the code's own
+  minus a 4% operator fee, once per window. The roles, in the code's own
   words: the supplier is the pool's depositor, the buyer its renter, and
   the operator whoever runs the gateway, which today is the supplier
   itself, so the supplier's own key posts the payout root; no buyer has
@@ -206,7 +206,7 @@ OpenAI-compatible API without a wallet.
    depositor whose credits burned.
 4. At **settle**, the consumed capacity is posted to the **double-entry
    ledger**, and the books say exactly what each depositor earned: the burn
-   minus an 8% operator fee. A window is settled once and cannot be paid
+   minus a 4% operator fee. A window is settled once and cannot be paid
    twice.
 5. Every admin action that changes state is written to the **append-only
    audit log**.
@@ -711,8 +711,8 @@ until the window passes.
 
 V1 is free forever, by strategy: adoption first, zero recurring cost. The
 first dollar Tributary plans to earn is an operator's settlement fee (a
-fixed 5–10% band) on marketplace volume, paid by operators, never by
-members. In V1 the operator is the team that runs the instance; the 8%
+fixed 4–10% band) on marketplace volume, paid by operators, never by
+members. In V1 the operator is the team that runs the instance; the 4%
 is a parameter of the settle run and today it moves no money, it only
 splits two ledger accounts. By policy, that marketplace opens only behind provider and
 reseller agreements for credit transfer; no such agreement exists today.

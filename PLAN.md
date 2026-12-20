@@ -88,6 +88,20 @@
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
 
+### 2026-12-20 — Fee at 4% (D53)
+
+**Scope and branch.** `fee/4-percent` was cut from `origin/main` `13f6ace` in a throwaway worktree (`target/wt-fee4`, removed at close); the main checkout was not touched. The founder's decision of 2026-12-20 is SPEC D53: "I agree to decrease it to <=4%; the revenue is not important with us in this period." Rule 8's band floor drops from 500 to 400 bps and the target and every default become 4% (400 bps). No dependency, lockfile, migration, `DIRECTOR.md`, `STRATEGY.md` or `landing/` file changed.
+
+**Why the ceiling stays at 10%.** Lowering the ceiling would mean rewriting the amounts in the frozen doctrine suites that are being modified on the unmerged M16 branches, so it stays at 1000 bps as a guardrail until those branches land and the suites can be rewritten. Every other suite passes `fee_bps: 800` explicitly or draws from 500..=1000 (a subset of the new band), so none needed a number changed and none was edited.
+
+**What changed.** `settle_pool` checks `400..=1000` and refuses with "4-10% band (400..=1000)" (`crates/gateway/src/m9_api.rs`; the comment cites rule 8 / D53). The dashboard's `FEE_BPS = 400` (`apps/dashboard/app/org/settlement/page.tsx`; the band figure in `lib/api.ts` follows). AGENTS.md rule 8 reads "4–10% band (target 4%, D53)". SPEC carries D53 after D52, with the Fees and Pricing lines updated. README's four present-tense fee statements (lines 49, 209, 714, 715) say 4% / 4–10%; its line count (811) and `## ` section count (14) are unchanged, and the walkthrough, screenshot caption and devnet record keep their 8% figures as records of past runs. One test edit, authorized by D53: the m9c clean probe A-054a's expected boundary in `crates/gateway/tests/m9c_audit_poc.rs` — out-of-band edges 399 and 1001, accepted 400 and 1000, one comment line citing D53; nothing else in that file and no other test changed. `fee/4-percent` is on CI's push trigger for its verdict (workflow step 8); drop it when the branch merges. Comment budget: 0 added comment lines in Rust/TS (9 changed comment lines carry the new figure or the D53 citation) against 5 changed code lines; `ci.yml` adds its usual 2-line branch note.
+
+**Verification.** All on SQLite and Postgres (a throwaway `postgres:16` container, removed at close) with the repo's own toolchain directories: `cargo fmt --all -- --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` and the geoip-feature clippy clean; `cargo test -p tributary-gateway --test m9c_audit_poc clean_fee_band_edges` green; the gateway suite as CI runs it green — lib + bins and the twelve integration binaries **137 passed / 0 failed / 30 ignored** (m16_doctrine 36/36) — and the m9c standing pins hold: exactly the 2 clean probes green (A-054a among them) and the 10 exploit pins red. Dashboard: `tsc --noEmit` and `eslint .` clean (the main checkout's `node_modules`, whose lockfile is byte-identical, was copied in; no registry access). No dashboard test, snapshot or E2E script asserts the fee number, so none changed.
+
+**Push state / CI.** `fee/4-percent` pushed to `origin`, not merged (the merge is the director's); `main` is untouched at `13f6ace`. The pushed head's SHA and its CI verdict are in the session report (workflow step 8).
+
+**Fast jump.** `crates/gateway/src/m9_api.rs` · `crates/gateway/tests/m9c_audit_poc.rs` · `apps/dashboard/app/org/settlement/page.tsx` · `apps/dashboard/lib/api.ts` · `AGENTS.md` · `SPEC.md` · `README.md` · `PLAN.md` · `.github/workflows/ci.yml`.
+
 ### 2026-12-14 — Session M16-D3c: the extractor and the verifier (doctrine-suite step 14, Session B)
 
 ### 2026-12-14 — M16 Session C7: RE-AUDIT AFTER THREE FIX ROUNDS (doctrine-suite mode, AGENTS.md workflow step 14, Session C)
