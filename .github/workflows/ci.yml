@@ -37,6 +37,7 @@ on:
     # m16/audit-3: M16-C7 (2026-12-14), re-audit after the three fix rounds —
     # so its pushed head gets a CI verdict (workflow step 8); drop when closed.
     # CI verdict before handoff (workflow step 8); drop it when it merges.
+    branches: [main]
   pull_request:
 
 env:
