@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- Tributary — the receipts behind the proof slide of the pitch decks.
+
+     A sibling of ../faq/index.html, same posture: plain HTML + the one
+     stylesheet, no build step, no external requests, no tracking, every
+     reference RELATIVE so the same file serves on Vercel and on GitHub
+     Pages. The QR code on the decks' proof slide leads here. The page
+     names one date, in its intro line, and promises nothing. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tributary — The receipts</title>
+  <meta name="description" content="Every step of the trade in the pitch, as it ran on Solana's devnet, in three drills. Each entry links to the transaction; every number was read back from the chain.">
+
+  <!-- Share-preview tags: the same shape as ../faq/index.html. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Tributary">
+  <meta property="og:title" content="Tributary — The receipts">
+  <meta property="og:description" content="Every step of the trade in the pitch, as it ran on Solana's devnet, in three drills. Each entry links to the transaction; every number was read back from the chain.">
+  <meta property="og:url" content="https://tributary-landing-woad.vercel.app/proof/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Tributary — The receipts">
+  <meta name="twitter:description" content="Every step of the trade in the pitch, as it ran on Solana's devnet, in three drills. Each entry links to the transaction; every number was read back from the chain.">
+
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+  <style>
+    /* The six receipts: the features' grid rhythm, each on a raised panel. */
+    .receipts { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); padding-bottom: 2rem; }
+    .receipt { background: var(--bg-raise); border: 1px solid var(--line); border-radius: .8rem; padding: 1.25rem 1.4rem; }
+    .receipt h2 { font-size: 1.15rem; line-height: 1.4; margin: 0 0 .5rem; }
+    .receipt .eyebrow { margin: 0 0 .5rem; }
+    .receipt p { margin: 0 0 .75rem; }
+    .receipt p:last-child { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; }
+    .receipt .cta { padding: .45rem 1rem; font-size: .95rem; }
+    .proof-page .next p { font-size: .9rem; max-width: 46rem; margin: 0 auto 1rem; }
+    .proof-page .next p:last-child { margin: 0; }
+  </style>
+</head>
+<body>
+  <!-- ================= header (the landing's, with this page marked current) ================= -->
+  <header class="site-header">
+    <a class="brand" href="../">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 3 C5 8, 12 8.5, 12 12"/><path d="M12 3 L12 12"/><path d="M19 3 C19 8, 12 8.5, 12 12"/><circle cx="12" cy="16.5" r="4.6"/><path d="M12 16.5 L12 16.5" stroke-width="3.6"/></g></svg>
+      Tributary
+    </a>
+    <nav>
+      <a href="./" aria-current="page">Receipts</a>
+      <a href="../faq/">FAQ</a>
+      <a href="https://github.com/Phat1911/Tributary">Code</a>
+      <a href="https://github.com/Phat1911/Tributary/blob/main/deploy/README.md">Deploy guide</a>
+      <a href="https://github.com/Phat1911/Tributary/blob/main/AUDIT.md">Audit</a>
+    </nav>
+  </header>
+
+  <main class="faq-page proof-page">
+    <h1>The receipts</h1>
+    <p class="intro">
+      Every step of the trade in the pitch, as it ran on Solana's devnet on 28 November 2026, in three drills. Each entry links to the transaction; every number was read back from the chain.
+    </p>
+
+    <!-- Six receipts, in the order of the trade. Each transaction URL is the one on the deck's
+         proof slide; where the deck links Solscan, the Explorer twin is the one in docs/devnet-m11.md. -->
+    <section class="receipts">
+      <article class="receipt">
+        <p class="eyebrow">1 · Prepay · Drill B</p>
+        <h2>The team's money enters the escrow.</h2>
+        <p><strong>0.20 USDC</strong> · <code>prepay_renter</code> · slot 527099584</p>
+        <p><a class="cta" href="https://explorer.solana.com/tx/2AVtEgsDuJ4HZLQq5Y3Y2hf3RZfrp9USRU4Lcy8na7cw8xYnKXPxJQjJmbEqyMK3FmAabYaMaBR2g2ZV1auQPj7g?cluster=devnet" target="_blank" rel="noopener">Explorer</a></p>
+      </article>
+
+      <article class="receipt">
+        <p class="eyebrow">2 · Count · Drill A</p>
+        <h2>The gateway counts the requests and one sealed summary is posted.</h2>
+        <p><code>post_root</code> · slot 527077535</p>
+        <p><a class="cta" href="https://explorer.solana.com/tx/rCCt6PWnthZxrkkHo9DgmvTishS9QfgWEa7Va6enug39wowTpwVNwXnuPoViy1qNS6e8qSneaywfNqjkfmf3TKR?cluster=devnet" target="_blank" rel="noopener">Explorer</a> <a class="cta" href="https://solscan.io/tx/rCCt6PWnthZxrkkHo9DgmvTishS9QfgWEa7Va6enug39wowTpwVNwXnuPoViy1qNS6e8qSneaywfNqjkfmf3TKR?cluster=devnet" target="_blank" rel="noopener">Solscan</a></p>
+      </article>
+
+      <article class="receipt">
+        <p class="eyebrow">3 · Payout · Drill A</p>
+        <h2>The lab is paid from the escrow by rule.</h2>
+        <p><strong>0.149040 USDC</strong> · <code>claim</code> · slot 527077652</p>
+        <p><a class="cta" href="https://explorer.solana.com/tx/278rWKHN8aSEr26Fmbwe9H4CRBXWeU3e6iWjBGVZNj3fuzseHiNiuCtANDowtyvmg1CkkwbskBRoZGNCRuywMpJR?cluster=devnet" target="_blank" rel="noopener">Explorer</a> <a class="cta" href="https://solscan.io/tx/278rWKHN8aSEr26Fmbwe9H4CRBXWeU3e6iWjBGVZNj3fuzseHiNiuCtANDowtyvmg1CkkwbskBRoZGNCRuywMpJR?cluster=devnet" target="_blank" rel="noopener">Solscan</a></p>
+      </article>
+
+      <article class="receipt">
+        <p class="eyebrow">4 · Challenge · Drill C</p>
+        <h2>A key with no role freezes the payout.</h2>
+        <p><code>challenge</code> · slot 527191536</p>
+        <p><a class="cta" href="https://explorer.solana.com/tx/5nkt9mFfe7WfvN9uvD3YdpfdoZKHi9ZHNE4pp9HUUCv8h38Z1vpESqtfD2oQZnqqW7jTSbpFC36o7NHHPDdLQgFM?cluster=devnet" target="_blank" rel="noopener">Explorer</a></p>
+      </article>
+
+      <article class="receipt">
+        <p class="eyebrow">5 · Ruling · Drill C</p>
+        <h2>The multisig rules the summary false.</h2>
+        <p><code>resolve_challenge</code> (<code>RootFalse</code>) · slot 527191692</p>
+        <p><a class="cta" href="https://explorer.solana.com/tx/5EJEwAd8TF3j8yDBZfwW2CbmpXpUhhWpMP3JcquYP6DEk9cFhajWD8akiaEtuNKC7rLu5GLyQfGNBzKyh5Dpkkg3?cluster=devnet" target="_blank" rel="noopener">Explorer</a></p>
+      </article>
+
+      <article class="receipt">
+        <p class="eyebrow">6 · Slash · Drill C</p>
+        <h2>The seller's deposit is taken.</h2>
+        <p><code>slash_bond</code> · slot 527191774</p>
+        <p><a class="cta" href="https://explorer.solana.com/tx/3CzUi4dssADKACmsnk3t8uyXQZ9qgSoqubrJyw64dRbhH3whSCbauFH4p26gR2RuhKLxYqAh5WD2QXXBp2JTdhkG?cluster=devnet" target="_blank" rel="noopener">Explorer</a></p>
+      </article>
+    </section>
+
+    <!-- ================= closing: the slide's small print, and the way back ================= -->
+    <section class="next">
+      <p>Three drills, each with its own money: 0.20 USDC in (drill B), 0.149 USDC paid out (drill A), and the slash (drill C). Every key in these drills is the founder's. Four audit rounds by independent AI auditors; every problem they found is a test. Next change: two of three signers outside the founder.</p>
+      <p><a class="cta" href="../slides-sctv/">Back to the deck</a></p>
+    </section>
+  </main>
+
+  <!-- ================= footer (the landing's) ================= -->
+  <footer class="site-footer">
+    <p>
+      <a href="https://github.com/Phat1911/Tributary">Code</a> ·
+      <a href="https://github.com/Phat1911/Tributary/blob/main/deploy/README.md">Deploy guide</a> ·
+      <a href="https://github.com/Phat1911/Tributary/blob/main/SPEC.md">SPEC</a> ·
+      <a href="https://github.com/Phat1911/Tributary/blob/main/AUDIT.md">Audit</a> ·
+      <a href="https://github.com/Phat1911/Tributary/blob/main/LICENSE">FSL-1.1-ALv2</a>
+    </p>
+    <p>Free to self-host — all of it. No analytics, no tracking, no cookies on this page.</p>
+  </footer>
+</body>
+</html>
