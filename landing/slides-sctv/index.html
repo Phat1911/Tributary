@@ -109,7 +109,7 @@
 <div class="slide">
   <div class="kicker">How it works</div>
   <h2 style="font-size:clamp(28px,3.2vw,48px);margin-bottom:2vh">Governance on your machine.<br><span class="accent">Settlement on Solana.</span></h2>
-  <img src="architecture.png" alt="How Tributary works: members and agents call the gateway; the gateway meters every request; the ledger records what each depositor earned; a Merkle tree turns it into one root; the Solana program holds the escrow, roots and claims; the renter's prepayment sits in a USDC vault only the program can move" style="max-width:1500px;max-height:66vh;width:auto;height:auto;border-radius:14px">
+  <img src="architecture.png" alt="How Tributary works: members and agents call the gateway; the gateway meters every request; the ledger records what each depositor earned; a Merkle tree turns it into one root; the Solana program holds the escrow, roots and claims; the renter's prepayment sits in a USDC vault only the program can move" style="max-width:1500px;max-height:60vh;width:auto;height:auto;border-radius:14px">
   <div class="sub" style="margin-top:1.5vh;font-size:clamp(18px,1.6vw,28px)"><span class="accent">No request ever touches the chain.</span> Only the money and its receipts do.</div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Kept for questions: not part of the three-minute pitch.</div>
 </div>
@@ -124,7 +124,7 @@
   addEventListener('keydown',e=>{
     if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown')go(i+1);
     if(e.key==='ArrowLeft'||e.key==='PageUp')go(i-1);});
-  addEventListener('click',()=>go(i+1));
+  addEventListener('click',e=>{if(!e.target.closest('a'))go(i+1)});
   const m=location.hash.match(/^#\/?(\d+)/); go(m ? +m[1]-1 : 0);
   if(location.search.includes('clean')) document.querySelector('.tiny').style.display='none';
 </script>
