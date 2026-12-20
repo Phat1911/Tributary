@@ -38,14 +38,17 @@
 
 <div class="slide active">
   <div class="kicker">Problem</div>
-  <h2>Cheap from the big companies.<br><span class="accent">Risky from anyone else.</span></h2>
-  <div class="sub">Pay first, trust a stranger: the trade that cannot close.</div>
+  <h2>Who is left out?</h2>
+  <div class="sub">A one-person author with one machine. A team that wants that model.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">"<a style="color:#64748b" href="https://discuss.huggingface.co/t/are-you-monetizing-your-ai-models-and-how/168783" target="_blank" rel="noopener">how are developers actually monetizing their models?</a>" · one voice, Hugging Face forum, 29 September 2025</div>
 </div>
 
 <div class="slide">
   <div class="kicker">What exists today</div>
-  <h2>Middlemen:<br><span class="accent">one company holds your money</span> and your records.</h2>
-  <div class="sub" style="margin-top:3vh;font-size:clamp(16px,1.4vw,26px);color:#94a3b8">15M developers · 100 providers · ~9T tokens a day (Aug 2026)</div>
+  <h2>One account, one bill, <span class="accent">two rules</span>.</h2>
+  <div class="sub">To <a class="accent" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">sell there</a>: "A work email on your company domain." · "Monthly invoicing to OpenRouter. Required."</div>
+  <div class="sub">The buyer's money: a <a class="accent" href="https://openrouter.ai/terms" target="_blank" rel="noopener">credit</a>. Back within 24 hours on request; never in crypto.</div>
+  <div class="sub" style="margin-top:3vh;font-size:clamp(16px,1.4vw,26px);color:#94a3b8"><a style="color:#94a3b8" href="https://openrouter.ai/blog/announcements/openrouter-is-joining-stripe" target="_blank" rel="noopener">15M+ developers · 100+ providers · 10+ trillion tokens a day</a> (OpenRouter, 19 August 2026)</div>
 </div>
 
 <div class="slide">
@@ -65,12 +68,72 @@
 <div class="slide">
   <div class="kicker">Our solution · 2 of 2</div>
   <h2>An escrow<br><span class="accent">only the program can move</span>.</h2>
-  <div class="sub">At payout: one sealed summary of what was served.<br>A short window in which anyone may challenge.<br>A false summary costs the seller's deposit.<br>A count that is not the seller's own.</div>
+  <div class="sub">At payout: one sealed summary of what was served.<br>A short window in which anyone may challenge.<br>A false summary costs the operator's deposit.<br>A count that is not the seller's own.</div>
 </div>
 
 <div class="slide">
-  <div class="kicker">Proof</div>
-  <h2>The trade of slide one,<br><span class="accent">step by step</span>.</h2>
+  <div class="kicker">Proof · market</div>
+  <h2 style="font-size:clamp(28px,3.2vw,48px)">Antseed is sound. <span class="accent">Tributary differs on one thing: reachability.</span></h2>
+  <div class="proof-row">
+  <table style="font-size:clamp(14px,min(1.3vw,2.35vh),22px)">
+    <tr><th></th><th>Antseed</th><th class="trib">Tributary</th></tr>
+    <tr><td>Reachability</td><td>"<a style="color:inherit" href="https://github.com/AntSeed/antseed/issues/1975" target="_blank" rel="noopener">The DHT records the IP your announces come from, not seller.publicAddress</a>" · "<a style="color:inherit" href="https://github.com/AntSeed/antseed/issues/1975" target="_blank" rel="noopener">it was listed at an IP on a different network … and that address doesn't answer</a>"</td><td>"<a style="color:inherit" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">Custom (OpenAI-compatible — anything else, including self-hosted)</a>"<br>The gateway dials the seller's address: no exposed ports, one outbound tunnel.</td></tr>
+    <tr><td>Who counts</td><td>"<a style="color:inherit" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">The buyer … recomputes the cost from the seller's published prices. It signs only when the seller's claim is within its tolerance</a>"</td><td>"<a style="color:inherit" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">anyone can challenge the root within 100 slots</a>" · "<a style="color:inherit" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">a false root's bond has been slashed</a>"</td></tr>
+    <tr><td>Settlement shape</td><td>"<a style="color:inherit" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">the buyer opens a payment channel … then signs a running total after each request</a>"</td><td>"<a style="color:inherit" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">earnings become one Merkle root</a>"</td></tr>
+    <tr><td>Chain and token</td><td>"<a style="color:inherit" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">the Antseed Deposits contract on Base</a>"</td><td>Solana · no token</td></tr>
+  </table>
+  <a class="proof-qr" style="max-width:230px" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">It runs on Solana's test network; every key is the founder's. Receipts</a>
+  </div>
+  <div class="proof-row">
+  <div style="display:flex;flex-direction:column;gap:2.4vh">
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">4 Dec 2026, <a style="color:#64748b" href="https://github.com/AntSeed/antseed/issues/1975" target="_blank" rel="noopener">Antseed #1975</a>, open: a seller with no public IP of its own, listed at an address that does not answer.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">3 Nov 2026, <a style="color:#64748b" href="https://github.com/AntSeed/antseed/issues/1425" target="_blank" rel="noopener">Antseed #1425</a>, closed: a seller overbilling by up to 235%, caught by a buyer node.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">A single trial trade is lighter on Tributary: true for the one-off trial buyer only. Antseed's channel fee is paid once per buyer-seller pair and amortises; its buyer pays by card; ours needs a wallet and SOL.</div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:2.4vh">
+  <div class="sub">Would you switch? Asked 0 · Yes 0</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Today the founder adds a seller by hand. A seller with no public address uses one outbound tunnel; a built-in connector is designed, not built. Before any outside prepayment: two of three signers outside the founder. Antseed is ahead on fee, cards and mainnet.</div>
+  </div>
+  </div>
+</div>
+
+<div class="slide">
+  <div class="kicker">Opportunity</div>
+  <h2 style="font-size:clamp(28px,3.2vw,48px)">The opportunity is the size of the <span class="accent">yes</span>.</h2>
+  <div class="proof-row">
+  <div style="display:flex;flex-direction:column;gap:2.4vh">
+  <div class="sub">1 hour a day: $105 a month, $4 to Tributary<br>a tenth of the month: $253, $10<br>100 sellers: $1,000 a month</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://replicate.com/pricing" target="_blank" rel="noopener">One L40S GPU at $3.51 an hour</a>, Replicate's public price</div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:2.4vh">
+  <div class="sub">0. Interviews with users of OpenRouter, Antseed and Replicate<br>1. Teams running the gateway<br>2. Requests through it<br>3. Teams paying in advance<br>4. Sellers listing</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Today: one team (ours). Zero outside. Zero sellers.</div>
+  </div>
+  </div>
+  <div class="sub">Our fee: 4% of what a seller earns. Buyers pay nothing on top.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Plan, not done:<br>Our gateway takes Antseed's buyer proxy as a Custom provider.<br>One Antseed seller, run by the operator, whose upstream is the pool's gateway.</div>
+</div>
+
+<div class="slide">
+  <div class="kicker">Why us</div>
+  <h2>Built for <span class="accent">myself</span> first.</h2>
+  <div class="sub">Hong Phat · second-year IT student, Da Nang · the team on slide one.<br>I felt the monthly cost of AI. OpenRouter solved the price, not paying a person for a model no company sells.</div>
+  <p class="sub"><a class="accent" href="https://github.com/Phat1911">github.com/Phat1911</a></p>
+  <h2 class="en">"I build, audit, repeat."</h2>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">600 commits in two months, alone · 4 audit rounds by independent AI auditors</div>
+</div>
+
+<div class="slide">
+  <div class="kicker">The ask</div>
+  <h2>Twenty minutes. <span class="accent">Five questions.</span></h2>
+  <div class="sub">Sellers and buyers on OpenRouter, Antseed, Replicate. Model authors.</div>
+  <div class="sub"><a class="accent" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a></div>
+</div>
+
+<div class="slide">
+  <div class="kicker">The receipts</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Kept for questions: not part of the three-minute pitch.</div>
+  <h2>The trade, <span class="accent">step by step</span>, on the test network.</h2>
   <div class="proof-row">
   <table>
     <tr><td>1</td><td class="trib">PREPAY</td><td>The team's money enters the escrow (mine today).</td><td><a class="rcpt" href="https://solscan.io/tx/5jU52D22NyRXuUKRpsyM5rG8X5mMThFjq4v3txdqAK3iKoenkDMYafqLF9ayyeDHA686EiVkctDWWTQ8h9CYCQ6g?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
@@ -82,35 +145,6 @@
   </div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Devnet, 28 November 2026. Steps 1 to 3: one run, the same money, 0.051 left in the escrow. The dispute: its own root, the same pool. Every key is the founder's. A multisig: an account that needs two signatures. Four audit rounds by independent AI auditors; every problem they found is a test. Next change: two of three signers outside the founder.</div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Pitch video · <a style="color:#64748b" href="https://youtu.be/kILn3WWyJtI" target="_blank" rel="noopener">youtu.be/kILn3WWyJtI</a> · Full demo · <a style="color:#64748b" href="https://youtu.be/PArKVs8KR2Y" target="_blank" rel="noopener">youtu.be/PArKVs8KR2Y</a></div>
-</div>
-
-<div class="slide">
-  <div class="kicker">Opportunity</div>
-  <h2>The seller <span class="accent">nobody serves</span>.</h2>
-  <div class="sub">GPU marketplaces rent machines by the hour. OpenRouter serves companies.<br>A model's author who is one person cannot sell to any of them.</div>
-  <div class="sub">1. Teams running the gateway<br>2. Requests through it<br>3. Teams paying in advance<br>4. Sellers listing</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Today: one team (ours). Zero outside. Zero sellers.</div>
-  <div class="sub">Our fee: 8% of what a seller earns. Buyers pay nothing on top.</div>
-</div>
-
-<div class="slide">
-  <div class="kicker">Why us</div>
-  <h2>Built for <span class="accent">myself</span> first.</h2>
-  <div class="sub">Hong Phat · second-year IT student, Da Nang · the student team on slide one.<br>I felt the monthly cost of AI; one cheaper way was OpenRouter. It solved the price, not paying a stranger.</div>
-  <p class="sub"><a class="accent" href="https://github.com/Phat1911">github.com/Phat1911</a></p>
-  <h2 class="en">"I build, audit, repeat."</h2>
-</div>
-
-<div class="slide">
-  <div class="kicker">The ask</div>
-  <div class="proof-row">
-  <div style="display:flex;flex-direction:column;gap:2.4vh">
-  <h2>One model author who wants to charge.<br><span class="accent">One team that wants their model.</span></h2>
-  <h2 class="en">"Verifiable rules instead of a trusted middleman."</h2>
-  <div class="sub"><a class="accent" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a></div>
-  </div>
-  <a class="proof-qr" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">The receipts</a>
-  </div>
 </div>
 
 <div class="slide">
