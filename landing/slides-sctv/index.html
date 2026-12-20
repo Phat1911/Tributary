@@ -32,31 +32,78 @@
 
 <div class="slide active">
   <div class="kicker">Problem</div>
-  <h2>AI capacity is expensive.<br><span class="accent">A stranger holds your money.</span></h2>
+  <h2>Cheap from the big companies.<br><span class="accent">Risky from anyone else.</span></h2>
+  <div class="sub">Pay first, trust a stranger: the trade that cannot close.</div>
 </div>
 
 <div class="slide">
   <div class="kicker">What exists today</div>
-  <h2>Hosted routers:<br>one operator holds <span class="accent">your money and your ledger</span>.</h2>
+  <h2>Middlemen:<br><span class="accent">one company holds your money</span> and your records.</h2>
   <div class="sub" style="margin-top:3vh;font-size:clamp(16px,1.4vw,26px);color:#94a3b8">15M developers · 100 providers · ~9T tokens a day (Aug 2026) · <span class="accent">as of Dec 2026</span></div>
 </div>
 
 <div class="slide">
   <div class="kicker">Tributary · Winter 2026–27</div>
   <h1>TRIBUTARY</h1>
-  <div class="sub">AI capacity pools,<br><span class="accent">settled on Solana</span>.</div>
+  <div class="sub">A marketplace for AI computing. <span class="accent">The money is held by software.</span></div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Built on Solana · Hong Phat, Da Nang</div>
 </div>
 
 <div class="slide">
   <div class="kicker">Our solution · 1 of 2</div>
-  <h2>A pool for AI capacity,<br><span class="accent">prepaid and metered to the micro-unit</span>.</h2>
-  <div class="sub">A <b>supplier</b> runs the pool on its own capacity: its own provider accounts,<br>or open weights on its own machine. <span class="accent">The keys never leave it.</span><br>Every key has a budget it cannot exceed.</div>
+  <h2>The seller's own accounts,<br><span class="accent">or its own machine</span>.</h2>
+  <div class="sub">Every request is counted. No key spends more than its budget.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">First seller: a model on the founder's own machine.</div>
 </div>
 
 <div class="slide">
   <div class="kicker">Our solution · 2 of 2</div>
-  <h2>Paid out on Solana,<br><span class="accent">by rules, not by trust</span>.</h2>
-  <div class="sub">At settle, the supplier is paid from the escrow <b>by proof</b>.<br><span class="accent">An operator who posts a false root loses its bond.</span></div>
+  <h2>An escrow<br><span class="accent">only the program can move</span>.</h2>
+  <div class="sub">At payout: one sealed summary of what was served.<br>A short window in which anyone who paid can object.<br>A false summary costs the seller's deposit.<br>A count that is not the seller's own.</div>
+</div>
+
+<div class="slide">
+  <div class="kicker">Proof</div>
+  <h2>The trade of slide one,<br><span class="accent">step by step</span>.</h2>
+  <table>
+    <tr><td>1</td><td class="trib">PREPAY</td><td>The team's money enters the escrow.</td><td><a class="accent" href="https://explorer.solana.com/tx/2AVtEgsDuJ4HZLQq5Y3Y2hf3RZfrp9USRU4Lcy8na7cw8xYnKXPxJQjJmbEqyMK3FmAabYaMaBR2g2ZV1auQPj7g?cluster=devnet" target="_blank" rel="noopener">2AVtEgsD…</a></td></tr>
+    <tr><td>2</td><td class="trib">COUNT</td><td>The gateway counts the requests; one sealed summary is posted.</td><td><a class="accent" href="https://solscan.io/tx/rCCt6PWnthZxrkkHo9DgmvTishS9QfgWEa7Va6enug39wowTpwVNwXnuPoViy1qNS6e8qSneaywfNqjkfmf3TKR?cluster=devnet" target="_blank" rel="noopener">rCCt6PWn…</a></td></tr>
+    <tr><td>3</td><td class="trib">PAYOUT</td><td>The lab is paid from the escrow by rule.</td><td><a class="accent" href="https://solscan.io/tx/278rWKHN8aSEr26Fmbwe9H4CRBXWeU3e6iWjBGVZNj3fuzseHiNiuCtANDowtyvmg1CkkwbskBRoZGNCRuywMpJR?cluster=devnet" target="_blank" rel="noopener">278rWKHN…</a></td></tr>
+    <tr><td>4</td><td class="trib">DISPUTE</td><td>A false payout is challenged, ruled, slashed.</td><td><a class="accent" href="https://explorer.solana.com/tx/5nkt9mFfe7WfvN9uvD3YdpfdoZKHi9ZHNE4pp9HUUCv8h38Z1vpESqtfD2oQZnqqW7jTSbpFC36o7NHHPDdLQgFM?cluster=devnet" target="_blank" rel="noopener">challenge</a> · <a class="accent" href="https://explorer.solana.com/tx/5EJEwAd8TF3j8yDBZfwW2CbmpXpUhhWpMP3JcquYP6DEk9cFhajWD8akiaEtuNKC7rLu5GLyQfGNBzKyh5Dpkkg3?cluster=devnet" target="_blank" rel="noopener">ruling</a> · <a class="accent" href="https://explorer.solana.com/tx/3CzUi4dssADKACmsnk3t8uyXQZ9qgSoqubrJyw64dRbhH3whSCbauFH4p26gR2RuhKLxYqAh5WD2QXXBp2JTdhkG?cluster=devnet" target="_blank" rel="noopener">slash</a></td></tr>
+  </table>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Devnet, 28 November 2026, in three drills: 0.20 USDC in, 0.149 USDC paid out, and the slash, each in its own drill. Every key is the founder's. Four audit rounds by independent AI auditors; every problem they found is a test. Next change: two of three signers outside the founder.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Pitch video · <a style="color:#64748b" href="https://youtu.be/kILn3WWyJtI" target="_blank" rel="noopener">youtu.be/kILn3WWyJtI</a> · Full demo · <a style="color:#64748b" href="https://youtu.be/PArKVs8KR2Y" target="_blank" rel="noopener">youtu.be/PArKVs8KR2Y</a></div>
+</div>
+
+<div class="slide">
+  <div class="kicker">Opportunity</div>
+  <h2>The seller <span class="accent">nobody serves</span>.</h2>
+  <div class="sub">GPU marketplaces rent machines by the hour. OpenRouter serves companies.<br>15M+ developers buy there today.<br>A model's author who is one person cannot sell to any of them.</div>
+  <div class="sub">1. Teams running the gateway<br>2. Requests through it<br>3. Teams paying in advance<br>4. Sellers listing</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Today: one team (ours). Zero outside. Zero sellers.</div>
+  <div class="sub">Our fee: 8% of what a seller earns. Buyers pay nothing on top.</div>
+</div>
+
+<div class="slide">
+  <div class="kicker">Why us</div>
+  <h2>Built for <span class="accent">myself</span> first.</h2>
+  <div class="sub">Hong Phat · second-year IT student, Da Nang · the student team on slide one.<br>I felt the monthly cost of AI; one cheaper way was OpenRouter. It solved the price, not paying a stranger.</div>
+  <p class="sub"><a class="accent" href="https://github.com/Phat1911">github.com/Phat1911</a></p>
+  <h2 class="en">"I build, audit, repeat."</h2>
+</div>
+
+<div class="slide">
+  <div class="kicker">The ask</div>
+  <h2>One model author who wants to charge.<br><span class="accent">One team that wants their model.</span></h2>
+  <h2 class="en">"Verifiable rules instead of a trusted middleman."</h2>
+  <div class="sub"><a class="accent" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a></div>
+</div>
+
+<div class="slide">
+  <div class="kicker">Our solution · the oracle</div>
+  <h2 style="font-size:clamp(28px,3.2vw,48px);margin-bottom:2vh">The oracle problem,<br><span class="accent">answered in three layers</span>.</h2>
+  <div class="sub" style="font-size:clamp(18px,1.6vw,30px);line-height:1.6"><b>1. The operator commits:</b> a Merkle root, a bond, a challenge window.<br><b>2. The gateway counts:</b> a public tokenizer; an attested image (designed).<br><span class="accent"><b>3. The model proves itself:</b> verifiable inference for open weights (research).</span></div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Kept for questions: not part of the three-minute pitch.</div>
 </div>
 
 <div class="slide">
@@ -64,40 +111,6 @@
   <h2 style="font-size:clamp(28px,3.2vw,48px);margin-bottom:2vh">Governance on your machine.<br><span class="accent">Settlement on Solana.</span></h2>
   <img src="architecture.png" alt="How Tributary works: members and agents call the gateway; the gateway meters every request; the ledger records what each depositor earned; a Merkle tree turns it into one root; the Solana program holds the escrow, roots and claims; the renter's prepayment sits in a USDC vault only the program can move" style="max-width:1500px;max-height:66vh;width:auto;height:auto;border-radius:14px">
   <div class="sub" style="margin-top:1.5vh;font-size:clamp(18px,1.6vw,28px)"><span class="accent">No request ever touches the chain.</span> Only the money and its receipts do.</div>
-</div>
-
-<div class="slide">
-  <div class="kicker">Who it is for</div>
-  <h2>For the <span class="accent">model's author who is not a company</span>.</h2>
-  <div class="sub">OpenRouter's intake asks for monthly invoices, a company domain and 95% uptime.<br>And the buyer pays from a wallet and takes the unused balance back by rule.</div>
-</div>
-
-<div class="slide">
-  <h2>Why us</h2>
-  <p class="sub"><a class="accent" href="https://github.com/Phat1911">github.com/Phat1911</a></p>
-  <h2 class="en">"I build, audit, repeat."</h2>
-</div>
-
-<div class="slide">
-  <div class="kicker">Go to market</div>
-  <h2>Users first, <span class="accent">providers after</span>.</h2>
-  <div class="sub">1. Teams running the gateway<br>2. Requests through it<br>3. Teams paying in advance<br>4. Suppliers listing</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Today: one team (ours). Zero outside. Zero providers.</div>
-</div>
-
-<div class="slide">
-  <h2 style="font-size:clamp(30px,3.4vw,52px)">Why use Tributary<br>when OpenRouter is <span class="accent">already performing well</span>?</h2>
-</div>
-
-<div class="slide">
-  <h2 class="en">"Verifiable rules<br>instead of a<br>trusted middleman."</h2>
-  <div class="sub"><span class="accent">Pitch video, 2:55</span> · youtu.be/kILn3WWyJtI<br><span class="accent">Full demo, 1:35</span> · youtu.be/PArKVs8KR2Y<br>github.com/Phat1911/Tributary · tributary-landing-woad.vercel.app</div>
-</div>
-
-<div class="slide">
-  <div class="kicker">Our solution · the oracle</div>
-  <h2 style="font-size:clamp(28px,3.2vw,48px);margin-bottom:2vh">The oracle problem,<br><span class="accent">answered in three layers</span>.</h2>
-  <div class="sub" style="font-size:clamp(18px,1.6vw,30px);line-height:1.6"><b>1. The operator commits:</b> a Merkle root, a bond, a challenge window.<br><b>2. The gateway counts:</b> a public tokenizer; an attested image (designed).<br><span class="accent"><b>3. The model proves itself:</b> verifiable inference for open weights (research).</span></div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Kept for questions: not part of the three-minute pitch.</div>
 </div>
 
