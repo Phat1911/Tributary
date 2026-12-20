@@ -68,7 +68,7 @@
 <div class="slide">
   <div class="kicker">Our solution · 2 of 2</div>
   <h2>An escrow<br><span class="accent">only the program can move</span>.</h2>
-  <div class="sub">At payout: one sealed summary of what was served.<br>A short window in which anyone may challenge.<br>A false summary costs the operator's deposit.<br>The gateway's count, under a deposit anyone may challenge.</div>
+  <div class="sub">At payout: one sealed summary of what was served.<br>A short window in which anyone may challenge.<br>A false summary, proven inside the window, costs the operator's deposit.<br>The gateway's count, under a deposit anyone may challenge.</div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">In the first pool the seller is the operator.</div>
 </div>
 
@@ -79,12 +79,12 @@
   <div class="proof-row">
   <table style="font-size:clamp(14px,min(1.2vw,1.9vh),20px);flex:1">
     <tr><td>The seller who wants less to run.<br>Theirs: "Node.js 20 or newer" · "A little ETH on Base for the gas your seller spends" · "A machine with a public IP address, or a port you can forward to it" Ours: "Custom (OpenAI-compatible — anything else, including self-hosted)"; any tunnel.</td><td style="width:1%"><a style="color:inherit;white-space:nowrap" href="https://antseed.com/docs/provide/" target="_blank" rel="noopener">become a provider</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">onboarding, step 6</a><br><span style="color:#64748b;font-size:.8em">in theory; no such seller has spoken</span></td></tr>
-    <tr><td>The buyer behind a restricted network.<br>Theirs: "Default ICE config is STUN-only — new users behind symmetric NAT / CGNAT / corp firewall cannot connect to any peer", open since 24 April 2026; "Still current on main" and "No default TURN server run by Antseed" on 16 November Ours: a member "calls the gateway with their own pool key, using the OpenAI-compatible API": plain HTTPS to one gateway.</td><td><a style="color:inherit;white-space:nowrap" href="https://github.com/AntSeed/antseed/issues/355" target="_blank" rel="noopener">Antseed #355</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a><br><span style="color:#64748b;font-size:.8em">a dated, open record; the switch unconfirmed</span></td></tr>
-    <tr><td>The buyer or seller whose money is on Solana: Antseed's chains are Base mainnet and its testnet.<br>Solana asks for "a shared gateway to AI models where providers can join without a central listing process"</td><td><a style="color:inherit;white-space:nowrap" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">Antseed, payments</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/solana-foundation/solana-com/blob/main/apps/web/public/request-for-startups.md" target="_blank" rel="noopener">Request for Startups, request 2</a><br><span style="color:#64748b;font-size:.8em">in theory; a sponsor's wish, not a buyer's order</span></td></tr>
+    <tr><td>The buyer behind a restricted network.<br>Theirs: "Default ICE config is STUN-only — new users behind symmetric NAT / CGNAT / corp firewall cannot connect to any peer", open since 24 April 2026; "Still current on main" and "No default TURN server run by Antseed" on 16 November Ours: a member "calls the gateway with their own pool key, using the OpenAI-compatible API": plain web traffic to one gateway, a key, and a wallet to prepay from.</td><td><a style="color:inherit;white-space:nowrap" href="https://github.com/AntSeed/antseed/issues/355" target="_blank" rel="noopener">Antseed #355</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a><br><span style="color:#64748b;font-size:.8em">a dated, open record; the switch unconfirmed</span></td></tr>
+    <tr><td>The author who cannot pass OpenRouter's door.<br>Theirs: "A work email on your company domain" · "Monthly invoicing to OpenRouter. Required" Ours: an endpoint and a wallet; paid by rule from the escrow.</td><td><a style="color:inherit;white-space:nowrap" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">OpenRouter, become a provider</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a><br><span style="color:#64748b;font-size:.8em">in theory; no such author has spoken</span></td></tr>
   </table>
   <a class="proof-qr" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">The receipts</a>
   </div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)"><b>Better where it counts: what each is spared.</b><br>Seller: a node, gas. Buyer: its own node and peer-to-peer ports.<br>Said fairly: Antseed ships antseed tunnel start and antseed seller forward, "Public entry point for a seller without a reachable IP" (<a class="accent" href="https://antseed.com/docs/commands/" target="_blank" rel="noopener">commands</a>), and #936 was closed on 16 November 2026 as "Solved differently".<br>For the buyer, operators may add their own relay; by their own words "We ship no TURN relay anywhere in the default build".<br>Ahead on Antseed's side: cards, mainnet, built verification. Fee: 4% on both.</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)"><b>Better where it counts: what each is spared.</b><br>Seller: a node, gas. Buyer: its own node and peer-to-peer ports. Not spared: a wallet, and paying in advance, where Antseed takes cards.<br>Said fairly: Antseed ships antseed tunnel start and antseed seller forward, "Public entry point for a seller without a reachable IP" (<a class="accent" href="https://antseed.com/docs/commands/" target="_blank" rel="noopener">commands</a>), and #936 was closed on 16 November 2026 as "Solved differently".<br>For the buyer, operators may add their own relay; by their own words "We ship no TURN relay anywhere in the default build".<br>Ahead on Antseed's side: cards, mainnet, built verification. Fee: 4% on both.</div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">No user has confirmed a switch. Asked 0 · Yes 0. Test network only; no real money has moved; every key is the founder's. Receipts: the questions slide.<br>Before any outside prepayment: two of three signers outside the founder.<br>Five interviews with users of Antseed and OpenRouter; if three of five say that nobody ever asked for this, the thesis ends, with every answer published.</div>
 </div>
 
@@ -93,7 +93,7 @@
   <h2 style="font-size:clamp(28px,3.2vw,48px)">The opportunity is the size of the <span class="accent">switch</span>.</h2>
   <div class="proof-row">
   <div style="display:flex;flex-direction:column;gap:2.4vh">
-  <div class="sub">1 hour a day: $105 a month, $4 to Tributary<br>a tenth of the month: $253, $10<br>100 sellers: $1,000 a month</div>
+  <div class="sub">1 hour a day: $105 a month, $4 to Tributary<br>a tenth of the month: $253, $10<br>100 sellers, each selling a tenth of the month: $1,000 a month</div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://replicate.com/pricing" target="_blank" rel="noopener">One L40S GPU at $3.51 an hour</a>, Replicate's public price</div>
   </div>
   <div style="display:flex;flex-direction:column;gap:2.4vh">
@@ -111,12 +111,14 @@
   <div class="sub">Hong Phat · second-year IT student, Da Nang · the team on slide one.<br>I felt the monthly cost of AI. OpenRouter solved the price, not paying a person for a model no company sells.</div>
   <p class="sub"><a class="accent" href="https://github.com/Phat1911">github.com/Phat1911</a></p>
   <h2 class="en">"I build, audit, repeat."</h2>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">600 commits in two months, alone · 4 audit rounds by independent AI auditors</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">600 commits in two months, alone · 4 audit rounds, each by an AI model that wrote none of the code</div>
 </div>
 
 <div class="slide">
   <div class="kicker">The ask</div>
   <h2>Twenty minutes. <span class="accent">Five questions.</span></h2>
+  <div class="sub">I am asking ten people in this room.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">If three of five say nobody ever asked for this, the thesis ends, with every answer published.</div>
   <div class="sub">Sellers and buyers on OpenRouter, Antseed, Replicate. Model authors.</div>
   <div class="sub"><a class="accent" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a></div>
 </div>
