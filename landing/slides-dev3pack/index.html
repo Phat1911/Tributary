@@ -32,149 +32,111 @@
   .proof-row table{flex:none}
   .proof-qr{flex:none;display:flex;flex-direction:column;align-items:center;gap:.6vh;color:#64748b;font-size:clamp(14px,1.1vw,18px);text-decoration:none}
   .proof-qr img{width:180px;height:180px;border-radius:14px;background:#fff}
+  .slide>img{max-height:52vh!important}
 </style>
 </head>
 <body>
 
-<div class="slide active">
+  <div class="slide active">
   <div class="kicker">Problem</div>
-  <h2>Who is left out?</h2>
-  <div class="sub">A one-person author with one machine. The author can invoice a team that trusts it; what no invoice carries is a stranger's prepayment. A team wants that model and would pay from a wallet: assumed; no buyer has said so.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">The author can invoice a team that trusts it. What it cannot buy off the shelf without a company, a node or a host: a prepayment held until served and counted by a record both sides hold. A processor will hold the money, but the author's meter says what was served. Building that is a billing stack; <a style="color:#64748b" href="https://antseed.com/docs/faq/" target="_blank" rel="noopener">Antseed's own FAQ</a> : a provider joins so that "there is no billing stack to build".</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">The pool, not the blocked: <a style="color:#64748b" href="https://zenodo.org/records/24570374" target="_blank" rel="noopener">950,468 derivative models</a> (census of 26 November 2026, one researcher, not peer-reviewed) · 100+ providers listed on <a style="color:#64748b" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">OpenRouter</a>, behind a company email<br>"<a style="color:#64748b" href="https://discuss.huggingface.co/t/are-you-monetizing-your-ai-models-and-how/168783" target="_blank" rel="noopener">how are developers actually monetizing their models?</a>" · one voice, Hugging Face forum, 29 September 2025</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">The nearest trace, of the door's price and not of the meter's: of the three doors that sell a record both sides hold, the one that asks no company and no host, Antseed, asks a node; in ten weeks, 15 users opened 32 issues on its tracker, 8 of the 32 about a node (slide 6); those who refused it left none.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Three doors that promise more, checked: a company at <a style="color:#64748b" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">OpenRouter</a> · a node with gas at <a style="color:#64748b" href="https://antseed.com/docs/provide/" target="_blank" rel="noopener">Antseed</a> · a host that keeps the sale at <a style="color:#64748b" href="https://replicate.com/docs/guides/push-a-model" target="_blank" rel="noopener">Replicate</a></div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">"package your own trained model using Cog and push it to Replicate" · <a style="color:#64748b" href="https://replicate.com/docs/guides/push-a-model" target="_blank" rel="noopener">Replicate</a> runs it and bills the buyer</div>
-</div>
+  <h2>Who is left out? A <span class="accent">one-person author</span> with one machine.</h2>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• The author can invoice a team that trusts it.<br>• What no invoice carries is a stranger's prepayment.<br>• A processor holds the money; the author's meter counts.<br>• <a class="accent" href="https://antseed.com/docs/faq/" target="_blank" rel="noopener">Antseed's FAQ</a>: "no billing stack to build"<br>• Assumed; no buyer has said so.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://zenodo.org/records/24570374" target="_blank" rel="noopener">Zenodo census 2026</a> (950,468 derivative models) · <a style="color:#64748b" href="https://discuss.huggingface.co/t/are-you-monetizing-your-ai-models-and-how/168783" target="_blank" rel="noopener">Hugging Face forum</a>, 29 Sep 2025: "how are developers actually monetizing their models?"</div>
+  </div>
 
-<div class="slide">
+  <div class="slide">
   <div class="kicker">What exists today</div>
-  <h2>One account, one bill, <span class="accent">two rules</span>.</h2>
-  <div class="sub">To <a class="accent" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">sell there</a>: "A work email on your company domain" ("we can't accept applications from personal addresses such as Gmail or Outlook") · "Monthly invoicing to OpenRouter. Required" · then a mutual NDA, "the MPA and DPA", a security questionnaire · "a large backlog of applications", proprietary models first</div>
-  <div class="sub">The buyer's money: a <a class="accent" href="https://openrouter.ai/terms" target="_blank" rel="noopener">credit</a>. "Refundable only if asked within 24 hours of purchase", then non-refundable; "a cryptocurrency payment is never refundable".</div>
-  <div class="sub" style="margin-top:3vh;font-size:clamp(16px,1.4vw,26px);color:#94a3b8"><a style="color:#94a3b8" href="https://openrouter.ai/blog/announcements/openrouter-is-joining-stripe" target="_blank" rel="noopener">15M+ developers · 100+ providers · 10+ trillion tokens a day</a> (OpenRouter, 19 August 2026)</div>
-</div>
+  <h2>OpenRouter: one account, one bill, <span class="accent">two rules</span>.</h2>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• <a class="accent" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">15M+ developers · 100+ providers</a><br>• <a class="accent" href="https://openrouter.ai/blog/announcements/openrouter-is-joining-stripe" target="_blank" rel="noopener">10+ trillion tokens a day, 19 August 2026</a><br>• <a class="accent" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">"A work email on your company domain"</a><br>• <a class="accent" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">"Monthly invoicing to OpenRouter. Required"</a><br>• <a class="accent" href="https://openrouter.ai/terms" target="_blank" rel="noopener">Unused credit back within 24 hours; never in crypto</a></div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">OpenRouter, become a provider</a> · <a style="color:#64748b" href="https://openrouter.ai/terms" target="_blank" rel="noopener">OpenRouter terms</a>, updated 31 August 2026</div>
+  </div>
 
-<div class="slide">
+  <div class="slide">
   <div class="kicker">Solana University Hackathon · Nov 27–29 · Da Nang</div>
   <h1>TRIBUTARY</h1>
-  <div class="sub">A marketplace for AI computing. <span class="accent">The money is held by software.</span></div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Today: one seller, who brings its own buyer.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Built on Solana · Hong Phat, Da Nang</div>
-</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• <span class="accent">The money is held by software.</span><br>• Today: one seller, who brings its own buyer.<br>• Test network; fake money; every key mine today.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Built on Solana · Hong Phat, Da Nang · <a style="color:#64748b" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a></div>
+  </div>
 
-<div class="slide">
+  <div class="slide">
   <div class="kicker">Our solution · 1 of 2</div>
   <h2>The seller's <span class="accent">own machine</span>.</h2>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">A mode for its own provider accounts exists where a provider's terms allow resale; none allows it today (README policy, not code).</div>
-  <div class="sub">Every request is counted. No key spends more than its budget.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">First seller: a model on the founder's own machine, which the gateway must reach: by a public address, a forwarded port, or any tunnel.</div>
-</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• The model stays on the seller's machine.<br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">Provider keys encrypted on the gateway.</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">Every request counted; no key overspends its budget.</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">Reachable by public address, forwarded port, or tunnel</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">Own provider accounts: none allowed today</a></div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, At a glance and Security and known limits · <a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">docs/onboarding-org-admin.md</a>, step 6</div>
+  </div>
 
-<div class="slide">
+  <div class="slide">
   <div class="kicker">Our solution · 2 of 2</div>
   <h2>An escrow<br><span class="accent">only the program can move</span>.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">At payout: one sealed summary of what was served.<br>A short window in which anyone may challenge: 100 slots, about forty seconds, a demo-sized constant; built, and run on the test network, every key mine.<br>A false summary, proven inside the window, costs the operator's deposit; anyone may challenge, and the buyer has the most to gain, with its receipts (designed).<br>Proof of a false summary, designed: every served request carries a receipt the gateway signs, one for the buyer and one for the seller, so a served request cannot be denied and an unserved one is caught by the other side's log. Designed, not built. A rule still to write; the claim-back's rule is in the program, run on the test network on 2 November.<br>Buyers still pay first, and with a wallet and a little SOL, not a card; what changes is who can hold the money: the program, not the author the buyer would otherwise pay first, and not the operator. What was not served stays the buyer's to claim back, up to its unspent record, by rule: a rule in the deployed program; its last run was on 2 November, on the earlier version; not yet run on the version deployed since 28 November.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">In the first pool the seller is the operator.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Who rules: a multisig, then the program by rule. Today both multisig keys are the founder's; before the first outside prepayment, two of three signers are not.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">The operator's gateway carries the traffic and holds the keys, and its count is trusted only as far as a challenge can prove it.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">A proven false summary is slashed by its exact amount, up to the whole live bond; the bond backs every payout the operator posts.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Built; run once, end to end, on the test network.</div>
-</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• At each window: one sealed summary of what was served<br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">Anyone may challenge within 100 slots, about forty seconds</a><br>• Built and run on the test network; every key mine<br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">A false summary costs the operator's deposit</a><br>• A receipt to prove it: designed, not yet built</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, "The program, precisely" · claim-back: in the program; last run 2 November; not yet run on the version since 28 November</div>
+  </div>
 
-<div class="slide">
+  <div class="slide">
   <div class="kicker">Proof · market</div>
-  <h2 style="font-size:clamp(28px,3.2vw,48px)">Antseed, Replicate and a processor each sell part of this. <span class="accent">Who would still come to Tributary?</span></h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">By <a class="accent" href="https://antseed.com/" target="_blank" rel="noopener">Antseed's own counters</a>: 367 providers · 700+ models · 52,294 active users · 2.5 trillion tokens consumed · protocol fee 4% · payments on Base · deposits by card or USDC · <a class="accent" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">buyers never pay gas</a>.</div>
+  <h2 style="font-size:clamp(28px,3.2vw,48px)">Antseed is ahead. <span class="accent">Who would still come?</span></h2>
   <div class="proof-row">
-  <table style="font-size:clamp(14px,min(1.2vw,1.9vh),20px);flex:1">
-    <tr><td>The seller who will not run a node.<br>Theirs: "Node.js 20 or newer" · "A little ETH on Base for the gas your seller spends on registration and settlement" · "A machine with a public IP address, or a port you can forward to it".<br>Said fairly: they also ship "antseed seller forward", a "Public entry point for a seller without a reachable IP", and "antseed tunnel start". The node, the gas and the key remain.<br>Ours: "Custom (OpenAI-compatible — anything else, including self-hosted)"; the operator posts the payouts and pays the chain. No node, no gas money, no key of ours to run; a reachable endpoint on both, and theirs ships a tunnel.</td><td><a style="color:inherit;white-space:nowrap" href="https://antseed.com/docs/provide/" target="_blank" rel="noopener">Antseed, become a provider</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">Onboarding, step 6</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a><br><a style="color:inherit;white-space:nowrap" href="https://antseed.com/docs/commands/" target="_blank" rel="noopener">commands</a><br><span style="color:#64748b;font-size:.8em">in theory; no such seller has spoken</span></td></tr>
-    <tr><td>Settlement: on the chain where the money is, and paid by the operator.<br>Theirs: "Payments · Base"; "the buyer opens a payment channel" for each buyer and seller; "A little ETH on Base for the gas your seller spends on registration and settlement".<br>Ours: "A Solana program on devnet"; one root per window, which "records a window's Merkle root, its leaf count and its total"; each payout claimed by "the depositor, or the backend key; a payer covers the claim marker's rent".<br>Settlement gas: paid by the seller there ("A little ETH on <a style="color:inherit" href="https://base.org/payments" target="_blank" rel="noopener">Base</a> for the gas your seller spends on registration and settlement"), by the operator here.</td><td><a style="color:inherit;white-space:nowrap" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">Antseed, payments</a><br><a style="color:inherit;white-space:nowrap" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a><br><span style="color:#64748b;font-size:.8em">in theory; for two customers: a seller who holds no ETH, and a customer whose USDC is already on Solana and would otherwise cross a bridge. The chain fee is cents on both sides (Solana: 5,000 lamports a signature; Base: about $0.002 a transaction plus an L1 fee) and is not the reason; who pays it is.</span></td></tr>
-  </table>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6;flex:1">• <a class="accent" href="https://antseed.com/" target="_blank" rel="noopener">367 providers · 700+ models · 52,294 active users</a><br>• <a class="accent" href="https://github.com/AntSeed/antseed/issues" target="_blank" rel="noopener">15 users filed 32 issues; 8 about a node</a><br>• <a class="accent" href="https://antseed.com/docs/provide/" target="_blank" rel="noopener">Their seller: Node.js 20, ETH for gas, a key</a><br>• <a class="accent" href="https://antseed.com/docs/commands/" target="_blank" rel="noopener">Said fairly: they also ship a tunnel and a forwarder</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">Ours: an endpoint and a wallet; no node to run</a></div>
   <a class="proof-qr" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">The receipts</a>
   </div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">On <a style="color:#64748b" href="https://github.com/AntSeed/antseed/issues" target="_blank" rel="noopener">Antseed's own tracker</a>, from 8 October to 20 December 2026, 15 users with no role in the project opened 32 issues; 8 of the 32 are about running or reaching a node: #1203 #1287 #1499 #1501 #1509 #1526 #1975 #2021: the cost of a door they chose, which is why I ask them what it cost, and whether they would take a door without it (GitHub's record; the grouping is our reading of the titles).</div>
-</div>
-<div class="slide">
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://antseed.com/" target="_blank" rel="noopener">antseed.com</a> · Antseed, <a style="color:#64748b" href="https://antseed.com/docs/provide/" target="_blank" rel="noopener">become a provider</a> and <a style="color:#64748b" href="https://antseed.com/docs/commands/" target="_blank" rel="noopener">commands</a> · <a style="color:#64748b" href="https://github.com/AntSeed/antseed/issues" target="_blank" rel="noopener">GitHub issues</a> #1203 #1287 #1499 #1501 #1509 #1526 #1975 #2021</div>
+  </div>
+  <div class="slide">
   <div class="kicker">Proof · market · 2 of 2</div>
   <h2 style="font-size:clamp(28px,3.2vw,48px)">Said fairly: who should <span class="accent">not</span> come.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">A buyer who pays by card: there, "Buyers never pay gas" and deposits "can be funded by card" (<a class="accent" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">Antseed, payments</a>); here a buyer needs a wallet with a little SOL, and pays Solana's own fee to prepay (<a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>).</div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">Anyone who needs mainnet today: there, "Payments · Base"; here, "a Solana program on devnet".</div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">Anyone who wants many models today: 367 providers there; one seller here.</div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">Replicate in one line: there the host runs the model and keeps the buyer; here the author runs the model and keeps the buyer, with uptime and capacity on the author. What that buyer gets, over paying the author by invoice, is a prepayment held by a program, with a receipt per request (designed), not by the author; what was not served stays theirs to claim. A buyer with a card and its chargeback should keep it. And a processor in one line: there the author's meter says what was served; here a record both sides hold (designed).</div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">One seller here, and no crowd to sell to: this proof is for the seller who brings a buyer.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">No customer has confirmed a switch. Asked 0 · Yes 0. One record, for the first reason; none for the other three. Test network only; no real money has moved; every key is the founder's. Receipts: the questions slide.<br>Before any outside prepayment: two of three signers outside the founder.<br>Ten interviews: four with Antseed's node-runners, three with authors, three with teams; the thesis ends unless three of the seven sellers and authors name a switch reason in their own words, two of them the prepayment one (a prepayment held by rule instead of a billing stack) and one a node-runner's, one of the three buyers names a reason of its own and puts in writing the amount it would prepay at mainnet, and one of the ten, not the seller I set up this week, lists a model within two weeks; a test-network prepayment costs nothing and does not count; every answer published.</div>
-</div>
-<div class="slide">
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• <a class="accent" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">A buyer who pays by card should keep it</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">Anyone who needs mainnet today: not yet</a><br>• Anyone who wants many models: 367 there, one here<br>• Fake money; every key mine today<br>• No customer has confirmed a switch: asked 0, yes 0</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">Antseed, payments</a> ("Buyers never pay gas") · <a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a> ("a Solana program on devnet") · Receipts: the questions slide</div>
+  </div>
+  <div class="slide">
   <div class="kicker">Opportunity</div>
   <h2 style="font-size:clamp(28px,3.2vw,48px)">The opportunity is the size of the <span class="accent">switch</span>.</h2>
-  <div class="proof-row">
-  <div style="display:flex;flex-direction:column;gap:2.4vh">
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">1 hour a day: $105 a month, $4 to Tributary (guess)<br>a tenth of the month: $253, $10 (guess)<br>100 sellers, each selling a tenth of the month: $1,000 a month</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://replicate.com/pricing" target="_blank" rel="noopener">One L40S GPU at $3.51 an hour</a>, Replicate's public price</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">A host's price, a ceiling for open weights: "When dozens of sellers offer the same model, margins compress toward zero" · <a style="color:#64748b" href="https://antseed.com/docs/overview/" target="_blank" rel="noopener">Antseed, overview</a></div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Fee 4%: about $10 a seller a month, a guess<br>• Assumes a tenth of the machine's time is sold<br>• <a class="accent" href="https://zenodo.org/records/24570374" target="_blank" rel="noopener">The Hub's 950,468 models: a proxy, not a count</a><br>• <a class="accent" href="https://replicate.com/docs/guides/push-a-model" target="_blank" rel="noopener">There the host owns the buyer; here the author does</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">Plan, not done: gateway dials Antseed; a seller back</a></div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://replicate.com/pricing" target="_blank" rel="noopener">Replicate's public L40S price</a>, $3.51 an hour · <a style="color:#64748b" href="https://antseed.com/docs/overview/" target="_blank" rel="noopener">Antseed, overview</a>: "margins compress toward zero" · Today: one team and one seller, zero outside</div>
   </div>
-  <div style="display:flex;flex-direction:column;gap:2.4vh">
-    <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Today: one team (ours) and one seller (me). Zero outside.</div>
-  </div>
-  </div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">The pool is a proxy, not a count: <a class="accent" href="https://zenodo.org/records/24570374" target="_blank" rel="noopener">950,468 derivative models on the Hub</a> (the census counts models, not authors with a buyer). If one model in a thousand (a guess, untested) is listed by an author who has found one buyer, and sells a tenth of the month (a guess): about 950 sellers, about $9,600 a month to Tributary before my costs, and only while those models stay unlisted. One in a hundred: about $96,000.</div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">Why a buyer comes. Assumed; no buyer has said so: a prepayment held by a program until it is served, where an invoice pays the author first, with only the author's meter to dispute, and a card payer keeps its chargeback and should not come; at the price of a wallet with SOL, which the Proof concedes.<br>Why a seller comes. Assumed; no seller has said so: at a host the host runs the model and bills the buyer, and the buyer is the host's; here the author runs the model and bills the buyer, and the buyer is the author's to sell the next version to without a host.<br>(1) The model exists only at this author. It earns only while it stays unlisted, and its author can end that with one push to Replicate: reason one is a window; reason two, the author who keeps changing it, is the market.<br>(2) The author is the one who can change it. False if the team tunes its own, or a host sells that.<br>Not argued: price alone, privacy.</div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">Our fee: 4% of what a seller earns ($10 a seller a month at the guess above), before my gateway costs, not counted, and a chain cost of cents a window (Proof), on a price the nearest host caps. Buyers pay nothing on top.<br>The gateway is a proxy: it forwards requests and counts tokens, and does no GPU work, so its cost is a server's cost, not measured yet; the first outside seller's traffic will measure it.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Plan, not done:<br>Our gateway takes Antseed's buyer proxy as a Custom provider.<br>One Antseed seller, run by the operator, whose upstream is the pool's gateway.</div>
-</div>
 
-<div class="slide">
+  <div class="slide">
   <div class="kicker">Why us</div>
   <h2>Built for <span class="accent">myself</span> first.</h2>
-  <div class="sub">Hong Phat · second-year IT student, Da Nang · the team on slide one.<br>I felt the monthly cost of AI. OpenRouter solved the price, not paying a person for a model no company sells.</div>
-  <p class="sub"><a class="accent" href="https://github.com/Phat1911">github.com/Phat1911</a></p>
-  <h2 class="en">"I build, audit, repeat."</h2>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">600 commits in two months, alone · 4 review rounds, each by an AI model that wrote none of the code</div>
-</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Hong Phat · second-year IT student, Da Nang<br>• <a class="accent" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">600 commits in two months, alone</a><br>• 4 review rounds by AI models that wrote none<br>• OpenRouter solved the price, not paying a person<br>• I build, audit, repeat.</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a></div>
+  </div>
 
-<div class="slide">
+  <div class="slide">
   <div class="kicker">The ask</div>
-  <h2>Twenty minutes. <span class="accent">Five questions.</span></h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">I am asking for ten interviews this week: four from among the 15 users who opened 32 issues on Antseed's tracker, those whose issues are about a node (they got through the node door: what did it cost them?); three Hub authors who asked how to monetize (one on record, the forum voice, an author asking in public how to monetize; two to find in this room, both authors who tried to bill a team directly, one of them listed on Replicate); three teams that pay, or would pay, an author for a model by invoice (the assumed buyer). From this room: introductions to them, not interviews.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">The thesis ends unless three of the seven sellers and authors name a switch reason in their own words, two of them the prepayment one (a prepayment held by rule instead of a billing stack) and one a node-runner's, one of the three buyers names a reason of its own and puts in writing the amount it would prepay at mainnet, and one of the ten, not the seller I set up this week, lists a model within two weeks; a test-network prepayment costs nothing and does not count. Every answer published.</div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)">The five questions:<br>1. Which door do you use today?<br>2. What did it cost you last month, in money or in hours?<br>3. Why would you come, in your words, before I name a reason?<br>4. Would you switch: yes, no, maybe?<br>5. What would stop you?</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Sellers, buyers, authors.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">And one seller to list a model on the test network this week: I do the setup, thirty minutes of your time, no money.</div>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px)"><a class="accent" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a></div>
-</div>
+  <h2>Ten conversations. Twenty minutes. <span class="accent">Five questions.</span></h2>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Four node-runners, three authors, three buying teams<br>• From this room: introductions, not interviews<br>• I continue if three of seven give their own reason<br>• One buyer writes an amount; one model gets listed<br>• Every answer published; a test-network payment does not count</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a> · The full kill clause and the five questions: the Q&A brief, Q15</div>
+  </div>
 
-<div class="slide">
+  <div class="slide">
   <div class="kicker">The receipts</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Kept for questions: not part of the three-minute pitch.</div>
   <h2>The trade, <span class="accent">step by step</span>, on the test network.</h2>
   <div class="proof-row">
   <table>
-    <tr><td>1</td><td class="trib">PREPAY</td><td>The team's money enters the escrow (mine today).</td><td><a class="rcpt" href="https://solscan.io/tx/5jU52D22NyRXuUKRpsyM5rG8X5mMThFjq4v3txdqAK3iKoenkDMYafqLF9ayyeDHA686EiVkctDWWTQ8h9CYCQ6g?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
-    <tr><td>2</td><td class="trib">COUNT</td><td>The gateway counts the requests; one sealed summary is posted.</td><td><a class="rcpt" href="https://solscan.io/tx/rCCt6PWnthZxrkkHo9DgmvTishS9QfgWEa7Va6enug39wowTpwVNwXnuPoViy1qNS6e8qSneaywfNqjkfmf3TKR?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
-    <tr><td>3</td><td class="trib">PAYOUT</td><td>The lab is paid from the escrow by rule (me today).</td><td><a class="rcpt" href="https://solscan.io/tx/278rWKHN8aSEr26Fmbwe9H4CRBXWeU3e6iWjBGVZNj3fuzseHiNiuCtANDowtyvmg1CkkwbskBRoZGNCRuywMpJR?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
-    <tr><td>4</td><td class="trib">DISPUTE</td><td>A false payout is challenged, ruled false, and 50,000 micro-USDC is slashed from the operator's deposit.</td><td><a class="rcpt" href="https://explorer.solana.com/tx/5nkt9mFfe7WfvN9uvD3YdpfdoZKHi9ZHNE4pp9HUUCv8h38Z1vpESqtfD2oQZnqqW7jTSbpFC36o7NHHPDdLQgFM?cluster=devnet" target="_blank" rel="noopener">challenge</a> · <a class="rcpt" href="https://explorer.solana.com/tx/5EJEwAd8TF3j8yDBZfwW2CbmpXpUhhWpMP3JcquYP6DEk9cFhajWD8akiaEtuNKC7rLu5GLyQfGNBzKyh5Dpkkg3?cluster=devnet" target="_blank" rel="noopener">ruling</a> · <a class="rcpt" href="https://explorer.solana.com/tx/3CzUi4dssADKACmsnk3t8uyXQZ9qgSoqubrJyw64dRbhH3whSCbauFH4p26gR2RuhKLxYqAh5WD2QXXBp2JTdhkG?cluster=devnet" target="_blank" rel="noopener">slash</a></td></tr>
+    <tr><td>1</td><td class="trib">PREPAY</td><td>0.20 USDC enters the escrow</td><td><a class="rcpt" href="https://solscan.io/tx/5jU52D22NyRXuUKRpsyM5rG8X5mMThFjq4v3txdqAK3iKoenkDMYafqLF9ayyeDHA686EiVkctDWWTQ8h9CYCQ6g?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
+    <tr><td>2</td><td class="trib">COUNT</td><td>gateway counts; one root posted</td><td><a class="rcpt" href="https://solscan.io/tx/rCCt6PWnthZxrkkHo9DgmvTishS9QfgWEa7Va6enug39wowTpwVNwXnuPoViy1qNS6e8qSneaywfNqjkfmf3TKR?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
+    <tr><td>3</td><td class="trib">PAYOUT</td><td>0.149040 USDC paid by rule</td><td><a class="rcpt" href="https://solscan.io/tx/278rWKHN8aSEr26Fmbwe9H4CRBXWeU3e6iWjBGVZNj3fuzseHiNiuCtANDowtyvmg1CkkwbskBRoZGNCRuywMpJR?cluster=devnet" target="_blank" rel="noopener">Receipt</a></td></tr>
+    <tr><td>4</td><td class="trib">DISPUTE</td><td>ruled false; 50,000 micro-USDC slashed</td><td><a class="rcpt" href="https://explorer.solana.com/tx/5nkt9mFfe7WfvN9uvD3YdpfdoZKHi9ZHNE4pp9HUUCv8h38Z1vpESqtfD2oQZnqqW7jTSbpFC36o7NHHPDdLQgFM?cluster=devnet" target="_blank" rel="noopener">challenge</a> · <a class="rcpt" href="https://explorer.solana.com/tx/5EJEwAd8TF3j8yDBZfwW2CbmpXpUhhWpMP3JcquYP6DEk9cFhajWD8akiaEtuNKC7rLu5GLyQfGNBzKyh5Dpkkg3?cluster=devnet" target="_blank" rel="noopener">ruling</a> · <a class="rcpt" href="https://explorer.solana.com/tx/3CzUi4dssADKACmsnk3t8uyXQZ9qgSoqubrJyw64dRbhH3whSCbauFH4p26gR2RuhKLxYqAh5WD2QXXBp2JTdhkG?cluster=devnet" target="_blank" rel="noopener">slash</a></td></tr>
   </table>
   <a class="proof-qr" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">Scan for all six receipts</a>
   </div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Devnet, 28 November 2026. Steps 1 to 3: one run, the same money, 0.051 left in the escrow. The dispute: its own root, the same pool. Every key is the founder's. A multisig: an account that needs two signatures. Four review rounds, each by an AI model that wrote none of the code; every problem they found is a test. Next change: two of three signers outside the founder.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Pitch video · <a style="color:#64748b" href="https://youtu.be/kILn3WWyJtI" target="_blank" rel="noopener">youtu.be/kILn3WWyJtI</a> · Full demo · <a style="color:#64748b" href="https://youtu.be/PArKVs8KR2Y" target="_blank" rel="noopener">youtu.be/PArKVs8KR2Y</a></div>
-</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">28 November 2026, devnet · one run, same money, 0.051 left in the escrow · every key the founder's · <a style="color:#64748b" href="https://youtu.be/kILn3WWyJtI" target="_blank" rel="noopener">pitch video</a> · <a style="color:#64748b" href="https://youtu.be/PArKVs8KR2Y" target="_blank" rel="noopener">full demo</a></div>
+  </div>
 
-<div class="slide">
+  <div class="slide">
   <div class="kicker">Our solution · the oracle</div>
   <h2 style="font-size:clamp(28px,3.2vw,48px);margin-bottom:2vh">The oracle problem,<br><span class="accent">answered in three layers</span>.</h2>
-  <div class="sub" style="font-size:clamp(18px,1.6vw,30px);line-height:1.6"><b>1. The operator commits:</b> a Merkle root, a bond, a challenge window.<br><b>2. The gateway counts:</b> a public tokenizer; an attested gateway image: research and engineering work.<br><span class="accent"><b>3. The model proves itself:</b> verifiable inference for open weights (research).</span></div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Kept for questions: not part of the three-minute pitch.</div>
-</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• 1. Operator commits: a Merkle root, a bond, a window<br>• 2. The gateway counts with a public tokenizer<br>• Attested gateway image: research and engineering work<br>• 3. The model proves itself: verifiable inference (research)</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">docs/oracle-prevention.md · <a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, "How can the program prove the provider did not lie?"</div>
+  </div>
 
-<div class="slide">
+  <div class="slide">
   <div class="kicker">How it works</div>
   <h2 style="font-size:clamp(28px,3.2vw,48px);margin-bottom:2vh">Governance on your machine.<br><span class="accent">Settlement on Solana.</span></h2>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• No request ever touches the chain<br>• Only the money and its receipts do</div>
   <img src="architecture.png" alt="How Tributary works: members and agents call the gateway; the gateway meters every request; the ledger records what each depositor earned; a Merkle tree turns it into one root; the Solana program holds the escrow, roots and claims; the renter's prepayment sits in a USDC vault only the program can move" style="max-width:1500px;max-height:60vh;width:auto;height:auto;border-radius:14px">
-  <div class="sub" style="margin-top:1.5vh;font-size:clamp(18px,1.6vw,28px)"><span class="accent">No request ever touches the chain.</span> Only the money and its receipts do.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Kept for questions: not part of the three-minute pitch.</div>
-</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, How it works</div>
+  </div>
 
 <div class="tiny">→ / ← to navigate · F11 fullscreen</div>
 
