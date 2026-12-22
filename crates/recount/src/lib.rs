@@ -92,7 +92,14 @@ impl TokenizerRegistry {
         let text = std::fs::read_to_string(path).map_err(|err| {
             TokenizerError(format!("tokenizer registry {}: {err}", path.display()))
         })?;
-        Self::parse(&text, path.parent().unwrap_or_else(|| Path::new(".")))
+        let registry = Self::parse(&text, path.parent().unwrap_or_else(|| Path::new(".")))?;
+        if registry.inner.models.is_empty() {
+            return Err(TokenizerError(format!(
+                "tokenizer registry {} has no models",
+                path.display()
+            )));
+        }
+        Ok(registry)
     }
 
     fn parse(text: &str, root: &Path) -> Result<Self, TokenizerError> {
@@ -218,11 +225,31 @@ pub fn derive_image_registry(
     let rendered = toml::to_string(&document)
         .map_err(|err| TokenizerError(format!("image registry serialization: {err}")))?;
     let derived = format!("# GENERATED FROM tokenizers.toml\n{rendered}");
-    std::fs::write(output, &derived).map_err(|err| {
-        TokenizerError(format!("write image registry {}: {err}", output.display()))
-    })?;
     TokenizerRegistry::parse(&derived, source.parent().unwrap_or_else(|| Path::new(".")))?
-        .verify_all()
+        .verify_all()?;
+    let name = output.file_name().ok_or_else(|| {
+        TokenizerError(format!("invalid image registry path {}", output.display()))
+    })?;
+    let temporary = output.with_file_name(format!(
+        ".{}.{}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    if let Err(err) = std::fs::write(&temporary, &derived) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(TokenizerError(format!(
+            "write image registry {}: {err}",
+            output.display()
+        )));
+    }
+    if let Err(err) = std::fs::rename(&temporary, output) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(TokenizerError(format!(
+            "install image registry {}: {err}",
+            output.display()
+        )));
+    }
+    Ok(())
 }
 
 fn load_verified(
@@ -316,8 +343,10 @@ pub fn try_count_forwarded_prompt(
             total = total.saturating_add(tokenizer.try_count(name)?);
         }
     }
-    if let Some(tools) = body.get("tools") {
-        total = total.saturating_add(tokenizer.try_count(&tools.to_string())?);
+    for field in ["tools", "functions", "response_schema"] {
+        if let Some(value) = body.get(field) {
+            total = total.saturating_add(tokenizer.try_count(&value.to_string())?);
+        }
     }
     if let Some(format) = body
         .get("response_format")
@@ -338,7 +367,9 @@ pub fn prompt_media_parts(body: &Value) -> i64 {
         .filter(|part| {
             part.get("type")
                 .and_then(Value::as_str)
-                .is_some_and(|kind| kind.contains("image") || kind.contains("audio"))
+                .is_some_and(|kind| {
+                    kind == "file" || kind.contains("image") || kind.contains("audio")
+                })
         })
         .count()
         .try_into()
@@ -396,8 +427,10 @@ pub fn character_count_forwarded_prompt(body: &Value) -> i64 {
             total = total.saturating_add(character_count(name));
         }
     }
-    if let Some(tools) = body.get("tools") {
-        total = total.saturating_add(character_count(&tools.to_string()));
+    for field in ["tools", "functions", "response_schema"] {
+        if let Some(value) = body.get(field) {
+            total = total.saturating_add(character_count(&value.to_string()));
+        }
     }
     if let Some(format) = body
         .get("response_format")
@@ -661,9 +694,11 @@ pub fn legacy_billed_completion_tokens(
     }
     let supplier = supplier.max(0);
     let visible = gateway.unwrap_or(0).max(0);
-    let reasoning = reasoning.filter(|reasoning| *reasoning > 0).unwrap_or(0);
-    let expected = visible.saturating_add(reasoning);
-    if reasoning > 0 && !completion_is_outside_tolerance(expected, supplier) {
+    let declared = reasoning.filter(|reasoning| *reasoning >= 0).unwrap_or(0);
+    let expected = visible.saturating_add(declared);
+    if reasoning.is_some_and(|reasoning| reasoning >= 0)
+        && !completion_is_outside_tolerance(expected, supplier)
+    {
         supplier
     } else {
         expected

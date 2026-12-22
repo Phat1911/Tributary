@@ -34,6 +34,7 @@ const RATE_BUCKET_RETENTION_MS: i64 = 120_000;
 /// At most this often, an admission attempt runs the reservation TTL
 /// sweep (A-020) — one indexed DELETE per cadence window, not per request.
 const RESERVATION_SWEEP_EVERY: Duration = Duration::from_secs(5);
+const DEFAULT_RESERVATION_EXPIRY_MS: i64 = 150_000;
 /// Completion-token estimate when the client declares no `max_tokens`
 /// (A-020). Deliberately modest: large enough that unbounded generations
 /// cannot stream for free past a cap, small enough that ordinary traffic
@@ -72,30 +73,26 @@ pub fn completion_limit(body: &serde_json::Value) -> Option<i64> {
     }
 }
 
+pub fn reservation_expiry_ms() -> i64 {
+    std::env::var("TRIBUTARY_RESERVATION_EXPIRY_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|value| *value >= 0)
+        .unwrap_or(DEFAULT_RESERVATION_EXPIRY_MS)
+}
+
+pub async fn sweep_expired_reservations(db: &Db) -> sqlx::Result<()> {
+    let cutoff = crate::db::now_ms().saturating_sub(reservation_expiry_ms());
+    crate::db::release_expired_reservations(db, cutoff).await?;
+    crate::depositor_mode::release_expired_capacity(db, cutoff).await
+}
+
 /// A request's pessimistic token footprint (A-020): estimated prompt
 /// (≈4 chars/token over message content) + the client-declared completion
 /// cap, or the default. Cost-unit reservation joins with the D23 price
 /// table; today the enforced units are tokens and requests.
 pub fn estimate_tokens(body: &serde_json::Value) -> i64 {
-    let prompt_chars: usize = body
-        .get("messages")
-        .and_then(serde_json::Value::as_array)
-        .map(|messages| {
-            messages
-                .iter()
-                .map(|m| {
-                    m.get("content")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::len)
-                        .unwrap_or(0)
-                })
-                .sum()
-        })
-        .unwrap_or(0);
-    let prompt_est = i64::try_from(prompt_chars)
-        .unwrap_or(i64::MAX)
-        .saturating_add(3)
-        / 4;
+    let prompt_est = tributary_recount::character_count_prompt(body);
     let completion_cap = completion_limit(body).unwrap_or(DEFAULT_COMPLETION_ESTIMATE_TOKENS);
     prompt_est.max(1).saturating_add(completion_cap.max(0))
 }
@@ -349,6 +346,15 @@ impl QuotaEngine {
         }
     }
 
+    pub async fn renew(&self, db: &Db, reservation: &Reservation) {
+        let now = crate::db::now_ms();
+        for bucket in &reservation.buckets {
+            if let Err(err) = crate::db::renew_reservation_lease(db, bucket, now).await {
+                tracing::warn!("reservation renewal failed: {err:#}");
+            }
+        }
+    }
+
     /// Runs the TTL sweep at most once per cadence window (A-020).
     async fn maybe_sweep(&self, db: &Db) {
         let due = {
@@ -369,6 +375,9 @@ impl QuotaEngine {
             crate::db::sweep_reservation_windows(db, tributary_common::db::now_ms()).await
         {
             tracing::warn!("reservation sweep failed (next cadence retries): {err:#}");
+        }
+        if let Err(err) = sweep_expired_reservations(db).await {
+            tracing::warn!("reservation expiry sweep failed (next cadence retries): {err:#}");
         }
     }
 

@@ -587,22 +587,16 @@ async fn resolve_family(
     }
 }
 
-/// Atomically reserves estimated burn against the depositor's remaining
-/// capacity in the bucket: ONE conditional UPDATE — `burned + estimate ≤
-/// contributed` — is the atomicity unit on both engines (the same shape
-/// as the quota engine's window reservation). `Ok(false)` = the ceiling
-/// blocked the reservation (refusal).
+// R34
 async fn reserve_for_owner(db: &Db, reservation: &CapacityReservation) -> sqlx::Result<bool> {
     let mut transaction = db.pool().begin().await?;
     let sql = db.sql(
         "UPDATE depositor_bucket_positions \
-         SET burned_micros = burned_micros + ?, reserved_micros = reserved_micros + ?, \
-             updated_at = ? \
+         SET reserved_micros = reserved_micros + ?, updated_at = ? \
          WHERE pool_id = ? AND depositor_id = ? AND provider = ? AND model_family = ? \
-           AND burned_micros + ? <= contributed_micros",
+           AND burned_micros + reserved_micros + ? <= contributed_micros",
     );
     let result = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-        .bind(reservation.estimate.micros())
         .bind(reservation.estimate.micros())
         .bind(crate::db::now_ms())
         .bind(&reservation.pool_id)
@@ -618,8 +612,10 @@ async fn reserve_for_owner(db: &Db, reservation: &CapacityReservation) -> sqlx::
     let lease = db.sql(
         "INSERT INTO depositor_reservation_leases \
          (id, instance_id, owner, provider_key_id, pool_id, depositor_id, provider, \
-          model_family, estimate_micros, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          model_family, estimate_micros, created_at, last_renewed_at) \
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
+    let now = crate::db::now_ms();
     sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
         .bind(&reservation.lease_id)
         .bind(&reservation.instance_id)
@@ -630,58 +626,64 @@ async fn reserve_for_owner(db: &Db, reservation: &CapacityReservation) -> sqlx::
         .bind(&reservation.provider)
         .bind(&reservation.model_family)
         .bind(reservation.estimate.micros())
-        .bind(crate::db::now_ms())
+        .bind(now)
+        .bind(now)
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await?;
     Ok(true)
 }
 
-/// Applies `delta` to the position's burned tracker with the ceiling
-/// CLAMPED at the contribution — the settle/release half of A-020
-/// (truth replaces estimate), A-047-fixed (2026-11-19): the tracker may
-/// NEVER credit-burn past the key's remaining position, so an actual
-/// burn beyond the estimate lands at exactly `contributed` and the
-/// OVERAGE is absorbed (it is never attributed into a settlement, never
-/// becomes a payable — the operator eats the served-but-unbacked slice,
-/// rule-7 posture; the usage ROW keeps the honest metered cost, so
-/// metering integrity is untouched). The clamp is a CASE inside the
-/// single UPDATE — atomic on both engines, the same race-free shape as
-/// the reserve guard.
+// R34
 async fn finish_capacity_reservation(
     db: &Db,
     reservation: &CapacityReservation,
     actual: Option<MicroUsd>,
+    expired_before: Option<i64>,
 ) -> sqlx::Result<()> {
-    let delta = actual.map_or(-reservation.estimate.micros(), |actual| {
-        actual.micros() - reservation.estimate.micros()
-    });
     let mut transaction = db.pool().begin().await?;
-    let lease = db.sql("DELETE FROM depositor_reservation_leases WHERE id = ? AND owner = ?");
-    let deleted = sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
+    let lease = if expired_before.is_some() {
+        db.sql("DELETE FROM depositor_reservation_leases WHERE id = ? AND owner = ? AND last_renewed_at <= ?")
+    } else {
+        db.sql("DELETE FROM depositor_reservation_leases WHERE id = ? AND owner = ?")
+    };
+    let mut delete = sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
         .bind(&reservation.lease_id)
-        .bind(&reservation.owner)
-        .execute(&mut *transaction)
-        .await?;
-    if deleted.rows_affected() == 0 {
+        .bind(&reservation.owner);
+    if let Some(cutoff) = expired_before {
+        delete = delete.bind(cutoff);
+    }
+    let deleted = delete.execute(&mut *transaction).await?;
+    let live_lease = deleted.rows_affected() > 0;
+    if !live_lease && actual.is_none() {
         return Ok(());
     }
-    let sql = db.sql(
+    let burned = actual.map_or("burned_micros", |_| {
+        "CASE WHEN burned_micros + ? <= contributed_micros \
+         THEN burned_micros + ? ELSE contributed_micros END"
+    });
+    let reserved = if live_lease {
+        "CASE WHEN reserved_micros >= ? THEN reserved_micros - ? ELSE 0 END"
+    } else {
+        "reserved_micros"
+    };
+    let sql = db.sql(&format!(
         "UPDATE depositor_bucket_positions \
-         SET burned_micros = CASE \
-             WHEN burned_micros + ? < 0 THEN 0 \
-             WHEN burned_micros + ? <= contributed_micros THEN burned_micros + ? \
-             ELSE contributed_micros END, \
-             reserved_micros = CASE WHEN reserved_micros >= ? THEN reserved_micros - ? ELSE 0 END, \
+         SET burned_micros = {burned}, \
+             reserved_micros = {reserved}, \
              updated_at = ? \
-         WHERE pool_id = ? AND depositor_id = ? AND provider = ? AND model_family = ?",
-    );
-    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-        .bind(delta)
-        .bind(delta)
-        .bind(delta)
-        .bind(reservation.estimate.micros())
-        .bind(reservation.estimate.micros())
+         WHERE pool_id = ? AND depositor_id = ? AND provider = ? AND model_family = ?"
+    ));
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
+    if let Some(actual) = actual {
+        query = query.bind(actual.micros()).bind(actual.micros());
+    }
+    if live_lease {
+        query = query
+            .bind(reservation.estimate.micros())
+            .bind(reservation.estimate.micros());
+    }
+    query
         .bind(crate::db::now_ms())
         .bind(&reservation.pool_id)
         .bind(&reservation.depositor_id)
@@ -783,7 +785,7 @@ pub async fn settle_bucket_capacity_for(
     reservation: &CapacityReservation,
     actual: MicroUsd,
 ) -> sqlx::Result<()> {
-    finish_capacity_reservation(db, reservation, Some(actual)).await
+    finish_capacity_reservation(db, reservation, Some(actual), None).await
 }
 
 /// Releases a reservation on error/cancel (A-020 release): the estimate
@@ -792,16 +794,19 @@ pub async fn release_bucket_capacity_for(
     db: &Db,
     reservation: &CapacityReservation,
 ) -> sqlx::Result<()> {
-    finish_capacity_reservation(db, reservation, None).await
+    finish_capacity_reservation(db, reservation, None, None).await
 }
 
 pub async fn release_capacity_for_instance(db: &Db, instance_id: &str) -> sqlx::Result<()> {
+    let cutoff = crate::db::now_ms().saturating_sub(crate::quota::reservation_expiry_ms());
     let sql = db.sql(
         "SELECT id, instance_id, owner, provider_key_id, pool_id, depositor_id, provider, \
-         model_family, estimate_micros FROM depositor_reservation_leases WHERE instance_id = ?",
+         model_family, estimate_micros FROM depositor_reservation_leases \
+         WHERE instance_id = ? AND last_renewed_at <= ?",
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(instance_id)
+        .bind(cutoff)
         .fetch_all(db.pool())
         .await?;
     for row in rows {
@@ -817,8 +822,52 @@ pub async fn release_capacity_for_instance(db: &Db, instance_id: &str) -> sqlx::
             model_family: row.get("model_family"),
             estimate: MicroUsd::new(estimate),
         };
-        release_bucket_capacity_for(db, &reservation).await?;
+        finish_capacity_reservation(db, &reservation, None, Some(cutoff)).await?;
     }
+    Ok(())
+}
+
+pub async fn release_expired_capacity(db: &Db, cutoff: i64) -> sqlx::Result<()> {
+    let sql = db.sql(
+        "SELECT id, instance_id, owner, provider_key_id, pool_id, depositor_id, provider, \
+         model_family, estimate_micros FROM depositor_reservation_leases \
+         WHERE last_renewed_at <= ?",
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(cutoff)
+        .fetch_all(db.pool())
+        .await?;
+    for row in rows {
+        let reservation = CapacityReservation {
+            lease_id: row.get("id"),
+            instance_id: row.get("instance_id"),
+            owner: row.get("owner"),
+            provider_key_id: row.get("provider_key_id"),
+            pool_id: row.get("pool_id"),
+            depositor_id: row.get("depositor_id"),
+            provider: row.get("provider"),
+            model_family: row.get("model_family"),
+            estimate: MicroUsd::new(row.get("estimate_micros")),
+        };
+        finish_capacity_reservation(db, &reservation, None, Some(cutoff)).await?;
+    }
+    Ok(())
+}
+
+pub async fn renew_bucket_capacity_for(
+    db: &Db,
+    reservation: &CapacityReservation,
+    now: i64,
+) -> sqlx::Result<()> {
+    let sql = db.sql(
+        "UPDATE depositor_reservation_leases SET last_renewed_at = ? WHERE id = ? AND owner = ?",
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(now)
+        .bind(&reservation.lease_id)
+        .bind(&reservation.owner)
+        .execute(db.pool())
+        .await?;
     Ok(())
 }
 

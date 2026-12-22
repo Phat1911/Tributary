@@ -653,6 +653,7 @@ async fn app_with_registry(pool: &Db, registry: &Path) -> axum::Router {
 
 // Extractor A-132: SseMeter::feed splits CRLF (\r\n) into \r and \n, firing finish_event after every line and dropping multi-line CRLF SSE events to 0 completion tokens.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 42"]
 async fn poc_c7_a132_crlf_multiline_sse_event_counts_zero_completion_tokens() {
     for td in test_dbs().await {
         let crlf_split = format!(
@@ -678,6 +679,7 @@ async fn poc_c7_a132_crlf_multiline_sse_event_counts_zero_completion_tokens() {
 
 // Failures A-133: a stream that emits a usage chunk and aborts before any token, or a 200 SSE stream carrying an error object, bills as a served 200 and consumes a request limit.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 42"]
 async fn poc_c7_a133_stream_usage_then_abort_and_200_sse_error_object_bill_and_consume_request_limit()
  {
     for td in test_dbs().await {
@@ -750,6 +752,7 @@ async fn poc_c7_a133_stream_usage_then_abort_and_200_sse_error_object_bill_and_c
 
 // Character fallback A-134: quota::estimate_tokens ignores array-of-parts content and counts UTF-8 bytes/4 for CJK, capping unregistered character fallback far below actual text.
 #[tokio::test]
+#[ignore = "fixed at 3a014e8..637f6cf; encoded as doctrine sentence 43"]
 async fn poc_c7_a134_unregistered_character_fallback_capped_by_string_only_estimate_underbills_parts_and_cjk()
  {
     for td in test_dbs().await {
@@ -790,6 +793,7 @@ async fn poc_c7_a134_unregistered_character_fallback_capped_by_string_only_estim
 
 // Verifier A-135: derive_image_registry writes an empty registry file before verify_all() fails, and the gateway starts silently on an empty registry.
 #[tokio::test]
+#[ignore = "fixed at 3a014e8..637f6cf; encoded as doctrine sentence 41"]
 async fn poc_c7_a135_derive_image_registry_leaves_empty_file_and_empty_registry_starts_silently() {
     let dir = tempfile::tempdir().expect("tempdir");
     let good = std::fs::read(
@@ -1153,6 +1157,7 @@ async fn journey_c7_buyer_end_to_end_lying_registered_honest_unregistered_and_st
 
 // Suite A-141: four mutants (M04 settle ignores reserved_micros, M08 derive skips verify_all, M09 surrogate scanner rewrites valid pairs, M10 failed 200 keeps status 200) survive all 37 doctrine sentences.
 #[test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 46 (pins)"]
 fn poc_c7_a141_four_mutants_of_sentences_30_32_33_35_survive_the_doctrine_suite() {
     let suite = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/m16_doctrine.rs"),
@@ -1183,6 +1188,7 @@ fn poc_c7_a141_four_mutants_of_sentences_30_32_33_35_survive_the_doctrine_suite(
 
 // Reservations A-136: a boot under a shared instance name releases a LIVE peer's leases; the peer's in-flight request then settles into the void — its row carries the cost, the position never does, settle pays nothing.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 40"]
 async fn poc_c7_a136_a_restart_under_a_shared_instance_name_releases_a_live_peers_leases_and_its_served_request_is_never_paid()
  {
     for td in test_dbs().await {
@@ -1252,6 +1258,7 @@ async fn poc_c7_a136_a_restart_under_a_shared_instance_name_releases_a_live_peer
 
 // Reservations A-137: a boot that dies under an ephemeral instance id never has its leases released — the next boot carries a new name and the TTL sweep covers quota windows only — so the estimate stays burned and reserved in the depositor's position for good.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 40"]
 async fn poc_c7_a137_a_dead_boot_under_a_new_instance_name_never_releases_its_leases_and_the_estimate_stays_pinned_forever()
  {
     for td in test_dbs().await {
@@ -1308,6 +1315,7 @@ async fn poc_c7_a137_a_dead_boot_under_a_new_instance_name_never_releases_its_le
 
 // Ceiling A-138: the forwarded count misses the legacy `functions` array, a top-level `response_schema`, and `file` parts, so an honest supplier that reports the tokens it really processed is cut to 68 and flagged supplier_prompt_overcount.
 #[tokio::test]
+#[ignore = "fixed at 3a014e8..637f6cf; encoded as doctrine sentence 44"]
 async fn poc_c7_a138_forwarded_prompt_omits_legacy_functions_response_schema_and_file_parts_so_an_honest_supplier_is_cut_and_flagged()
  {
     let tokenizer = tributary_recount::TokenizerRegistry::open_default()
@@ -1419,6 +1427,7 @@ async fn poc_c7_a138_forwarded_prompt_omits_legacy_functions_response_schema_and
 
 // Limits A-139: `n: null` (the default, one choice) and `n: 1.0` read as "not one choice", so a reasoning model's declared reasoning is refused as untrusted and the honest supplier is billed the visible count and flagged.
 #[tokio::test]
+#[ignore = "fixed at 3a014e8..637f6cf; encoded as doctrine sentence 45"]
 async fn poc_c7_a139_a_null_or_float_one_n_disables_declared_reasoning_trust() {
     for td in test_dbs().await {
         let mut declared: Value =
@@ -1525,6 +1534,7 @@ async fn assert_history_numbers(
 
 // History A-140: migration 0023 freezes a legacy zero-declaration row under the NEW rule (gateway count 100) although it was billed 102, so the list, the summary and the member cap disagree with the stored cost.
 #[tokio::test]
+#[ignore = "fixed at 3a014e8..637f6cf; encoded as doctrine sentence 46"]
 async fn poc_c7_a140_migration_0023_rewrites_a_legacy_zero_declaration_row_under_the_new_rule() {
     let insert = |pool: &Db, with_billed: bool| {
         let columns = "id, ts, pool_key_id, pool_id, model, prompt_tokens, completion_tokens, cost_micros, latency_ms, status, count_source, tokenizer_id, gateway_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens";
@@ -1953,6 +1963,7 @@ fn stream_body() -> Value {
 
 // Reservations A-142: on a normal completed stream, drop(tx) lets hyper drop CleanupStream before the metering task settles, stealing ReservationGuard and releasing capacity so burned_micros and settle payout are zero.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 38"]
 async fn poc_c7_a142_completed_stream_drops_cleanup_stream_before_settle_so_depositor_is_paid_zero()
 {
     for td in test_dbs().await {
@@ -1986,6 +1997,7 @@ async fn poc_c7_a142_completed_stream_drops_cleanup_stream_before_settle_so_depo
 
 // Settle A-143: burned_micros mixes metered burn and in-flight reserved_micros under one contributed_micros clamp, so a concurrent reservation clips a settling request's burn and permanently erases honest depositor earnings when it releases.
 #[tokio::test]
+#[ignore = "fixed at 3a5c0aa..fa10c75; encoded as doctrine sentence 39"]
 async fn poc_c7_a143_concurrent_reservation_clamp_erases_metered_burn_and_underpays_settle() {
     for td in test_dbs().await {
         let gate = Arc::new(Notify::new());

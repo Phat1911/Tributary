@@ -34,6 +34,7 @@ use tributary_ledger::settle::Bucket;
 /// Non-streaming calls may buffer; streaming calls must never hit it.
 const NON_STREAM_TIMEOUT: Duration = Duration::from_secs(120);
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+const RESERVATION_RENEWAL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Everything resolved during admission (before any upstream call).
 struct Admission {
@@ -83,14 +84,6 @@ impl ReservationGuard {
         self.root = Some(root);
     }
 
-    fn take(&mut self) -> Self {
-        Self {
-            state: self.state.clone(),
-            reservation: self.reservation.take(),
-            root: self.root.take(),
-        }
-    }
-
     async fn release(mut self) {
         self.finish(None).await;
     }
@@ -102,11 +95,29 @@ impl ReservationGuard {
     async fn finish(&mut self, actual: Option<MicroUsd>) {
         finish_reservations(
             self.state.clone(),
-            self.reservation.take(),
-            self.root.take(),
+            self.reservation.clone(),
+            self.root.clone(),
             actual,
         )
         .await;
+        self.reservation = None;
+        self.root = None;
+    }
+
+    async fn renew(&self) {
+        if let Some(reservation) = &self.reservation {
+            self.state.quota.renew(&self.state.db, reservation).await;
+        }
+        if let Some(root) = &self.root
+            && let Err(err) = crate::depositor_mode::renew_bucket_capacity_for(
+                &self.state.db,
+                &root.reservation,
+                db::now_ms(),
+            )
+            .await
+        {
+            tracing::warn!("bucket capacity renewal failed: {err:#}");
+        }
     }
 }
 
@@ -174,30 +185,6 @@ impl Drop for ReservationGuard {
             } else if cleanup.join().is_err() {
                 tracing::error!("reservation cleanup thread panicked");
             }
-        }
-    }
-}
-
-struct CleanupStream<S> {
-    inner: std::pin::Pin<Box<S>>,
-    guard: std::sync::Arc<std::sync::Mutex<ReservationGuard>>,
-}
-
-impl<S: futures_util::Stream> futures_util::Stream for CleanupStream<S> {
-    type Item = S::Item;
-
-    fn poll_next(
-        self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Self::Item>> {
-        self.get_mut().inner.as_mut().poll_next(cx)
-    }
-}
-
-impl<S> Drop for CleanupStream<S> {
-    fn drop(&mut self) {
-        if let Ok(mut guard) = self.guard.lock() {
-            drop(guard.take());
         }
     }
 }
@@ -556,12 +543,14 @@ pub async fn chat_completions(
         }
     };
 
+    let one_answer = match request_body.get("n") {
+        None | Some(Value::Null) => true,
+        value => tributary_recount::choice_index(value) == Some(1),
+    };
     let trust_declared_reasoning = tokenizer
         .as_ref()
         .is_some_and(tributary_recount::PreparedTokenizer::reasoning)
-        && request_body
-            .get("n")
-            .is_none_or(|choices| choices.as_i64() == Some(1));
+        && one_answer;
     let admission = Admission {
         requested_model,
         prompt_body: request_body.clone(),
@@ -793,12 +782,15 @@ async fn buffered_response(
     let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(1);
     tokio::spawn(async move {
         let _ = tx.send(Ok(bytes)).await;
-        let (mut recount, mut bounds) = match recount_usage(
-            admission.tokenizer.as_ref(),
-            &admission.prompt_body,
-            &completion_text,
+        let (mut recount, mut bounds) = match recount_with_renewal(
+            &reservation_guard,
+            admission.tokenizer.clone(),
+            admission.prompt_body.clone(),
+            completion_text,
             declared_reasoning_tokens,
-        ) {
+        )
+        .await
+        {
             Ok(recount) => recount,
             Err(err) => {
                 tracing::error!("recount failed after buffered response: {err}");
@@ -883,8 +875,10 @@ async fn streaming_response(
         .unwrap_or_else(|| "text/event-stream".to_string());
 
     let mut upstream = response.bytes_stream();
-    let mut meter = SseMeter::new(admission.strip_injected_usage);
+    let strip_injected_usage = admission.strip_injected_usage;
+    let mut meter = SseMeter::new(strip_injected_usage);
     let mut initial = Vec::new();
+    let mut initial_raw = Vec::new();
     let mut received_bytes = false;
     let mut failed_before_token = false;
     let mut ended_clean = false;
@@ -906,6 +900,7 @@ async fn streaming_response(
         match next {
             Some(Ok(bytes)) => {
                 received_bytes = true;
+                initial_raw.extend_from_slice(&bytes);
                 initial.extend(meter.feed(&bytes));
                 if !meter.counted_completion_text().is_empty() {
                     break;
@@ -921,7 +916,11 @@ async fn streaming_response(
             }
         }
     }
-    if failed_before_token && meter.counted_completion_text().is_empty() && !meter.outcome().exact {
+    if meter.has_error()
+        || (!meter.has_byte_order_mark()
+            && (failed_before_token || ended_clean)
+            && meter.counted_completion_text().is_empty())
+    {
         reservation_guard.release().await;
         return Err(ApiError::BadGateway(
             "upstream stream ended before its first token".to_string(),
@@ -944,17 +943,24 @@ async fn streaming_response(
     // M9: the root-pool routing context rides into the task so the
     // metering write can attribute and settle the bucket reservation.
     let root = admission.root;
-    let reservation_guard = std::sync::Arc::new(std::sync::Mutex::new(reservation_guard));
-    let task_guard = reservation_guard.clone();
+    let mut last_renewal = Instant::now() - RESERVATION_RENEWAL_INTERVAL;
+    let mut delivered = SseMeter::new(strip_injected_usage);
+    let mut awaiting_delivery = Vec::new();
+    let mut client_closed = false;
     tokio::spawn(async move {
-        if !initial.is_empty() && tx.send(Ok(Bytes::from(initial))).await.is_err() {
-            let guard = task_guard.lock().expect("reservation guard lock").take();
-            guard.release().await;
-            return;
+        if !initial.is_empty() {
+            if tx.send(Ok(Bytes::from(initial))).await.is_err() {
+                client_closed = true;
+            } else {
+                delivered.feed(&initial_raw);
+            }
         }
-        loop {
+        while !client_closed {
             let next = tokio::select! {
-                _ = tx.closed() => break,
+                _ = tx.closed() => {
+                    client_closed = true;
+                    break;
+                }
                 next = tokio::time::timeout(STREAM_IDLE_TIMEOUT, upstream.next()) => next,
             };
             let bytes = match next {
@@ -963,43 +969,54 @@ async fn streaming_response(
                     tracing::warn!("upstream stream aborted");
                     break;
                 }
-                Ok(None) => {
-                    ended_clean = true;
-                    break;
-                }
+                Ok(None) => break,
                 Err(_) => break,
             };
+            awaiting_delivery.extend_from_slice(&bytes);
             let forward = meter.feed(&bytes);
-            if !forward.is_empty() && tx.send(Ok(Bytes::from(forward))).await.is_err() {
+            let forwarded = !forward.is_empty();
+            if forwarded && tx.send(Ok(Bytes::from(forward))).await.is_err() {
+                client_closed = true;
                 break;
             }
+            if forwarded {
+                delivered.feed(&awaiting_delivery);
+                awaiting_delivery.clear();
+            }
+            if forwarded && last_renewal.elapsed() >= RESERVATION_RENEWAL_INTERVAL {
+                reservation_guard.renew().await;
+                last_renewal = Instant::now();
+            }
         }
-        let tail = meter.finish();
-        if !tail.is_empty() {
-            let _ = tx.send(Ok(Bytes::from(tail))).await;
+        if !client_closed {
+            let tail = meter.finish();
+            if !tail.is_empty() && tx.send(Ok(Bytes::from(tail))).await.is_err() {
+                client_closed = true;
+            }
         }
         drop(tx);
 
-        if meter.counted_completion_text().is_empty()
-            && !meter.outcome().exact
-            && (!received_bytes || !ended_clean)
-        {
-            let guard = task_guard.lock().expect("reservation guard lock").take();
-            guard.release().await;
+        let meter = if client_closed { delivered } else { meter };
+        let failed = meter.has_error();
+        let metered = meter.has_byte_order_mark() || !meter.counted_completion_text().is_empty();
+        if client_closed && !metered {
+            reservation_guard.release().await;
             return;
         }
         let mut outcome: UsageOutcome = meter.outcome();
-        let (mut recount, mut bounds) = match recount_usage(
-            tokenizer.as_ref(),
-            &prompt_body,
-            &meter.counted_completion_text(),
+        let (mut recount, mut bounds) = match recount_with_renewal(
+            &reservation_guard,
+            tokenizer.clone(),
+            prompt_body.clone(),
+            meter.counted_completion_text(),
             meter.declared_reasoning_tokens(),
-        ) {
+        )
+        .await
+        {
             Ok(recount) => recount,
             Err(err) => {
                 tracing::error!("recount failed after stream: {err}");
-                let guard = task_guard.lock().expect("reservation guard lock").take();
-                guard.release().await;
+                reservation_guard.release().await;
                 return;
             }
         };
@@ -1009,13 +1026,33 @@ async fn streaming_response(
             &mut recount,
             &prompt_body,
             estimate_tokens,
-            true,
+            metered,
             trust_declared_reasoning,
             &requested_model,
             tokenizer.as_ref(),
             bounds,
         );
-        let cost_micros = usage_cost(root.as_ref(), &recount);
+        if failed {
+            recount.recount_flags_json = "[]".to_string();
+        }
+        // 47
+        if client_closed
+            && outcome.exact
+            && recount.gateway_completion_tokens.is_some_and(|gateway| {
+                outcome.completion_tokens >= gateway
+                    && !tributary_recount::completion_is_outside_tolerance(
+                        gateway,
+                        outcome.completion_tokens,
+                    )
+            })
+        {
+            recount.billed_completion_tokens = Some(outcome.completion_tokens);
+        }
+        let cost_micros = if metered {
+            usage_cost(root.as_ref(), &recount)
+        } else {
+            0
+        };
         let event = UsageEvent {
             id: db::new_id(),
             ts: db::now_ms(),
@@ -1028,7 +1065,7 @@ async fn streaming_response(
             completion_tokens: outcome.completion_tokens,
             cost_micros,
             latency_ms: started.elapsed().as_millis().min(i64::MAX as u128) as i64,
-            status: "200".to_string(),
+            status: if failed || !metered { "502" } else { "200" }.to_string(),
         };
         let attribution = root.as_ref().map(|ctx| db::UsageAttribution {
             depositor_id: &ctx.depositor_id,
@@ -1039,26 +1076,58 @@ async fn streaming_response(
             db::insert_usage_event_with_recount(&db, &event, attribution, &recount).await
         {
             tracing::error!("usage insert failed after stream: {err}");
-            let guard = task_guard.lock().expect("reservation guard lock").take();
-            guard.release().await;
+            reservation_guard.release().await;
             return;
         }
-        state.quota.record_request(&subject, admitted_at);
-        let guard = task_guard.lock().expect("reservation guard lock").take();
-        guard.settle(MicroUsd::new(cost_micros)).await;
+        if metered && !failed {
+            state.quota.record_request(&subject, admitted_at);
+        }
+        if metered {
+            reservation_guard.settle(MicroUsd::new(cost_micros)).await;
+        } else {
+            reservation_guard.release().await;
+        }
     });
 
     let body_stream =
         futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (b, rx)) });
-    let body_stream = CleanupStream {
-        inner: Box::pin(body_stream),
-        guard: reservation_guard,
-    };
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type)
         .body(Body::from_stream(body_stream))
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("response build failed: {e}")))
+}
+
+async fn recount_with_renewal(
+    guard: &ReservationGuard,
+    tokenizer: Option<tributary_recount::PreparedTokenizer>,
+    prompt_body: Value,
+    completion_text: String,
+    declared_reasoning_tokens: Option<i64>,
+) -> Result<(db::UsageRecount, tributary_recount::RecountBounds), String> {
+    guard.renew().await;
+    let mut count = tokio::task::spawn_blocking(move || {
+        recount_usage(
+            tokenizer.as_ref(),
+            &prompt_body,
+            &completion_text,
+            declared_reasoning_tokens,
+        )
+        .map_err(|err| err.to_string())
+    });
+    let mut interval = tokio::time::interval(RESERVATION_RENEWAL_INTERVAL);
+    interval.tick().await;
+    loop {
+        tokio::select! {
+            result = &mut count => {
+                return match result {
+                    Ok(result) => result,
+                    Err(err) => Err(format!("recount task failed: {err}")),
+                };
+            }
+            _ = interval.tick() => guard.renew().await,
+        }
+    }
 }
 
 fn recount_usage(

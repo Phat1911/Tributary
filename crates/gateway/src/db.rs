@@ -449,8 +449,10 @@ pub async fn reserve_bucket(
     let lease = db.sql(
         "INSERT INTO quota_reservation_leases \
          (id, instance_id, owner, subject_kind, subject_id, period, window_start, \
-          est_tokens, est_requests, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          est_tokens, est_requests, created_at, last_renewed_at) \
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
+    let now = now_ms();
     sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
         .bind(&bucket.lease_id)
         .bind(&bucket.instance_id)
@@ -461,7 +463,8 @@ pub async fn reserve_bucket(
         .bind(bucket.window_start)
         .bind(bucket.est_tokens)
         .bind(bucket.est_requests)
-        .bind(now_ms())
+        .bind(now)
+        .bind(now)
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await?;
@@ -473,13 +476,27 @@ pub async fn reserve_bucket(
 /// which this function deliberately does NOT touch). Floor guards make a
 /// double-release harmless (bounded at zero, never negative).
 pub async fn release_bucket(db: &Db, bucket: &ReservedBucket) -> sqlx::Result<u64> {
+    release_bucket_inner(db, bucket, None).await
+}
+
+async fn release_bucket_inner(
+    db: &Db,
+    bucket: &ReservedBucket,
+    expired_before: Option<i64>,
+) -> sqlx::Result<u64> {
     let mut transaction = db.pool().begin().await?;
-    let lease = db.sql("DELETE FROM quota_reservation_leases WHERE id = ? AND owner = ?");
-    let deleted = sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
+    let lease = if expired_before.is_some() {
+        db.sql("DELETE FROM quota_reservation_leases WHERE id = ? AND owner = ? AND last_renewed_at <= ?")
+    } else {
+        db.sql("DELETE FROM quota_reservation_leases WHERE id = ? AND owner = ?")
+    };
+    let mut delete = sqlx::query(sqlx::AssertSqlSafe(lease.as_str()))
         .bind(&bucket.lease_id)
-        .bind(&bucket.owner)
-        .execute(&mut *transaction)
-        .await?;
+        .bind(&bucket.owner);
+    if let Some(cutoff) = expired_before {
+        delete = delete.bind(cutoff);
+    }
+    let deleted = delete.execute(&mut *transaction).await?;
     if deleted.rows_affected() == 0 {
         return Ok(0);
     }
@@ -507,12 +524,15 @@ pub async fn release_bucket(db: &Db, bucket: &ReservedBucket) -> sqlx::Result<u6
 }
 
 pub async fn release_reservations_for_instance(db: &Db, instance_id: &str) -> sqlx::Result<()> {
+    let cutoff = now_ms().saturating_sub(crate::quota::reservation_expiry_ms());
     let sql = db.sql(
         "SELECT id, instance_id, owner, subject_kind, subject_id, period, window_start, \
-         est_tokens, est_requests FROM quota_reservation_leases WHERE instance_id = ?",
+         est_tokens, est_requests FROM quota_reservation_leases \
+         WHERE instance_id = ? AND last_renewed_at <= ?",
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(instance_id)
+        .bind(cutoff)
         .fetch_all(db.pool())
         .await?;
     for row in rows {
@@ -527,8 +547,50 @@ pub async fn release_reservations_for_instance(db: &Db, instance_id: &str) -> sq
             est_tokens: row.get("est_tokens"),
             est_requests: row.get("est_requests"),
         };
-        release_bucket(db, &bucket).await?;
+        release_bucket_inner(db, &bucket, Some(cutoff)).await?;
     }
+    Ok(())
+}
+
+pub async fn release_expired_reservations(db: &Db, cutoff: i64) -> sqlx::Result<()> {
+    let sql = db.sql(
+        "SELECT id, instance_id, owner, subject_kind, subject_id, period, window_start, \
+         est_tokens, est_requests FROM quota_reservation_leases WHERE last_renewed_at <= ?",
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(cutoff)
+        .fetch_all(db.pool())
+        .await?;
+    for row in rows {
+        let bucket = ReservedBucket {
+            lease_id: row.get("id"),
+            instance_id: row.get("instance_id"),
+            owner: row.get("owner"),
+            subject_kind: row.get("subject_kind"),
+            subject_id: row.get("subject_id"),
+            period: row.get("period"),
+            window_start: row.get("window_start"),
+            est_tokens: row.get("est_tokens"),
+            est_requests: row.get("est_requests"),
+        };
+        release_bucket_inner(db, &bucket, Some(cutoff)).await?;
+    }
+    Ok(())
+}
+
+pub async fn renew_reservation_lease(
+    db: &Db,
+    bucket: &ReservedBucket,
+    now: i64,
+) -> sqlx::Result<()> {
+    let sql = db
+        .sql("UPDATE quota_reservation_leases SET last_renewed_at = ? WHERE id = ? AND owner = ?");
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(now)
+        .bind(&bucket.lease_id)
+        .bind(&bucket.owner)
+        .execute(db.pool())
+        .await?;
     Ok(())
 }
 

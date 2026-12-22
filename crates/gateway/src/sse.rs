@@ -40,6 +40,8 @@ pub struct SseMeter {
     declared_reasoning_tokens: Option<i64>,
     model: Option<String>,
     exact: bool,
+    error: bool,
+    byte_order_mark: bool,
     /// Set when the current event should be dropped at its boundary.
     drop_current: bool,
 }
@@ -58,6 +60,8 @@ impl SseMeter {
             declared_reasoning_tokens: None,
             model: None,
             exact: false,
+            error: false,
+            byte_order_mark: false,
             drop_current: false,
         }
     }
@@ -65,9 +69,20 @@ impl SseMeter {
     /// Feed a raw upstream chunk; returns the bytes to forward downstream.
     pub fn feed(&mut self, chunk: &[u8]) -> Vec<u8> {
         self.pending.extend_from_slice(chunk);
+        if self.pending.starts_with(b"\xef\xbb\xbf") {
+            self.byte_order_mark = true;
+        }
         let mut out = Vec::new();
         while let Some(pos) = self.pending.iter().position(|&b| b == b'\n' || b == b'\r') {
-            let line: Vec<u8> = self.pending.drain(..=pos).collect();
+            if self.pending[pos] == b'\r' && pos + 1 == self.pending.len() {
+                break;
+            }
+            let end = if self.pending[pos] == b'\r' && self.pending.get(pos + 1) == Some(&b'\n') {
+                pos + 2
+            } else {
+                pos + 1
+            };
+            let line: Vec<u8> = self.pending.drain(..end).collect();
             self.handle_line(&line, &mut out);
         }
         out
@@ -116,6 +131,14 @@ impl SseMeter {
         self.extractor.answer_uncounted()
     }
 
+    pub fn has_error(&self) -> bool {
+        self.error
+    }
+
+    pub fn has_byte_order_mark(&self) -> bool {
+        self.byte_order_mark
+    }
+
     fn handle_line(&mut self, raw_with_nl: &[u8], out: &mut Vec<u8>) {
         let raw = raw_with_nl
             .strip_suffix(b"\r\n")
@@ -151,10 +174,17 @@ impl SseMeter {
     }
 
     fn ingest_payload(&mut self, payload: &[u8]) {
+        if self.error {
+            return;
+        }
         let payload = String::from_utf8_lossy(payload);
         let Ok(value) = tributary_recount::parse_response_json(&payload) else {
             return;
         };
+        if value.get("error").is_some_and(serde_json::Value::is_object) {
+            self.error = true;
+            return;
+        }
         if self.model.is_none()
             && let Some(model) = value.get("model").and_then(|m| m.as_str())
         {
