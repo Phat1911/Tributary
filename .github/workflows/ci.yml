@@ -41,7 +41,8 @@ on:
     # m16/fix-4a: M16-D4a, so the pushed fix head has a CI verdict.
     # m16/fix-4b: M16-D4b, so the pushed fix head has a CI verdict.
     # m16/suite-6: M16-A7, sentences 47 to 50 — the expected-red GO-gate run.
-    branches: [main, m16/suite-5, m16/fix-4a, m16/fix-4b, m16/suite-6]
+    # m16/fix-4c: M16-D4c, so the pushed fix head has a CI verdict.
+    branches: [main, m16/suite-5, m16/fix-4a, m16/fix-4b, m16/suite-6, m16/fix-4c]
   pull_request:
 
 env:
