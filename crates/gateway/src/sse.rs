@@ -174,12 +174,16 @@ impl SseMeter {
     }
 
     fn ingest_payload(&mut self, payload: &[u8]) {
+        if self.error {
+            return;
+        }
         let payload = String::from_utf8_lossy(payload);
         let Ok(value) = tributary_recount::parse_response_json(&payload) else {
             return;
         };
         if value.get("error").is_some_and(serde_json::Value::is_object) {
             self.error = true;
+            return;
         }
         if self.model.is_none()
             && let Some(model) = value.get("model").and_then(|m| m.as_str())

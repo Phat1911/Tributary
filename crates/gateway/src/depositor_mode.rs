@@ -654,17 +654,23 @@ async fn finish_capacity_reservation(
         delete = delete.bind(cutoff);
     }
     let deleted = delete.execute(&mut *transaction).await?;
-    if deleted.rows_affected() == 0 {
+    let live_lease = deleted.rows_affected() > 0;
+    if !live_lease && actual.is_none() {
         return Ok(());
     }
     let burned = actual.map_or("burned_micros", |_| {
         "CASE WHEN burned_micros + ? <= contributed_micros \
          THEN burned_micros + ? ELSE contributed_micros END"
     });
+    let reserved = if live_lease {
+        "CASE WHEN reserved_micros >= ? THEN reserved_micros - ? ELSE 0 END"
+    } else {
+        "reserved_micros"
+    };
     let sql = db.sql(&format!(
         "UPDATE depositor_bucket_positions \
          SET burned_micros = {burned}, \
-             reserved_micros = CASE WHEN reserved_micros >= ? THEN reserved_micros - ? ELSE 0 END, \
+             reserved_micros = {reserved}, \
              updated_at = ? \
          WHERE pool_id = ? AND depositor_id = ? AND provider = ? AND model_family = ?"
     ));
@@ -672,9 +678,12 @@ async fn finish_capacity_reservation(
     if let Some(actual) = actual {
         query = query.bind(actual.micros()).bind(actual.micros());
     }
+    if live_lease {
+        query = query
+            .bind(reservation.estimate.micros())
+            .bind(reservation.estimate.micros());
+    }
     query
-        .bind(reservation.estimate.micros())
-        .bind(reservation.estimate.micros())
         .bind(crate::db::now_ms())
         .bind(&reservation.pool_id)
         .bind(&reservation.depositor_id)
