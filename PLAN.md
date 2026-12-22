@@ -6,6 +6,7 @@
 
 ## Current state
 
+- **M16 / Session D4c: FOUR SENTENCES ABOUT MONEY ON A STREAM on `m16/fix-4c` (2026-12-22).** Sentences 47 to 50 are implemented at `402ed2a`; the full doctrine suite is 49/49 test functions green on SQLite and Postgres, covering all 50 numbered sentences and legs. No test or audit proof changed. Code head `b60a4e2` is on the explicit CI trigger and [run 51041829878](https://github.com/Phat1911/Tributary/actions/runs/51041829878) is green.
 - **M16 / Session A7: FOUR SENTENCES ABOUT MONEY ON A STREAM on `m16/suite-6` (2026-12-17).** Sentences 47 to 50 are RED on the D4b head `e41be7b`; the 45 earlier test functions stay GREEN on SQLite and Postgres. The suite, rig, SPEC round-five marker and explicit CI trigger are pushed, not merged. Suite head `d15f68e` has the expected-red CI verdict; leg evidence, deterministic interleavings and cleanup are in Session M16-A7 below.
 - **M16 / Session D4b: VERIFIER START, CHARACTER ESTIMATE, FORWARDED COUNT, n AND OLD ROWS on `m16/fix-4b` (2026-12-16).** Sentences 41, 43, 44, 45 and 46 are implemented at `637f6cf`; the full doctrine suite is 45/45 test functions green on SQLite and Postgres, covering all 46 numbered sentences and legs. Five more C7 proofs are retired with assertions unchanged. Code/retirement head `586273e` is on the explicit CI trigger; [run 49798389022](https://github.com/Phat1911/Tributary/actions/runs/49798389022) is **GREEN on all six jobs**.
 - **M16 / Session D4a: RESERVATIONS, STREAMS AND FAILURES on `m16/fix-4a` (2026-12-15).** Sentences 38, 39, 40 and 42 are implemented at `fa10c75`, with shutdown/BOM regressions fixed at `00dc030`; migration 0024 adds lease liveness on both engines. Seven C7 proofs are retired with assertions unchanged. Later-session sentences 41, 43, 44, 45 and 46's migration leg remain red. Final CI: [run 49555684989](https://github.com/Phat1911/Tributary/actions/runs/49555684989) is red only in the Rust gateway-test step, with doctrine 40 green / 5 red exactly as reserved; its non-gateway workspace, fmt and both Clippy steps and the other five jobs are green.
@@ -91,6 +92,25 @@
 | M16 | **round three Session D3c — extractor and runtime verifier implemented; final two proofs retired** | T3/T4/T5 close the earlier frozen contradictions. The image registry is generated from one source with fixtures excluded; no second hand-written registry remains. D3c implementation head `4864b6e` is on the explicit CI push trigger. Final doctrine/workspace/CI verdict is in the session report; SPEC's M16 box stays reopened until the re-audit closes |
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
+
+### 2026-12-22 — Session M16-D4c: four sentences about money on a stream (doctrine-suite step 14, Session B)
+
+**Scope and branch.** `m16/fix-4c` was cut from `origin/m16/suite-6` `674aadc`; product implementation is `402ed2a`, and `b60a4e2` adds the explicit CI push trigger. No test, assertion, audit proof, dependency, SPEC file or `DIRECTOR.md` changed. No migration was needed: the lease-missing settle and heartbeat updates use the existing portable sqlx queries on SQLite and Postgres.
+
+**What changed, by sentence.** 47: a disconnect after content writes and settles the delivered prefix, including absent/null/zero/honest usage and split events; zero delivered content still releases without a row. 48: close-at-last-byte and upstream EOF share the same row and settlement, with no duplicate finalize. 49: buffered and streaming recounts renew before and during a `spawn_blocking` count; settle with an already-expired lease adds clipped served cost without subtracting reserved twice. 50: the meter stops ingesting at the first error while forwarding continues; the row is 502 with empty flags and prefix-only cost, and neither it nor a first-event error consumes a request limit.
+
+**Finalization design, five lines.**
+1. Ordinary upstream EOF finalizes the upstream meter after its tail send.
+2. Client close or a failed content/tail send finalizes a second meter fed only successfully forwarded byte groups.
+3. A close with zero delivered content releases both reservations and writes no row.
+4. Delivered content is recounted with lease renewal, then one usage row lands; midstream errors use status 502 and empty flags.
+5. Metered prefixes settle once; un-metered non-disconnect failures release, and failed streams never call `record_request`.
+
+**Verification.** All four baseline failures became focused dual-DB passes. Full doctrine is **49 passed / 0 failed**, covering all 50 sentences and legs on SQLite AND Postgres. Audits are **7 green / 16 ignored**, **1 green / 14 ignored**, and **5 green / 12 ignored**; every clean probe is green and no ignore changed. Gateway units are 21/21. Code-head CI [51041829878](https://github.com/Phat1911/Tributary/actions/runs/51041829878) is green on all six jobs, including the whole workspace, fmt, both Clippy `-D warnings` legs and standing pins. Final docs-head CI is reported in DONE.
+
+**Comments, dependencies and site.** 1 added comment line against 121 added product-code lines; no dependency changed. Evidence stays under `target/m16-d4c`; the isolated Postgres container/volume is removed at close. No Docker image build, chain call or external network test was attempted. Final branch head, CI verdict and reclaimed bytes are stated in the DONE report.
+
+**Fast jump.** `crates/gateway/src/{chat,sse,depositor_mode}.rs` · `.github/workflows/ci.yml` · `README.md` · `PLAN.md`.
 
 ### 2026-12-17 — Session M16-A7: four sentences about money on a stream (doctrine-suite step 14, Session A)
 
