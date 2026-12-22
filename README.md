@@ -235,6 +235,31 @@ run (distributable $0.0378, fee $0.003024, paid out $0.034776):
 
 ![The settlement screen: each depositor's contributed, burned and earned, and the result of a settle run](docs/images/settlement-screen.png)
 
+## How the CoinGecko API is used
+
+Tributary entered the Long Tail (CoinGecko x Superteam, AI Agents track) with one new,
+separate feature built from 1 December 2026: the **spend guard** (M15), in `crates/price`.
+It is the part of the product that refuses to move money on a bad price.
+
+- One endpoint: `/api/v3/simple/price?ids=usd-coin,solana&vs_currencies=usd` (`crates/price/src/lib.rs`).
+- Prices are integers in parts per million (999,646 means 0.999646 US dollars); no float touches money.
+- The answer is cached for 60 seconds and refused when older than 300 seconds.
+- The guard refuses when USDC is more than 0.5% off its peg (`PEG_TOLERANCE_PPM`), or when the price is missing or stale; an override exists and is stamped on the record.
+- It runs before the operator's `prepay_renter` and `post_root` commands build an instruction, and the control plane shows the same cached price to the dashboard.
+- Tests: `cargo test -p tributary-price` (12); the live call is `coingecko_live_smoke`, ignored unless `COINGECKO_API_KEY` is set and `--ignored` is passed.
+- Credentials come from the environment only: `COINGECKO_API_KEY`, `COINGECKO_API_PLAN` (`demo` or `analyst`), `COINGECKO_API_URL`. No key is in the repository; `deploy/.env.example` lists the names.
+- Data by CoinGecko. The public host requires a descriptive `User-Agent` (A-094); the code sends one.
+
+A limit, said plainly: the guard is off-chain, inside the operator's tools; it does not guard a renter who prepays directly from a wallet, and 0.5% is a refusal threshold, not a promise.
+
+The build story, for the Long Tail bonus bounty, is in `docs/longtail-article.md`.
+
+## How Solana is used
+
+- `programs/pool`: an Anchor program for a prepaid escrow in USDC. A renter prepays from their own wallet (`prepay_renter`); at each window the operator posts one Merkle root of the payouts (`post_root`) under a bond; anyone may challenge the root inside a 100-slot window; each depositor claims a leaf (`claim`); unspent money returns only to the renter who paid it (`refund_renter`).
+- Solana gives the two things the design needs: an account no single key can move, and public receipts a stranger can open. The devnet record, with six transactions, is in `docs/devnet-m11.md` and on the receipts page (`landing/proof`).
+- The program is live on devnet since 28 November 2026, governed by a 2-of-2 multisig (both keys the founder's today; 2-of-3 is the planned posture). Test network only; no real money has moved.
+
 ## What exists today
 
 | Part | State | Evidence |
