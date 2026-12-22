@@ -27,6 +27,7 @@
   .small h2{font-size:clamp(34px,5vw,70px)}
   .tiny{position:fixed;bottom:3vh;left:0;right:0;text-align:center;color:#475569;font-size:14px}
   .rcpt{display:inline-block;padding:.35rem .8rem;border:1px solid #14b8a6;border-radius:999px;background:transparent;color:#14b8a6;font-size:.85em;text-decoration:none}
+  a{text-decoration:none}
   .rcpt:hover{background:rgba(20,184,166,.15)}
   .proof-row{display:flex;align-items:center;justify-content:center;gap:1.5vw}
   .proof-row table{flex:none}
@@ -40,72 +41,60 @@
   <div class="slide active">
   <div class="kicker">Problem</div>
   <h2>Who is left out? A <span class="accent">one-person author</span> with one machine.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• The author can invoice a team that trusts it.<br>• What no invoice carries is a stranger's prepayment.<br>• A processor holds the money; the author's meter counts.<br>• <a class="accent" href="https://antseed.com/docs/faq/" target="_blank" rel="noopener">Antseed's FAQ</a>: "no billing stack to build"<br>• Assumed; no buyer has said so.</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://zenodo.org/records/24570374" target="_blank" rel="noopener">Zenodo census 2026</a> (950,468 derivative models) · <a style="color:#64748b" href="https://discuss.huggingface.co/t/are-you-monetizing-your-ai-models-and-how/168783" target="_blank" rel="noopener">Hugging Face forum</a>, 29 Sep 2025: "how are developers actually monetizing their models?"</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• The author can bill a team that trusts him<br>• A stranger has no reason to pay in advance<br>• Only his own count says what he delivered<br>• A payment company holds the money; the count is his<br>• No buyer has said so yet</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://discuss.huggingface.co/t/are-you-monetizing-your-ai-models-and-how/168783" target="_blank" rel="noopener">Hugging Face forum</a>, 29 September 2025: "how are developers actually monetizing their models?"</div>
   </div>
 
   <div class="slide">
   <div class="kicker">What exists today</div>
   <h2>OpenRouter: one account, one bill, <span class="accent">two rules</span>.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• <a class="accent" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">15M+ developers · 100+ providers</a><br>• <a class="accent" href="https://openrouter.ai/blog/announcements/openrouter-is-joining-stripe" target="_blank" rel="noopener">10+ trillion tokens a day, 19 August 2026</a><br>• <a class="accent" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">"A work email on your company domain"</a><br>• <a class="accent" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">"Monthly invoicing to OpenRouter. Required"</a><br>• <a class="accent" href="https://openrouter.ai/terms" target="_blank" rel="noopener">Unused credit back within 24 hours; never in crypto</a></div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://openrouter.ai/providers/apply" target="_blank" rel="noopener">OpenRouter, become a provider</a> · <a style="color:#64748b" href="https://openrouter.ai/terms" target="_blank" rel="noopener">OpenRouter terms</a>, updated 31 August 2026</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• <a class="accent" href="https://openrouter.ai/providers/apply/" target="_blank" rel="noopener">OpenRouter: a marketplace; a company email to sell</a><br>• <a class="accent" href="https://antseed.com/docs/provide/" target="_blank" rel="noopener">Antseed: a seller runs its software and pays fees</a><br>• <a class="accent" href="https://replicate.com/docs/guides/push-a-model" target="_blank" rel="noopener">Replicate: sells your model, keeps the customer</a><br>• Each takes a company, a program, or the customer</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">the three pages linked above.</div>
   </div>
 
   <div class="slide">
   <div class="kicker">Solana University Hackathon · Nov 27–29 · Da Nang</div>
   <h1>TRIBUTARY</h1>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• <span class="accent">The money is held by software.</span><br>• Today: one seller, who brings its own buyer.<br>• Test network; fake money; every key mine today.</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Today: one seller, me.</div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Built on Solana · Hong Phat, Da Nang · <a style="color:#64748b" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a></div>
   </div>
 
   <div class="slide">
   <div class="kicker">Our solution · 1 of 2</div>
   <h2>The seller's <span class="accent">own machine</span>.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• The model stays on the seller's machine.<br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">Provider keys encrypted on the gateway.</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">Every request counted; no key overspends its budget.</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">Reachable by public address, forwarded port, or tunnel</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">Own provider accounts: none allowed today</a></div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, At a glance and Security and known limits · <a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">docs/onboarding-org-admin.md</a>, step 6</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• The model runs on the seller's own machine<br>• My software sits on my machine<br>• It carries and counts every request<br>• The seller installs nothing of mine</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, At a glance</div>
   </div>
 
   <div class="slide">
   <div class="kicker">Our solution · 2 of 2</div>
   <h2>An escrow<br><span class="accent">only the program can move</span>.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• At each window: one sealed summary of what was served<br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">Anyone may challenge within 100 slots, about forty seconds</a><br>• Built and run on the test network; every key mine<br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">A false summary costs the operator's deposit</a><br>• A receipt to prove it: designed, not yet built</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, "The program, precisely" · claim-back: in the program; last run 2 November; not yet run on the version since 28 November</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Buyers pay in advance into a locked account<br>• At each period: one summary of what was delivered<br>• Anyone can object within a set period<br>• A false summary costs my deposit, money I put up<br>• A receipt: designed, not yet built; unspent money returns</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, "The program, precisely"</div>
   </div>
 
   <div class="slide">
   <div class="kicker">Proof · market</div>
-  <h2 style="font-size:clamp(28px,3.2vw,48px)">Antseed is ahead. <span class="accent">Who would still come?</span></h2>
+  <h2 style="font-size:clamp(28px,3.2vw,48px)">Antseed is ahead. <span class="accent">Who still comes?</span></h2>
   <div class="proof-row">
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6;flex:1">• <a class="accent" href="https://antseed.com/" target="_blank" rel="noopener">367 providers · 700+ models · 52,294 active users</a><br>• <a class="accent" href="https://github.com/AntSeed/antseed/issues" target="_blank" rel="noopener">15 users filed 32 issues; 8 about a node</a><br>• <a class="accent" href="https://antseed.com/docs/provide/" target="_blank" rel="noopener">Their seller: Node.js 20, ETH for gas, a key</a><br>• <a class="accent" href="https://antseed.com/docs/commands/" target="_blank" rel="noopener">Said fairly: they also ship a tunnel and a forwarder</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/docs/onboarding-org-admin.md" target="_blank" rel="noopener">Ours: an endpoint and a wallet; no node to run</a></div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6;flex:1">• <a class="accent" href="https://antseed.com/" target="_blank" rel="noopener">Antseed is ahead of me: 367 sellers</a><br>• <a class="accent" href="https://github.com/AntSeed/antseed/issues" target="_blank" rel="noopener">15 users filed 32 reports; 8 about its software</a><br>• <a class="accent" href="https://antseed.com/docs/payments/" target="_blank" rel="noopener">There: a channel per pair; the seller's node pays the gas</a><br>• Here: one summary per period; my software pays<br>• Solana: a fraction of a cent; Base: a fifth, plus more</div>
   <a class="proof-qr" href="https://tributary-landing-woad.vercel.app/proof/" target="_blank" rel="noopener"><img src="qr-proof.png" alt="QR code">The receipts</a>
   </div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://antseed.com/" target="_blank" rel="noopener">antseed.com</a> · Antseed, <a style="color:#64748b" href="https://antseed.com/docs/provide/" target="_blank" rel="noopener">become a provider</a> and <a style="color:#64748b" href="https://antseed.com/docs/commands/" target="_blank" rel="noopener">commands</a> · <a style="color:#64748b" href="https://github.com/AntSeed/antseed/issues" target="_blank" rel="noopener">GitHub issues</a> #1203 #1287 #1499 #1501 #1509 #1526 #1975 #2021</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://antseed.com/" target="_blank" rel="noopener">antseed.com</a> · Antseed, <a style="color:#64748b" href="https://antseed.com/docs/payments/" target="_blank" rel="noopener">payments</a> · Solana, fees · Base, network fees</div>
   </div>
-  <div class="slide">
-  <div class="kicker">Proof · market · 2 of 2</div>
-  <h2 style="font-size:clamp(28px,3.2vw,48px)">Said fairly: who should <span class="accent">not</span> come.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• <a class="accent" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">A buyer who pays by card should keep it</a><br>• <a class="accent" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">Anyone who needs mainnet today: not yet</a><br>• Anyone who wants many models: 367 there, one here<br>• Fake money; every key mine today<br>• No customer has confirmed a switch: asked 0, yes 0</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://antseed.com/docs/payments" target="_blank" rel="noopener">Antseed, payments</a> ("Buyers never pay gas") · <a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a> ("a Solana program on devnet") · Receipts: the questions slide</div>
-  </div>
+
   <div class="slide">
   <div class="kicker">Opportunity</div>
-  <h2 style="font-size:clamp(28px,3.2vw,48px)">A large pool, a small market today, <span class="accent">a plan</span>.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Hub: <a class="accent" href="https://zenodo.org/records/24570374" target="_blank" rel="noopener">950,468 models</a>. Rival: <a class="accent" href="https://antseedstats.com/" target="_blank" rel="noopener">$700k settled</a>, 2,465 of 50,375 paid<br>• Fee 4%: $10 a seller a month, a guess<br>• Early adopters: solo makers with a team waiting<br>• Start: ten conversations (the next slide)<br>• After a yes: self-serve page, public channel, gateway button</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">antseedstats.com, 21 December 2026 · Zenodo census, 26 November 2026 · Replicate's public L40S price, $3.51 an hour</div>
+  <h2>Go to <span class="accent">market</span>.</h2>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Hub: <a class="accent" href="https://zenodo.org/records/24570374" target="_blank" rel="noopener">950,468 models</a>. Rival: <a class="accent" href="https://antseedstats.com/" target="_blank" rel="noopener">$700k settled</a>, 2,465 of 50,375 paid<br>• Early adopters: solo makers with a team waiting<br>• This week: 15 messages, 1 thread, 5 introductions, 1 listing<br>• After a yes: self-serve page, public channel, gateway button</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">antseedstats.com, 21 December 2026 · Zenodo census, 26 November 2026</div>
   </div>
 
   <div class="slide">
   <div class="kicker">Why us</div>
   <h2>Built for <span class="accent">myself</span> first.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Hong Phat · second-year IT student, Da Nang<br>• <a class="accent" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">600 commits in two months, alone</a><br>• 4 review rounds by AI models that wrote none<br>• OpenRouter solved the price, not paying a person<br>• I build, audit, repeat.</div>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Hong Phat · second-year IT student, Da Nang<br>• About a year in web2 development; half a year in web3<br>• <a class="accent" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">600 commits in two months, alone</a><br>• Review rounds by AI models that wrote none<br>• OpenRouter eased the price, not paying a person</div>
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a></div>
-  </div>
-
-  <div class="slide">
-  <div class="kicker">The ask</div>
-  <h2>Ten conversations. Twenty minutes. <span class="accent">Five questions.</span></h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Four node-runners, three authors, three buying teams<br>• From this room: introductions, not interviews<br>• I continue if three of seven give their own reason<br>• One buyer writes an amount; one model gets listed<br>• Every answer published; a test-network payment does not count</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a> · The full kill clause and the five questions: the Q&A brief, Q15</div>
   </div>
 
   <div class="slide">
