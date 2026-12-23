@@ -38,7 +38,8 @@ on:
     # so its pushed head gets a CI verdict (workflow step 8); drop when closed.
     # so its pushed head gets a CI verdict (workflow step 8); drop when closed.
     # CI verdict before handoff (workflow step 8); drop it when it merges.
-    branches: [main]
+    # m16/suite-7: M16-A8, sentences 51 to 55 — expected-red GO-gate run.
+    branches: [main, m16/suite-7]
   pull_request:
 
 env:
