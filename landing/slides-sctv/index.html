@@ -147,7 +147,7 @@
   const v=document.getElementById('demo-video');
   function go(n){i=Math.max(0,Math.min(s.length-1,n));
     s.forEach((x,k)=>x.classList.toggle('active',k===i));
-    if(location.hash!=='#/'+(i+1)) history.replaceState(null,'','#/'+(i+1));
+    try{if(location.hash!=='#/'+(i+1)) history.replaceState(null,'','#/'+(i+1));}catch(_){}
     if(v){if(s[i]&&s[i].classList.contains('video-slide')){try{v.currentTime=0;const p=v.play();if(p&&p.catch)p.catch(()=>{});}catch(_){}}else{v.pause();}}}
   addEventListener('keydown',e=>{
     if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown')go(i+1);
