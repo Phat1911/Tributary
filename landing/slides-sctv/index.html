@@ -41,6 +41,8 @@
   .split .points .proof-qr img{width:120px;height:120px;border-radius:10px}
   .split.wide .shot{flex-basis:68%;max-width:68%}
   .split .src{width:100%;text-align:center}
+  .video-slide{padding:0;gap:0}
+  .video-slide video{width:100%;height:100%;object-fit:contain;background:#000}
   .proof-row{display:flex;align-items:center;justify-content:center;gap:1.5vw}
   .proof-row table{flex:none}
   .proof-qr{flex:none;display:flex;flex-direction:column;align-items:center;gap:.6vh;color:#64748b;font-size:clamp(14px,1.1vw,18px);text-decoration:none}
@@ -71,21 +73,11 @@
   <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)">Built on Solana · Hong Phat, Da Nang · <a style="color:#64748b" href="https://github.com/Phat1911/Tributary" target="_blank" rel="noopener">github.com/Phat1911/Tributary</a></div>
   </div>
 
-  <div class="slide">
-  <div class="kicker">Our solution · 1 of 2</div>
-  <h2>The seller's <span class="accent">own machine</span>.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• The model runs on the seller's own machine<br>• My software sits on my machine<br>• It carries and counts every request<br>• The seller installs nothing of mine</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, At a glance</div>
+  <div class="slide video-slide">
+  <video id="demo-video" src="stage-2.mp4" preload="auto" playsinline poster="stage-2-poster.png" aria-label="Tributary in 26 seconds: the model on the seller's own machine through the gateway; the prepay and the escrow on Solana; the summary; a challenge; the slash of a false summary's deposit"></video>
   </div>
 
-  <div class="slide">
-  <div class="kicker">Our solution · 2 of 2</div>
-  <h2>An escrow<br><span class="accent">only the program can move</span>.</h2>
-  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Buyers pay in advance into a locked account<br>• At each period: one summary of what was delivered<br>• Anyone can object within a set period<br>• A false summary costs my deposit, money I put up<br>• A receipt: designed, not yet built; unspent money returns</div>
-  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, "The program, precisely"</div>
-  </div>
-
-  <div class="slide split">
+<div class="slide split">
   <div class="kicker">Proof · market</div>
   <h2 style="font-size:clamp(28px,3.2vw,48px)">Antseed is ahead. <span class="accent">Who still comes?</span></h2>
   <div class="row">
@@ -152,15 +144,33 @@
 
 <script>
   const s=[...document.querySelectorAll('.slide')];let i=0;
+  const v=document.getElementById('demo-video');
   function go(n){i=Math.max(0,Math.min(s.length-1,n));
     s.forEach((x,k)=>x.classList.toggle('active',k===i));
-    if(location.hash!=='#/'+(i+1)) history.replaceState(null,'','#/'+(i+1));}
+    if(location.hash!=='#/'+(i+1)) history.replaceState(null,'','#/'+(i+1));
+    if(v){if(s[i]&&s[i].classList.contains('video-slide')){try{v.currentTime=0;const p=v.play();if(p&&p.catch)p.catch(()=>{});}catch(_){}}else{v.pause();}}}
   addEventListener('keydown',e=>{
     if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown')go(i+1);
     if(e.key==='ArrowLeft'||e.key==='PageUp')go(i-1);});
-  addEventListener('click',e=>{if(!e.target.closest('a'))go(i+1)});
+  addEventListener('click',e=>{if(e.target.closest('a')||e.target.closest('video'))return;go(i+1)});
+  if(v)v.addEventListener('click',()=>{v.currentTime=0;const p=v.play();if(p&&p.catch)p.catch(()=>{});});
   const m=location.hash.match(/^#\/?(\d+)/); go(m ? +m[1]-1 : 0);
   if(location.search.includes('clean')) document.querySelector('.tiny').style.display='none';
 </script>
 </body>
 </html>
+<div class="slide">
+  <div class="kicker">Our solution · 1 of 2</div>
+  <h2>The seller's <span class="accent">own machine</span>.</h2>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• The model runs on the seller's own machine<br>• My software sits on my machine<br>• It carries and counts every request<br>• The seller installs nothing of mine</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, At a glance</div>
+  </div>
+
+  <div class="slide">
+  <div class="kicker">Our solution · 2 of 2</div>
+  <h2>An escrow<br><span class="accent">only the program can move</span>.</h2>
+  <div class="sub" style="font-size:clamp(16px,1.4vw,26px);line-height:1.6">• Buyers pay in advance into a locked account<br>• At each period: one summary of what was delivered<br>• Anyone can object within a set period<br>• A false summary costs my deposit, money I put up<br>• A receipt: designed, not yet built; unspent money returns</div>
+  <div style="color:#64748b;font-size:clamp(14px,1.1vw,18px)"><a style="color:#64748b" href="https://github.com/Phat1911/Tributary/blob/main/README.md" target="_blank" rel="noopener">README</a>, "The program, precisely"</div>
+  </div>
+
+  
