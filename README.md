@@ -1,4 +1,9 @@
 # Tributary
+![A request through a member key, then the row that counts it](docs/readme-main-flow.gif)
+
+A 26-second video with sound: [the model on the seller's own machine, counted by the gateway](https://tributary-landing-woad.vercel.app/slides-sctv/stage-2.mp4).
+
+The 26-second demo, silent with captions: [the model on the seller's own machine, the escrow, the summary, a challenge, the slash](https://tributary-landing-woad.vercel.app/slides-sctv/readme-demo.mp4).
 
 [![CI](https://github.com/Phat1911/Tributary/actions/workflows/ci.yml/badge.svg)](https://github.com/Phat1911/Tributary/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Phat1911/Tributary)](https://github.com/Phat1911/Tributary/releases)
