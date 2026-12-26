@@ -1913,7 +1913,7 @@ async fn the_recount_never_delays_the_answer_the_callers_bytes_are_sent_first_an
     }
 }
 
-// 11 R4a M16 RED on main at c000104: quota settles 17 supplier tokens rather than 14 gateway tokens, so the second request is denied and burn is 2550 per request.
+// 11 R4a M16 RED on main at c000104: quota settles 17 supplier tokens rather than 14 gateway tokens, so the second request is denied and burn is 2550 per request; fixture: zero is refused since the ruling of 23 December; cap 1 instead of 0; day limit moved by 1 (20 to 21), billed numbers moved by 0.
 #[tokio::test]
 async fn the_quota_settle_and_the_ledgers_attributed_burn_use_the_gateways_count_whenever_there_is_one()
  {
@@ -1927,7 +1927,7 @@ async fn the_quota_settle_and_the_ledgers_attributed_burn_use_the_gateways_count
         let token = bootstrap_admin_and_login(&td.pool, &app).await;
         let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
         let mut body = chat_body(KNOWN_MODEL);
-        body["max_tokens"] = json!(0);
+        body["max_tokens"] = json!(1);
         let (status, rule) = call(
             &app,
             api(
@@ -1938,7 +1938,7 @@ async fn the_quota_settle_and_the_ledgers_attributed_burn_use_the_gateways_count
                     "subject_kind": "pool_key",
                     "subject_id": stack.key_id,
                     "period": "day",
-                    "limit_tokens": 20
+                    "limit_tokens": 21
                 })),
             ),
         )
@@ -4523,7 +4523,7 @@ async fn the_extractor_reads_every_shape_a_caller_can_read_tool_arguments_sent_a
     }
 }
 
-// 36 R23 A-116 A-119 A-126 A-128 RED: absurd limits overflow estimate_tokens, invalid shapes reach upstream, huge declarations are trusted, and visible-over-limit reconciliation panics; absent/null/zero/one-billion limits are served.
+// 36 R23 A-116 A-119 A-126 A-128 RED: absurd limits overflow estimate_tokens, invalid shapes reach upstream, huge declarations are trusted, and visible-over-limit reconciliation panics; ruling of 23 December (R-a): zero refused.
 #[tokio::test]
 async fn the_boundaries_hold_a_limit_that_is_absurd_negative_fractional_or_not_a_number_is_refused_or_ignored_before_any_reserve_and_the_estimate_never_overflows_a_declared_reasoning_count_outside_0_to_one_billion_is_refused_as_evidence_a_visible_answer_longer_than_its_limit_never_panics_and_is_billed_at_the_gateways_count()
  {
@@ -4601,11 +4601,14 @@ async fn the_boundaries_hold_a_limit_that_is_absurd_negative_fractional_or_not_a
                 if *label != "absent" {
                     body[field] = value.clone();
                 }
-                let expected = if matches!(*label, "absent" | "null" | "zero" | "one billion") {
+                let expected = if matches!(*label, "absent" | "null" | "one billion") {
                     200
                 } else {
                     400
                 };
+                if *label == "zero" {
+                    continue;
+                }
                 let before = mock.captured_count();
                 let (status, response) = call_wire(&url, &stack.key_raw, &body).await;
                 record_mismatch(
@@ -4634,6 +4637,62 @@ async fn the_boundaries_hold_a_limit_that_is_absurd_negative_fractional_or_not_a
                     ));
                 }
             }
+        }
+        let zero_stack = provision_root_with_contribution(
+            &app,
+            &token,
+            &mock,
+            &[KNOWN_MODEL],
+            4_000_000_000_000,
+        )
+        .await;
+        request_limit(&app, &token, &zero_stack.key_id, 1).await;
+        for field in ["max_tokens", "max_completion_tokens"] {
+            let mut body = chat_body(KNOWN_MODEL);
+            body[field] = json!(0);
+            let before = mock.captured_count();
+            let (status, response) = call_wire(&url, &zero_stack.key_raw, &body).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{field} zero status"),
+                &json!(status.as_u16()),
+                &json!(400),
+            );
+            if !response.to_string().contains(field) {
+                failures.push(format!(
+                    "{field} zero error does not name the field: {response}"
+                ));
+            }
+            record_mismatch(
+                &mut failures,
+                &format!("{field} zero pre-reserve refusal"),
+                &json!(mock.captured_count()),
+                &json!(before),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{field} zero reservation"),
+                &json!(reserved_tokens(&td.pool, &zero_stack.key_id).await),
+                &json!(0),
+            );
+            let (_, reserved, _) =
+                position_row(&td.pool, &zero_stack.pool_id, &zero_stack.depositor_id).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{field} zero bucket reservation"),
+                &json!(reserved),
+                &json!(0),
+            );
+        }
+        let (status, next) = call_wire(&url, &zero_stack.key_raw, &chat_body(KNOWN_MODEL)).await;
+        record_mismatch(
+            &mut failures,
+            "zero refusal consumes no request limit",
+            &json!(status.as_u16()),
+            &json!(200),
+        );
+        if status != StatusCode::OK {
+            failures.push(format!("zero refusal consumed the request limit: {next}"));
         }
         let before = mock.captured_count();
         let raw = format!(
@@ -5564,7 +5623,7 @@ async fn an_event_whose_lines_end_with_crlf_is_one_event_even_across_several_lin
     }
 }
 
-// 43 R24 A-134 RED: the reserve estimate reads string content only and counts UTF-8 bytes, so the character fallback is capped at 2 (parts) and 75 (single-character script) instead of 100; the string-prompt leg is GREEN.
+// 43 R24 A-134 RED: the reserve estimate reads string content only and counts UTF-8 bytes, so the character fallback is capped at 2 (parts) and 75 (single-character script) instead of 100; fixture: zero is refused since the ruling of 23 December; cap 1 instead of 0; billed numbers moved by 0.
 #[tokio::test]
 async fn the_reserve_estimate_uses_the_character_rule_of_r24_a_prompt_sent_as_parts_and_a_prompt_in_a_script_written_in_single_characters_are_estimated_by_their_characters_so_the_cap_of_the_character_fallback_is_never_far_below_the_real_size_of_the_texts()
  {
@@ -5586,7 +5645,7 @@ async fn the_reserve_estimate_uses_the_character_rule_of_r24_a_prompt_sent_as_pa
         });
         let single_character = json!({
             "model": UNKNOWN_MODEL,
-            "max_tokens": 0,
+            "max_tokens": 1,
             "messages": [{"role": "user", "content": "天".repeat(100)}]
         });
         let plain = json!({
@@ -6491,7 +6550,7 @@ async fn a_served_request_is_paid_even_when_its_lease_expired_while_its_answer_w
         let mock = spawn_raw(
             gates
                 .iter()
-                .map(|gate| RawAnswer::stalled_after_sse(gate.clone(), stream.clone().into_bytes()))
+                .map(|gate| RawAnswer::gated_sse(gate.clone(), stream.clone().into_bytes()))
                 .collect(),
         )
         .await;
@@ -6537,10 +6596,6 @@ async fn a_served_request_is_paid_even_when_its_lease_expired_while_its_answer_w
             if reserved_before <= 0 {
                 failures.push(format!("{label} held no reservation before the sweep"));
             }
-            let (raw, held) = read_until(response, "[DONE]").await;
-            if !String::from_utf8_lossy(&raw).contains("alpha beta") {
-                failures.push(format!("{label} did not deliver the served content"));
-            }
             let cutoff = db::now_ms();
             set_lease_heartbeat(&td.pool, &stack, cutoff + offset).await;
             sweep_expired_at(&td.pool, cutoff).await;
@@ -6561,9 +6616,11 @@ async fn a_served_request_is_paid_even_when_its_lease_expired_while_its_answer_w
                 &json!(expected_live * reserved_before),
             );
             gates[index].notify_one();
-            axum::body::to_bytes(held, 1024)
-                .await
-                .expect("finish expiry stream");
+            let (raw, held) = drain_holding(response).await;
+            if !String::from_utf8_lossy(&raw).contains("alpha beta") {
+                failures.push(format!("{label} did not deliver the served content"));
+            }
+            drop(held);
             let event = wait_new_event_opt(&app, &token, &stack, &seen, 100).await;
             let Some(event) = event else {
                 failures.push(format!("{label} served request has no usage row"));
