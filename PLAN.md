@@ -6,6 +6,7 @@
 
 ## Current state
 
+- **M16 / Session A8c: THE TWO 27 DECEMBER RULINGS on `m16/suite-7` (2026-12-27).** R-a is withdrawn: sentence 36 accepts zero again. R-b stands: sentence 28 now expects the larger bound, and sentence 55 contains only the two-limit reservation legs. Sentences 11 and 43's cap-1 fixtures stay untouched. The full suite is 49 passed / 5 failed, sentence 49 is 20/20 beside the eight-thread suite, C8 is 6/6, and fmt/Clippy are clean. Pushed-head CI is recorded below.
 - **M16 / Session A8b: THREE OLDER FIXTURES AND THE SENTENCE-49 RACE on `m16/suite-7` (2026-12-26).** Sentence 36 is RED at the newly refused zero leg on today's product; sentences 11 and 43 are GREEN with cap 1, and sentence 49 is deterministic with the sweep ordered before content and renewal. Local evidence: 49 passed / 5 failed, sentence 49 20/20 under an eight-thread suite, C8 6/6, fmt and Clippy clean. Pushed-head CI is recorded below.
 - **M16 / Session A8: THE FIX-ROUND PINS AND FOUR NEW RULINGS on `m16/suite-7` (2026-12-23).** Sentences 51, 52, 54 and 55 are RED for the stated reasons; sentence 53 is GREEN by design, and sentence 47 is GREEN at 500 after the founder's option-1 ruling. The 49-function baseline and C8's six proofs are green before the edits. The suite, rig and explicit CI trigger are isolated in `target/wt-a8`; pushed-head CI and cleanup are recorded below.
 - **M16 / Session C8: RE-AUDIT OF MONEY ON A STREAM on `m16/audit-4` (2026-12-22; model GLM 5.4).** Sentences 47 to 50 hold on their own terms: the lease-sweep leads are clean (L3, L4) and the error-suffix and request-limit leads are measured and accepted by the doctrine (L5, L6). Three PoC-backed findings A-144..A-146 (2 med, 1 low) in `crates/gateway/tests/m16_audit_4.rs` (6/6 green on SQLite + Postgres): A-144 the same delivered content is billed two ways by TCP framing and close timing (500 vs 510 tokens — the supplier's declared count, up to +2%, wins wherever a client closes after `[DONE]`); A-145 a byte-order mark turns a usage-only failure into a billed 200; A-146 five of eight mutants of sentences 47–50 survive the suite. Verdict: not ready to close M16; one doctrine question (the gateway's count or the supplier's on a client-closed stream) routes to the founder. Not merged; findings route back through the user.
@@ -95,6 +96,20 @@
 | M16 | **round three Session D3c — extractor and runtime verifier implemented; final two proofs retired** | T3/T4/T5 close the earlier frozen contradictions. The image registry is generated from one source with fixtures excluded; no second hand-written registry remains. D3c implementation head `4864b6e` is on the explicit CI push trigger. Final doctrine/workspace/CI verdict is in the session report; SPEC's M16 box stays reopened until the re-audit closes |
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
+
+### 2026-12-27 — Session M16-A8c: the two rulings of 27 December (follow-up, same branch)
+
+**Scope.** Base `5401fc12d3344779d548225f77dda34bb7a5808c`. Exactly sentences 28, 36 and 55 changed; sentences 11, 43 and 49 and every other test stayed untouched. No product code, audit proof, dependency or `DIRECTOR.md` changed. The concurrent D4d session's worktree and files were never touched.
+
+**The edits.** Sentence 36 removes A8b's zero-refusal block, restores zero to the accepted legs and cites the 27 December withdrawal of R-a; it is GREEN. Sentence 55 drops both zero legs and their request-limit check, renames the test `two_limits_reserve_the_larger`, and keeps both larger-cap orders at 1,006 tokens / 150,900 micros with release afterwards. Sentence 28 changes its name and conflicting leg from smaller to larger: trusted reasoning 8→20, billed completion 10→22 and over-limit true→false. Every other reasoning/null/zero/bound clause stays intact.
+
+**Verification.** Sentence 28 is RED at trusted 8 / billed 10 instead of 20 / 22; sentence 55 is RED at 106 / 15,900 instead of 1,006 / 150,900 in both orders. Sentence 49 again passed **20/20** beside the eight-thread suite. The first full run was 48/6 after sentence 26's known timeout under that load; its rerun was exactly **49 passed / 5 failed** in 141.63 s, with only 28, 51, 52, 54 and 55. C8 remains **6/6 GREEN**. `cargo fmt --all -- --check`, `git diff --check` and `cargo clippy -p tributary-gateway --test m16_doctrine --locked -- -D warnings` are clean.
+
+**Push and CI.** Doctrine head **`ecfa0131728ab4af40b0ee3f216abb2427504c6a`** is pushed to `origin/m16/suite-7`, not merged; the existing explicit push trigger is reused. [Run 52071184969](https://github.com/Phat1911/Tributary/actions/runs/52071184969) is **EXPECTED RED only in the Rust gateway-test step**: **49 passed / 5 failed** on SQLite AND Postgres, exactly sentences 28, 51, 52, 54 and 55; sentence 49 is green and C8 remains 6/6 green. Fmt, both Clippy legs, the non-gateway workspace and all other gateway binaries are green; Supply chain, dashboard, E2E, SDK contract and M15 ops CLIs are green; M9 standing pins are skipped after the intended doctrine failure. The final PLAN-only handoff head and its pushed-head CI verdict are stated in the DONE report.
+
+**Site restoration (workflow step 13).** Only this session's recreated worktree, build tree and evidence are deleted at close, with the measured reclaimed bytes in the DONE report. The founder's checkout and the concurrent D4d session's files were not touched; protected 8111/8112 stacks were untouched.
+
+**Fast jump.** `crates/gateway/tests/m16_doctrine.rs` (sentences 28, 36 and 55 only) · `PLAN.md` (this entry).
 
 ### 2026-12-26 — Session M16-A8b: the three older fixtures and sentence 49's deterministic interleaving (follow-up, same branch)
 
