@@ -42,6 +42,8 @@ pub struct SseMeter {
     exact: bool,
     error: bool,
     byte_order_mark: bool,
+    usage_only: bool,
+    saw_choice: bool,
     /// Set when the current event should be dropped at its boundary.
     drop_current: bool,
 }
@@ -62,6 +64,8 @@ impl SseMeter {
             exact: false,
             error: false,
             byte_order_mark: false,
+            usage_only: false,
+            saw_choice: false,
             drop_current: false,
         }
     }
@@ -139,6 +143,10 @@ impl SseMeter {
         self.byte_order_mark
     }
 
+    pub fn usage_only(&self) -> bool {
+        self.usage_only
+    }
+
     fn handle_line(&mut self, raw_with_nl: &[u8], out: &mut Vec<u8>) {
         let raw = raw_with_nl
             .strip_suffix(b"\r\n")
@@ -155,6 +163,8 @@ impl SseMeter {
     }
 
     fn collect_data(&mut self, raw: &[u8]) {
+        // A-145
+        let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
         if let Some(payload) = data_payload(raw) {
             if !self.event_data.is_empty() {
                 self.event_data.push(b'\n');
@@ -190,7 +200,16 @@ impl SseMeter {
         {
             self.model = Some(model.to_string());
         }
-        if let Some(choices) = value.get("choices").and_then(|c| c.as_array()) {
+        if value
+            .get("choices")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|choices| !choices.is_empty())
+        {
+            self.saw_choice = true;
+        }
+        if !self.byte_order_mark
+            && let Some(choices) = value.get("choices").and_then(|c| c.as_array())
+        {
             for choice in choices {
                 let choice_index =
                     tributary_recount::choice_index(choice.get("index")).unwrap_or(0);
@@ -212,11 +231,12 @@ impl SseMeter {
                 .get("choices")
                 .and_then(|c| c.as_array())
                 .is_none_or(|a| a.is_empty());
+            self.usage_only |= empty_choices && !self.saw_choice;
             if self.strip_injected_usage && empty_choices {
                 // Usage-only chunk we provoked ourselves: meter it, drop it.
                 self.drop_current = true;
             }
-        } else if !self.exact {
+        } else if !self.exact && !self.byte_order_mark {
             // Fallback counting: one content delta ≈ one completion token.
             if let Some(choices) = value.get("choices").and_then(|c| c.as_array()) {
                 for choice in choices {

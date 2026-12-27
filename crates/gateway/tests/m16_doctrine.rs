@@ -686,6 +686,31 @@ fn record_mismatch(failures: &mut Vec<String>, label: &str, actual: &Value, expe
     }
 }
 
+fn record_free_failure(failures: &mut Vec<String>, label: &str, event: Option<&Value>) {
+    let Some(event) = event else {
+        return;
+    };
+    record_mismatch(
+        failures,
+        &format!("{label} cost"),
+        &event["cost_micros"],
+        &json!(0),
+    );
+    record_mismatch(
+        failures,
+        &format!("{label} flags"),
+        &event["recount_flags"],
+        &json!([]),
+    );
+    let status = event["status"]
+        .as_str()
+        .and_then(|status| status.parse::<i64>().ok())
+        .unwrap_or(0);
+    if (200..300).contains(&status) {
+        failures.push(format!("{label} row carries a 2xx status: {event}"));
+    }
+}
+
 #[derive(Clone)]
 struct RawAnswer {
     status: StatusCode,
@@ -1016,6 +1041,10 @@ fn raw_usage_value_chunk(usage: Value) -> String {
         "data: {}\n\n",
         json!({"model": KNOWN_MODEL, "choices": [], "usage": usage})
     )
+}
+
+fn concat(parts: &[&[u8]]) -> Vec<u8> {
+    parts.concat()
 }
 
 fn decoded_sse_events(body: &[u8]) -> Vec<Value> {
@@ -1884,7 +1913,7 @@ async fn the_recount_never_delays_the_answer_the_callers_bytes_are_sent_first_an
     }
 }
 
-// 11 R4a M16 RED on main at c000104: quota settles 17 supplier tokens rather than 14 gateway tokens, so the second request is denied and burn is 2550 per request.
+// 11 R4a M16 RED on main at c000104: quota settles 17 supplier tokens rather than 14 gateway tokens, so the second request is denied and burn is 2550 per request; fixture: zero is refused since the ruling of 23 December; cap 1 instead of 0; day limit moved by 1 (20 to 21), billed numbers moved by 0.
 #[tokio::test]
 async fn the_quota_settle_and_the_ledgers_attributed_burn_use_the_gateways_count_whenever_there_is_one()
  {
@@ -1898,7 +1927,7 @@ async fn the_quota_settle_and_the_ledgers_attributed_burn_use_the_gateways_count
         let token = bootstrap_admin_and_login(&td.pool, &app).await;
         let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
         let mut body = chat_body(KNOWN_MODEL);
-        body["max_tokens"] = json!(0);
+        body["max_tokens"] = json!(1);
         let (status, rule) = call(
             &app,
             api(
@@ -1909,7 +1938,7 @@ async fn the_quota_settle_and_the_ledgers_attributed_burn_use_the_gateways_count
                     "subject_kind": "pool_key",
                     "subject_id": stack.key_id,
                     "period": "day",
-                    "limit_tokens": 20
+                    "limit_tokens": 21
                 })),
             ),
         )
@@ -3329,9 +3358,9 @@ async fn the_gateway_counts_every_text_it_forwards_tools_and_schemas_included_an
     }
 }
 
-// 28 R23 A-119 A-126 A-127 A-128 RED: non-reasoning/multi-choice declarations are trusted, null/conflicting limits use the wrong bound, zero inflates billing, invalid limits are not 400s, and visible-over-limit metering panics; the within-bound leg is already GREEN.
+// 28 R23 A-119 A-126 A-127 A-128 RED: non-reasoning/multi-choice declarations are trusted, null/conflicting limits use the wrong bound, zero inflates billing, invalid limits are not 400s, and visible-over-limit metering panics; ruling of 27 December: the larger limit wins (A-127).
 #[tokio::test]
-async fn declared_reasoning_is_trusted_only_for_a_model_the_registry_marks_as_a_reasoning_model_and_only_when_the_request_asks_for_one_choice_zero_means_none_a_null_limit_is_ignored_the_smaller_of_two_limits_wins_a_limit_outside_1_to_one_billion_is_refused_before_any_reserve_the_bound_is_never_negative_and_the_billed_completion_never_exceeds_the_visible_count_plus_the_bound()
+async fn declared_reasoning_is_trusted_only_for_a_model_the_registry_marks_as_a_reasoning_model_and_only_when_the_request_asks_for_one_choice_zero_means_none_a_null_limit_is_ignored_the_larger_of_two_limits_wins_a_limit_outside_1_to_one_billion_is_refused_before_any_reserve_the_bound_is_never_negative_and_the_billed_completion_never_exceeds_the_visible_count_plus_the_bound()
  {
     for td in test_dbs().await {
         let two_choices = json!({
@@ -3414,12 +3443,12 @@ async fn declared_reasoning_is_trusted_only_for_a_model_the_registry_marks_as_a_
             ),
             ("null ignored", KNOWN_MODEL, null_limit, 8, 10, true, false),
             (
-                "smaller limit",
+                "larger limit",
                 KNOWN_MODEL,
                 conflicting,
-                8,
-                10,
-                true,
+                20,
+                22,
+                false,
                 false,
             ),
             ("several choices", KNOWN_MODEL, several, 0, 12, false, false),
@@ -3478,7 +3507,7 @@ async fn declared_reasoning_is_trusted_only_for_a_model_the_registry_marks_as_a_
                 label,
                 "reasoning within bound"
                     | "null ignored"
-                    | "smaller limit"
+                    | "larger limit"
                     | "tolerance cannot exceed bound"
             ) && has_flag(&event, "reasoning_declared_over_limit") != over_limit
             {
@@ -4494,7 +4523,7 @@ async fn the_extractor_reads_every_shape_a_caller_can_read_tool_arguments_sent_a
     }
 }
 
-// 36 R23 A-116 A-119 A-126 A-128 RED: absurd limits overflow estimate_tokens, invalid shapes reach upstream, huge declarations are trusted, and visible-over-limit reconciliation panics; absent/null/zero/one-billion limits are served.
+// 36 R23 A-116 A-119 A-126 A-128 RED: absurd limits overflow estimate_tokens, invalid shapes reach upstream, huge declarations are trusted, and visible-over-limit reconciliation panics; ruling of 27 December: R-a withdrawn; zero means none (R23).
 #[tokio::test]
 async fn the_boundaries_hold_a_limit_that_is_absurd_negative_fractional_or_not_a_number_is_refused_or_ignored_before_any_reserve_and_the_estimate_never_overflows_a_declared_reasoning_count_outside_0_to_one_billion_is_refused_as_evidence_a_visible_answer_longer_than_its_limit_never_panics_and_is_billed_at_the_gateways_count()
  {
@@ -5535,7 +5564,7 @@ async fn an_event_whose_lines_end_with_crlf_is_one_event_even_across_several_lin
     }
 }
 
-// 43 R24 A-134 RED: the reserve estimate reads string content only and counts UTF-8 bytes, so the character fallback is capped at 2 (parts) and 75 (single-character script) instead of 100; the string-prompt leg is GREEN.
+// 43 R24 A-134 RED: the reserve estimate reads string content only and counts UTF-8 bytes, so the character fallback is capped at 2 (parts) and 75 (single-character script) instead of 100; fixture: zero is refused since the ruling of 23 December; cap 1 instead of 0; billed numbers moved by 0.
 #[tokio::test]
 async fn the_reserve_estimate_uses_the_character_rule_of_r24_a_prompt_sent_as_parts_and_a_prompt_in_a_script_written_in_single_characters_are_estimated_by_their_characters_so_the_cap_of_the_character_fallback_is_never_far_below_the_real_size_of_the_texts()
  {
@@ -5557,7 +5586,7 @@ async fn the_reserve_estimate_uses_the_character_rule_of_r24_a_prompt_sent_as_pa
         });
         let single_character = json!({
             "model": UNKNOWN_MODEL,
-            "max_tokens": 0,
+            "max_tokens": 1,
             "messages": [{"role": "user", "content": "天".repeat(100)}]
         });
         let plain = json!({
@@ -6112,7 +6141,7 @@ async fn an_old_row_with_a_zero_reasoning_declaration_is_frozen_as_it_was_billed
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// 47 R25 R33 R34 RED: disconnect after forwarded content releases everything without a row or burn; absent/null/zero/honest usage, repeated reconnects, a split event and stall/resume are driven separately.
+// 47 R25 R33 R34; ruling of 23 December: option 1: honest usage now bills the gateway's 500/75,600 in the real split-frame shape; 51 pins the coalesced supplier-510 override RED.
 #[tokio::test]
 async fn a_stream_the_client_abandons_after_content_reached_it_is_billed_for_the_content_that_was_forwarded_and_only_the_rest_of_its_reservation_is_released()
  {
@@ -6138,9 +6167,13 @@ async fn a_stream_the_client_abandons_after_content_reached_it_is_billed_for_the
                 gates[2].clone(),
                 format!("{}{}", raw_content_chunk(&content), raw_usage_chunk(0, 0)).into_bytes(),
             ),
-            RawAnswer::stalled_after_sse(
+            RawAnswer::stalled_after_chunks(
+                vec![
+                    raw_content_chunk(&content).into_bytes(),
+                    raw_usage_chunk(4, 510).into_bytes(),
+                ],
+                150,
                 gates[3].clone(),
-                format!("{}{}", raw_content_chunk(&content), raw_usage_chunk(4, 510)).into_bytes(),
             ),
         ])
         .await;
@@ -6154,7 +6187,7 @@ async fn a_stream_the_client_abandons_after_content_reached_it_is_billed_for_the
             ("absent usage, split body and resume", 500),
             ("null usage", 500),
             ("zero usage", 500),
-            ("honest usage", 510),
+            ("honest usage", 500),
         ]
         .into_iter()
         .enumerate()
@@ -6185,6 +6218,9 @@ async fn a_stream_the_client_abandons_after_content_reached_it_is_billed_for_the
                 failures.push(format!(
                     "{label} did not deliver all 500 words before disconnect"
                 ));
+            }
+            if index == 3 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
             drop(held);
             let event = wait_new_event_opt(&app, &token, &stack, &seen, 100).await;
@@ -6455,7 +6491,7 @@ async fn a_served_request_is_paid_even_when_its_lease_expired_while_its_answer_w
         let mock = spawn_raw(
             gates
                 .iter()
-                .map(|gate| RawAnswer::stalled_after_sse(gate.clone(), stream.clone().into_bytes()))
+                .map(|gate| RawAnswer::gated_sse(gate.clone(), stream.clone().into_bytes()))
                 .collect(),
         )
         .await;
@@ -6501,10 +6537,6 @@ async fn a_served_request_is_paid_even_when_its_lease_expired_while_its_answer_w
             if reserved_before <= 0 {
                 failures.push(format!("{label} held no reservation before the sweep"));
             }
-            let (raw, held) = read_until(response, "[DONE]").await;
-            if !String::from_utf8_lossy(&raw).contains("alpha beta") {
-                failures.push(format!("{label} did not deliver the served content"));
-            }
             let cutoff = db::now_ms();
             set_lease_heartbeat(&td.pool, &stack, cutoff + offset).await;
             sweep_expired_at(&td.pool, cutoff).await;
@@ -6525,9 +6557,11 @@ async fn a_served_request_is_paid_even_when_its_lease_expired_while_its_answer_w
                 &json!(expected_live * reserved_before),
             );
             gates[index].notify_one();
-            axum::body::to_bytes(held, 1024)
-                .await
-                .expect("finish expiry stream");
+            let (raw, held) = drain_holding(response).await;
+            if !String::from_utf8_lossy(&raw).contains("alpha beta") {
+                failures.push(format!("{label} did not deliver the served content"));
+            }
+            drop(held);
             let event = wait_new_event_opt(&app, &token, &stack, &seen, 100).await;
             let Some(event) = event else {
                 failures.push(format!("{label} served request has no usage row"));
@@ -6697,6 +6731,615 @@ async fn content_delivered_before_an_error_event_is_billed_and_only_what_came_af
             if status != StatusCode::OK {
                 failures.push(format!("{label} consumed the request limit: {next}"));
             }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 51 Ruling 1 A-144 M02 M13 RED: a close after [DONE] and a coalesced abandonment bill 510 today instead of the gateway's 500; split-frame abandonment and read-to-end are GREEN controls.
+#[tokio::test]
+async fn a_client_closed_stream_bills_the_gateways_count_whatever_the_supplier_declared_and_however_the_usage_was_framed()
+ {
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let content = format!("{} omega", repeated_words(499));
+        let content_frame = raw_content_chunk(&content).into_bytes();
+        let usage_frame = raw_usage_chunk(4, 510).into_bytes();
+        let done = b"data: [DONE]\n\n".to_vec();
+        let whole = concat(&[&content_frame, &usage_frame, &done]);
+        let gates: Vec<_> = (0..3).map(|_| Arc::new(Notify::new())).collect();
+        let mock = spawn_raw(vec![
+            RawAnswer::sse(whole.clone()),
+            RawAnswer::stalled_after_sse(gates[0].clone(), whole.clone()),
+            RawAnswer::stalled_after_sse(gates[1].clone(), concat(&[&content_frame, &usage_frame])),
+            RawAnswer::stalled_after_chunks(
+                vec![content_frame.clone(), usage_frame.clone()],
+                150,
+                gates[2].clone(),
+            ),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        let mut seen = HashSet::new();
+
+        let (status, raw) = call_bytes(
+            &app,
+            chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)),
+        )
+        .await;
+        record_mismatch(
+            &mut failures,
+            "read-to-end caller status",
+            &json!(status.as_u16()),
+            &json!(200),
+        );
+        if !String::from_utf8_lossy(&raw).contains("[DONE]") {
+            failures.push("read-to-end control missed [DONE]".to_string());
+        }
+        let read_to_end = wait_new_event(&app, &token, &stack, &seen).await;
+        seen.insert(read_to_end["id"].as_str().expect("event id").to_string());
+
+        let response = app
+            .clone()
+            .oneshot(chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)))
+            .await
+            .expect("close-after-done headers");
+        let (_, held) = read_until(response, "[DONE]").await;
+        drop(held);
+        let closed = wait_new_event(&app, &token, &stack, &seen).await;
+        seen.insert(closed["id"].as_str().expect("event id").to_string());
+        gates[0].notify_one();
+
+        let response = app
+            .clone()
+            .oneshot(chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)))
+            .await
+            .expect("coalesced-abandonment headers");
+        let (_, held) = read_until(response, "omega").await;
+        drop(held);
+        let coalesced = wait_new_event(&app, &token, &stack, &seen).await;
+        seen.insert(coalesced["id"].as_str().expect("event id").to_string());
+        gates[1].notify_one();
+
+        let response = app
+            .clone()
+            .oneshot(chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)))
+            .await
+            .expect("split-abandonment headers");
+        let (_, held) = read_until(response, "omega").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        drop(held);
+        let split = wait_new_event(&app, &token, &stack, &seen).await;
+        seen.insert(split["id"].as_str().expect("event id").to_string());
+        gates[2].notify_one();
+
+        for (label, event) in [
+            ("close after [DONE]", &closed),
+            ("abandonment with coalesced usage", &coalesced),
+            ("abandonment with split usage", &split),
+            ("read-to-end control", &read_to_end),
+        ] {
+            for (field, expected) in [
+                ("gateway_completion_tokens", 500),
+                ("completion_tokens", 500),
+                ("cost_micros", 75_600),
+            ] {
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} {field}"),
+                    &event[field],
+                    &json!(expected),
+                );
+            }
+            record_mismatch(
+                &mut failures,
+                &format!("{label} row status"),
+                &event["status"],
+                &json!("200"),
+            );
+        }
+        let position = wait_position(&td.pool, &stack, 4 * 75_600, 0).await;
+        record_mismatch(
+            &mut failures,
+            "all four gateway-count rows burned",
+            &json!([position.0, position.1]),
+            &json!([4 * 75_600, 0]),
+        );
+        let leases = wait_lease_counts(&td.pool, &stack, (0, 0)).await;
+        record_mismatch(
+            &mut failures,
+            "all four streams released their leases",
+            &json!([leases.0, leases.1]),
+            &json!([0, 0]),
+        );
+        let (status, settlement) = settle(&app, &token, &stack.pool_id).await;
+        assert_eq!(status, StatusCode::OK, "gateway-count settle: {settlement}");
+        record_mismatch(
+            &mut failures,
+            "all four gateway-count rows paid",
+            &settlement["distributable_micros"],
+            &json!(4 * 75_600),
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 52 Ruling 2 A-145 RED: a BOM before a usage-only stream is a billed 200 with a supplier flag, leaked usage and request-limit use; the unmarked stream and BOM-alone controls pin the boundary.
+#[tokio::test]
+async fn a_byte_order_mark_before_a_usage_only_stream_is_a_free_failure() {
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let bom = b"\xef\xbb\xbf".to_vec();
+        let usage_done = concat(&[raw_usage_chunk(4, 7).as_bytes(), b"data: [DONE]\n\n"]);
+        for (label, marked) in [("marked usage-only", true), ("unmarked usage-only", false)] {
+            let gate = Arc::new(Notify::new());
+            let body = if marked {
+                concat(&[&bom, &usage_done])
+            } else {
+                usage_done.clone()
+            };
+            let mock = spawn_raw(vec![
+                RawAnswer::stalled_after_sse(gate.clone(), body),
+                RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 4, 2)),
+            ])
+            .await;
+            let app = test_app(td.pool.clone(), &mock).await;
+            let token = bootstrap_admin_and_login(&td.pool, &app).await;
+            let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+            request_limit(&app, &token, &stack.key_id, 1).await;
+            let response = app
+                .clone()
+                .oneshot(chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)))
+                .await
+                .expect("usage-only headers");
+            let status = response.status();
+            if status == StatusCode::OK {
+                let (raw, held) = read_until(response, "[DONE]").await;
+                let text = String::from_utf8_lossy(&raw).to_string();
+                if text.contains("\"usage\"") {
+                    failures.push(format!("{label}: usage chunk leaked to the client: {text}"));
+                }
+                drop(held);
+            } else {
+                record_mismatch(
+                    &mut failures,
+                    &format!("{label} caller failure status"),
+                    &json!(status.as_u16()),
+                    &json!(502),
+                );
+                let _ = axum::body::to_bytes(response.into_body(), 1024 * 1024).await;
+            }
+            let event = wait_new_event_opt(&app, &token, &stack, &HashSet::new(), 100).await;
+            record_free_failure(&mut failures, label, event.as_ref());
+            gate.notify_one();
+            let position = wait_position(&td.pool, &stack, 0, 0).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} free bucket"),
+                &json!([position.0, position.1]),
+                &json!([0, 0]),
+            );
+            let leases = wait_lease_counts(&td.pool, &stack, (0, 0)).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} leases"),
+                &json!([leases.0, leases.1]),
+                &json!([0, 0]),
+            );
+            let (status, next) =
+                call(&app, chat_req(&stack.key_raw, &chat_body(KNOWN_MODEL))).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} consumes no request limit"),
+                &json!(status.as_u16()),
+                &json!(200),
+            );
+            if status != StatusCode::OK {
+                failures.push(format!("{label} consumed the request limit: {next}"));
+            }
+        }
+
+        let mock = spawn_raw(vec![RawAnswer::sse(bom.clone())]).await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        let (status, raw) = call_bytes(
+            &app,
+            chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)),
+        )
+        .await;
+        record_mismatch(
+            &mut failures,
+            "BOM alone at EOF caller status",
+            &json!(status.as_u16()),
+            &json!(200),
+        );
+        record_mismatch(
+            &mut failures,
+            "BOM alone at EOF bytes",
+            &json!(raw),
+            &json!(bom),
+        );
+        let event = wait_new_event(&app, &token, &stack, &HashSet::new()).await;
+        record_mismatch(
+            &mut failures,
+            "BOM alone at EOF prompt cost",
+            &event["cost_micros"],
+            &json!(4 * PRICE_MICROS_PER_TOKEN),
+        );
+        if has_flag(&event, "supplier_completion_mismatch") {
+            failures.push(format!("BOM alone at EOF was flagged: {event}"));
+        }
+
+        let gate = Arc::new(Notify::new());
+        let mock = spawn_raw(vec![RawAnswer::stalled_after_sse(
+            gate.clone(),
+            bom.clone(),
+        )])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        let response = app
+            .clone()
+            .oneshot(chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)))
+            .await
+            .expect("BOM-only disconnect headers");
+        drop(response);
+        let event = wait_new_event_opt(&app, &token, &stack, &HashSet::new(), 40).await;
+        record_free_failure(&mut failures, "BOM alone on disconnect", event.as_ref());
+        gate.notify_one();
+        let position = wait_position(&td.pool, &stack, 0, 0).await;
+        record_mismatch(
+            &mut failures,
+            "BOM alone on disconnect bucket",
+            &json!([position.0, position.1]),
+            &json!([0, 0]),
+        );
+
+        let mock = spawn_raw(vec![
+            RawAnswer::sse(concat(&[&bom, &usage_done])),
+            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 4, 2)),
+        ])
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        request_limit(&app, &token, &stack.key_id, 1).await;
+        let (status, raw) = call_bytes(
+            &app,
+            chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)),
+        )
+        .await;
+        if status != StatusCode::OK && status != StatusCode::BAD_GATEWAY {
+            failures.push(format!("marked usage-only at EOF caller status {status}"));
+        }
+        if String::from_utf8_lossy(&raw).contains("\"usage\"") {
+            failures.push("marked usage-only at EOF leaked its usage chunk".to_string());
+        }
+        let event = wait_new_event_opt(&app, &token, &stack, &HashSet::new(), 100).await;
+        record_free_failure(&mut failures, "marked usage-only at EOF", event.as_ref());
+        let position = wait_position(&td.pool, &stack, 0, 0).await;
+        record_mismatch(
+            &mut failures,
+            "marked usage-only at EOF bucket",
+            &json!([position.0, position.1]),
+            &json!([0, 0]),
+        );
+        let (status, next) = call(&app, chat_req(&stack.key_raw, &chat_body(KNOWN_MODEL))).await;
+        record_mismatch(
+            &mut failures,
+            "marked usage-only at EOF request limit",
+            &json!(status.as_u16()),
+            &json!(200),
+        );
+        if status != StatusCode::OK {
+            failures.push(format!(
+                "marked usage-only at EOF consumed the limit: {next}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 53 A-147 A-148 M04 M05: a pin, GREEN by design; its RED reason is the mutants it kills — a swept settle must not subtract twice or resurrect its lease beside two live neighbours.
+#[tokio::test]
+async fn a_swept_leases_settle_beside_a_live_reservation() {
+    use tributary_gateway::depositor_mode as dm;
+    use tributary_ledger::money::MicroUsd;
+    use tributary_ledger::settle::Bucket;
+
+    for td in test_dbs().await {
+        let mock = spawn_raw(Vec::new()).await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        for (label, offset, swept) in [("equal", 0, true), ("over", -1, true), ("under", 1, false)]
+        {
+            let stack =
+                provision_root_with_contribution(&app, &token, &mock, &[KNOWN_MODEL], 1_000_000)
+                    .await;
+            let sql = td.pool.sql(
+                "SELECT p.provider, p.model_family, k.id AS key_id \
+                 FROM depositor_bucket_positions p \
+                 JOIN provider_keys k ON k.pool_id = p.pool_id AND k.depositor_id = p.depositor_id \
+                 WHERE p.pool_id = ? AND p.depositor_id = ?",
+            );
+            let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+                .bind(&stack.pool_id)
+                .bind(&stack.depositor_id)
+                .fetch_one(td.pool.pool())
+                .await
+                .expect("bucket and key");
+            let bucket = Bucket {
+                provider: row.get("provider"),
+                model_family: row.get("model_family"),
+            };
+            let key_id: String = row.get("key_id");
+            let reserve = |micros: i64| {
+                let (db, key_id, bucket) = (td.pool.clone(), key_id.clone(), bucket.clone());
+                async move {
+                    dm::reserve_bucket_capacity_for(
+                        &db,
+                        &key_id,
+                        &bucket,
+                        MicroUsd::new(micros),
+                        "m16-a8-instance",
+                        "m16-a8-owner",
+                    )
+                    .await
+                    .expect("reserve")
+                }
+            };
+            let swept_lease = reserve(100_000).await;
+            let live = reserve(50_000).await;
+            let third = reserve(20_000).await;
+            assert_eq!(
+                position_row(&td.pool, &stack.pool_id, &stack.depositor_id).await,
+                (0, 170_000, 0),
+                "{label}"
+            );
+            let cutoff = db::now_ms() - 150_000;
+            let age = td
+                .pool
+                .sql("UPDATE depositor_reservation_leases SET last_renewed_at = ? WHERE id = ?");
+            sqlx::query(sqlx::AssertSqlSafe(age.as_str()))
+                .bind(cutoff + offset)
+                .bind(&swept_lease.lease_id)
+                .execute(td.pool.pool())
+                .await
+                .expect("age the swept lease");
+            dm::release_expired_capacity(&td.pool, cutoff)
+                .await
+                .expect("sweep");
+            assert_eq!(
+                lease_counts(&td.pool, &stack.pool_id).await.1,
+                if swept { 2 } else { 3 },
+                "{label}: sweep boundary"
+            );
+            assert_eq!(
+                position_row(&td.pool, &stack.pool_id, &stack.depositor_id)
+                    .await
+                    .1,
+                if swept { 70_000 } else { 170_000 },
+                "{label}: reservation after the sweep"
+            );
+            for _ in 0..5 {
+                dm::renew_bucket_capacity_for(&td.pool, &swept_lease, db::now_ms())
+                    .await
+                    .expect("renew");
+            }
+            assert_eq!(
+                lease_counts(&td.pool, &stack.pool_id).await.1,
+                if swept { 2 } else { 3 },
+                "{label}: a renew after the sweep must not re-create the lease"
+            );
+            dm::settle_bucket_capacity_for(&td.pool, &swept_lease, MicroUsd::new(60_000))
+                .await
+                .expect("settle the swept lease");
+            assert_eq!(
+                position_row(&td.pool, &stack.pool_id, &stack.depositor_id).await,
+                (60_000, 70_000, 0),
+                "{label}: the swept settle adds its burn and leaves the live reservations alone"
+            );
+            dm::settle_bucket_capacity_for(&td.pool, &live, MicroUsd::new(40_000))
+                .await
+                .expect("settle the live lease");
+            dm::release_bucket_capacity_for(&td.pool, &third)
+                .await
+                .expect("release the third");
+            assert_eq!(
+                position_row(&td.pool, &stack.pool_id, &stack.depositor_id).await,
+                (100_000, 0, 0),
+                "{label}"
+            );
+            assert_eq!(lease_counts(&td.pool, &stack.pool_id).await.1, 0, "{label}");
+            let clip = reserve(300_000).await;
+            dm::settle_bucket_capacity_for(&td.pool, &clip, MicroUsd::new(950_000))
+                .await
+                .expect("settle past the contribution");
+            assert_eq!(
+                position_row(&td.pool, &stack.pool_id, &stack.depositor_id).await,
+                (1_000_000, 0, 0),
+                "{label}: burned is clipped to the contribution, never above"
+            );
+        }
+    }
+}
+
+// 54 Ruling 4 R-b A-134 RED: message-only estimation ignores tools, functions and response_schema, so a schema-bearing request that must exceed one cent is admitted; the schema-free control is served.
+#[tokio::test]
+async fn the_reservation_counts_the_tools() {
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let mock = spawn_raw(
+            (0..4)
+                .map(|_| RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha", 4, 1)))
+                .collect(),
+        )
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack =
+            provision_root_with_contribution(&app, &token, &mock, &[KNOWN_MODEL], 10_000).await;
+        let mut plain = chat_body(KNOWN_MODEL);
+        plain["max_tokens"] = json!(1);
+        let mut tools = plain.clone();
+        tools["tools"] = json!([{
+            "type": "function",
+            "function": {
+                "name": "lookup",
+                "description": repeated_words(5_000),
+                "parameters": {"type": "object", "properties": {}}
+            }
+        }]);
+        let mut functions = plain.clone();
+        functions["functions"] = json!([{
+            "name": "lookup",
+            "description": repeated_words(5_000),
+            "parameters": {"type": "object", "properties": {}}
+        }]);
+        let mut response_schema = plain.clone();
+        response_schema["response_schema"] = json!({
+            "type": "object",
+            "description": repeated_words(5_000),
+            "properties": {}
+        });
+        let mut seen = HashSet::new();
+        for (label, body) in [
+            ("tools", tools),
+            ("functions", functions),
+            ("response_schema", response_schema),
+        ] {
+            let before = mock.captured_count();
+            let (status, response) = call(&app, chat_req(&stack.key_raw, &body)).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} refused at admission"),
+                &json!(status.as_u16()),
+                &json!(429),
+            );
+            record_mismatch(
+                &mut failures,
+                &format!("{label} never reaches upstream"),
+                &json!(mock.captured_count()),
+                &json!(before),
+            );
+            if status == StatusCode::OK {
+                let event = wait_new_event(&app, &token, &stack, &seen).await;
+                seen.insert(event["id"].as_str().expect("event id").to_string());
+            }
+            let position = wait_position(&td.pool, &stack, 0, 0).await;
+            record_mismatch(
+                &mut failures,
+                &format!("{label} refusal leaves money untouched"),
+                &json!([position.0, position.1]),
+                &json!([0, 0]),
+            );
+            if status != StatusCode::TOO_MANY_REQUESTS {
+                failures.push(format!("{label} was served instead of refused: {response}"));
+            }
+        }
+        let before_burned = position_row(&td.pool, &stack.pool_id, &stack.depositor_id)
+            .await
+            .0;
+        let (status, response) = call(&app, chat_req(&stack.key_raw, &plain)).await;
+        record_mismatch(
+            &mut failures,
+            "schema-free request admitted",
+            &json!(status.as_u16()),
+            &json!(200),
+        );
+        if status != StatusCode::OK {
+            failures.push(format!("schema-free control was refused: {response}"));
+        }
+        let event = wait_new_event(&app, &token, &stack, &seen).await;
+        record_mismatch(
+            &mut failures,
+            "schema-free control cost",
+            &event["cost_micros"],
+            &json!(5 * PRICE_MICROS_PER_TOKEN),
+        );
+        let position = wait_position(
+            &td.pool,
+            &stack,
+            before_burned + 5 * PRICE_MICROS_PER_TOKEN,
+            0,
+        )
+        .await;
+        record_mismatch(
+            &mut failures,
+            "schema-free control settles",
+            &json!([position.0 - before_burned, position.1]),
+            &json!([5 * PRICE_MICROS_PER_TOKEN, 0]),
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 55 Ruling of 27 December, R-b; the zero legs were withdrawn with R-a; both orders reserve the larger cap.
+#[tokio::test]
+async fn two_limits_reserve_the_larger() {
+    let mut failures = Vec::new();
+    for td in test_dbs().await {
+        let gates: Vec<_> = (0..2).map(|_| Arc::new(Notify::new())).collect();
+        let mock = spawn_raw(
+            gates
+                .iter()
+                .map(|gate| RawAnswer::stalled_sse(gate.clone()))
+                .collect(),
+        )
+        .await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        quota_rule(&app, &token, &stack.key_id, 2_000).await;
+        for (index, (older, newer)) in [(100, 1_000), (1_000, 100)].into_iter().enumerate() {
+            let mut body = stream_chat_body(KNOWN_MODEL);
+            body["max_tokens"] = json!(older);
+            body["max_completion_tokens"] = json!(newer);
+            record_mismatch(
+                &mut failures,
+                "two limits reserve the larger completion cap",
+                &json!(tributary_gateway::quota::estimate_tokens(&body)),
+                &json!(1_006),
+            );
+            let response = app
+                .clone()
+                .oneshot(chat_req(&stack.key_raw, &body))
+                .await
+                .expect("larger-limit reservation headers");
+            record_mismatch(
+                &mut failures,
+                "larger-limit reservation status",
+                &json!(response.status().as_u16()),
+                &json!(200),
+            );
+            record_mismatch(
+                &mut failures,
+                "larger-limit quota reservation",
+                &json!(reserved_tokens(&td.pool, &stack.key_id).await),
+                &json!(1_006),
+            );
+            let (_, reserved, _) =
+                position_row(&td.pool, &stack.pool_id, &stack.depositor_id).await;
+            record_mismatch(
+                &mut failures,
+                "larger-limit bucket reservation",
+                &json!(reserved),
+                &json!(1_006 * PRICE_MICROS_PER_TOKEN),
+            );
+            drop(response);
+            gates[index].notify_one();
+            wait_reserved_tokens(&td.pool, &stack.key_id, 0).await;
+            let position = wait_position(&td.pool, &stack, 0, 0).await;
+            record_mismatch(
+                &mut failures,
+                "larger-limit reservation released",
+                &json!([position.0, position.1]),
+                &json!([0, 0]),
+            );
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

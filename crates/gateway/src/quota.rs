@@ -61,13 +61,14 @@ pub fn validate_completion_limits(body: &serde_json::Value) -> Result<(), String
     Ok(())
 }
 
+// R-b
 pub fn completion_limit(body: &serde_json::Value) -> Option<i64> {
     let newer = body
         .get("max_completion_tokens")
         .and_then(serde_json::Value::as_i64);
     let older = body.get("max_tokens").and_then(serde_json::Value::as_i64);
     match (newer, older) {
-        (Some(newer), Some(older)) => Some(newer.min(older)),
+        (Some(newer), Some(older)) => Some(newer.max(older)),
         (Some(limit), None) | (None, Some(limit)) => Some(limit),
         (None, None) => None,
     }
@@ -92,7 +93,8 @@ pub async fn sweep_expired_reservations(db: &Db) -> sqlx::Result<()> {
 /// cap, or the default. Cost-unit reservation joins with the D23 price
 /// table; today the enforced units are tokens and requests.
 pub fn estimate_tokens(body: &serde_json::Value) -> i64 {
-    let prompt_est = tributary_recount::character_count_prompt(body);
+    // R-b
+    let prompt_est = tributary_recount::character_count_forwarded_prompt(body);
     let completion_cap = completion_limit(body).unwrap_or(DEFAULT_COMPLETION_ESTIMATE_TOKENS);
     prompt_est.max(1).saturating_add(completion_cap.max(0))
 }
@@ -545,14 +547,14 @@ mod tests {
             estimate_tokens(&body),
             1 + DEFAULT_COMPLETION_ESTIMATE_TOKENS
         );
-        // The newer OpenAI field name wins when both are present.
+        // The larger of the two limits wins (R-b, 27 December 2026).
         let body = serde_json::json!({
             "model": "m",
             "max_completion_tokens": 7,
             "max_tokens": 999,
             "messages": [],
         });
-        assert_eq!(estimate_tokens(&body), 8);
+        assert_eq!(estimate_tokens(&body), 1000);
     }
 
     #[test]
