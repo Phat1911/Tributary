@@ -6,6 +6,7 @@
 
 ## Current state
 
+- **M16 / Session D4d: THREE COMPATIBLE FIXES; TWO FROZEN-TEST CONTRADICTIONS on `m16/fix-4d` (2026-12-27).** Sentences 51, 52 and 54 are implemented at `8ee7b4f`; A-144 and A-145 are retired with only their prescribed metadata changes. Sentence 55 and sentence 36's zero leg are STOPPED: sentence 26 expects zero to be served and sentence 28 expects the smaller of two limits, directly contradicting the new rulings. No doctrine sentence or assertion was edited. Verification and pushed-head CI are recorded below.
 - **M16 / Session A8b: THREE OLDER FIXTURES AND THE SENTENCE-49 RACE on `m16/suite-7` (2026-12-26).** Sentence 36 is RED at the newly refused zero leg on today's product; sentences 11 and 43 are GREEN with cap 1, and sentence 49 is deterministic with the sweep ordered before content and renewal. Local evidence: 49 passed / 5 failed, sentence 49 20/20 under an eight-thread suite, C8 6/6, fmt and Clippy clean. Pushed-head CI is recorded below.
 - **M16 / Session A8: THE FIX-ROUND PINS AND FOUR NEW RULINGS on `m16/suite-7` (2026-12-23).** Sentences 51, 52, 54 and 55 are RED for the stated reasons; sentence 53 is GREEN by design, and sentence 47 is GREEN at 500 after the founder's option-1 ruling. The 49-function baseline and C8's six proofs are green before the edits. The suite, rig and explicit CI trigger are isolated in `target/wt-a8`; pushed-head CI and cleanup are recorded below.
 - **M16 / Session C8: RE-AUDIT OF MONEY ON A STREAM on `m16/audit-4` (2026-12-22; model GLM 5.4).** Sentences 47 to 50 hold on their own terms: the lease-sweep leads are clean (L3, L4) and the error-suffix and request-limit leads are measured and accepted by the doctrine (L5, L6). Three PoC-backed findings A-144..A-146 (2 med, 1 low) in `crates/gateway/tests/m16_audit_4.rs` (6/6 green on SQLite + Postgres): A-144 the same delivered content is billed two ways by TCP framing and close timing (500 vs 510 tokens — the supplier's declared count, up to +2%, wins wherever a client closes after `[DONE]`); A-145 a byte-order mark turns a usage-only failure into a billed 200; A-146 five of eight mutants of sentences 47–50 survive the suite. Verdict: not ready to close M16; one doctrine question (the gateway's count or the supplier's on a client-closed stream) routes to the founder. Not merged; findings route back through the user.
@@ -95,6 +96,18 @@
 | M16 | **round three Session D3c — extractor and runtime verifier implemented; final two proofs retired** | T3/T4/T5 close the earlier frozen contradictions. The image registry is generated from one source with fixtures excluded; no second hand-written registry remains. D3c implementation head `4864b6e` is on the explicit CI push trigger. Final doctrine/workspace/CI verdict is in the session report; SPEC's M16 box stays reopened until the re-audit closes |
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
+
+### 2026-12-27 — Session M16-D4d: three compatible stream/counting fixes and two doctrine blockers (doctrine-suite step 14, Session B)
+
+**Scope and branch.** `m16/fix-4d` was cut in the required isolated worktree from verified `origin/m16/suite-7` `5401fc12d3344779d548225f77dda34bb7a5808c`. Product implementation is `8ee7b4f`; A-144 retires at `8191857`, A-145 at `2540a0c`. No doctrine sentence, assertion, dependency or `DIRECTOR.md` changed. C8's only edits are the two prescribed ignore lines and their leading "fixed in D4d" comment lines.
+
+**Sentence mechanisms.** 51 (A-144): remove the client-close supplier-completion override; the delivered-prefix meter and all normal reconciliation remain, so every stream bills the gateway count. 52 (A-145): strip BOM only for parsing while forwarding its original bytes, retain sentence 35's unread BOM content, recognize usage-only streams even under a mark, and release unmetered failures before exposing their 502 row. 54 (R-b): estimate with `character_count_forwarded_prompt`, including tools/functions/response_schema without changing the content-only tokenizer floor. 55 and 36's zero leg: NOT implemented. Sentence 26 expects `max_tokens: 0` to return 200 and sentence 28 expects the smaller limit; the new zero/larger rulings require the opposite. Selective behavior keyed on those fixtures would be a rule breach, so they remain doctrine questions.
+
+**Retired proofs and findings.** A-144→51 and A-145→52 first failed at their old assertions; A-146's mutant-reader stays green. AUDIT marks both findings fixed M16-D4d at `8ee7b4f`. No new finding or PoC was added.
+
+**Verification.** Focused 51/52/54 and preservation targets 35/42/43/47 pass on SQLite AND Postgres. The complete eight-thread suite is expected to leave only 36 and 55 red; its exact count and the older audit totals are recorded in DONE. The product budget is **2 added comment lines against 40 added product-code lines**. No dependency changed. CI branch trigger is explicit; pushed-head run and verdict are stated in DONE.
+
+**Fast jump.** `crates/gateway/src/{chat,sse,quota}.rs` · `crates/gateway/tests/m16_audit_4.rs` · `.github/workflows/ci.yml` · `README.md` · `AUDIT.md` · `PLAN.md`.
 
 ### 2026-12-26 — Session M16-A8b: the three older fixtures and sentence 49's deterministic interleaving (follow-up, same branch)
 
