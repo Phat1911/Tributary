@@ -323,6 +323,8 @@ Recorded by M16 Session C7 (`crates/gateway/tests/m16_audit_3.rs`, model GLM 5.4
 
 Recorded by M16 Session C8 (`crates/gateway/tests/m16_audit_4.rs`, model GLM 5.4; branch `m16/audit-4` cut from `origin/main` `1e795ea`, the M16 line merged at `c0efc76`). No product code, existing test, or `DIRECTOR.md` was touched. Findings: **A-144..A-146** (2 med, 1 low); leads L3 to L6 not confirmed (A-147..A-150, each with its PoC). Sentences 47–50 are green on SQLite before any probe (4/4); `m16_audit_4.rs` is 6/6 on SQLite and Postgres (throwaway `m16c8-pg`, Postgres 16, :5433).
 
+**Ruling update (2026-12-27):** R-a is withdrawn; zero remains accepted. R-b supersedes A-127's smaller-limit clause: when both completion limits are present, the larger governs reservation and the effective count.
+
 **Mutant table (8 mutants of sentences 47–50 against `m16_doctrine` on SQLite, then the C8 PoCs):**
 
 | Mutant | Mutation | Sentences 47–50 | C8 PoCs | Result |

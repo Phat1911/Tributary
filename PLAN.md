@@ -109,6 +109,8 @@
 
 **Fast jump.** `crates/gateway/src/{chat,sse,quota}.rs` · `crates/gateway/tests/m16_audit_4.rs` · `.github/workflows/ci.yml` · `README.md` · `AUDIT.md` · `PLAN.md`.
 
+**Continuation (founder rulings of 27 December).** R-a is withdrawn: zero remains accepted, with no zero-refusal code added. R-b is implemented in `quota::completion_limit`, the single resolver used by reservation and effective counts, which now returns the larger of `max_tokens` and `max_completion_tokens`. Awaiting the A8c doctrine head before full verification. **Separate workspace blocker:** the uneditable source unit test `quota::tests::a020_estimate_uses_declared_cap_and_default_fallback` still expects the old smaller rule (`7` versus `999` ⇒ 8); the ruled implementation correctly returns 1000, so that assertion fails and cannot be edited under Session B's rule.
+
 ### 2026-12-26 — Session M16-A8b: the three older fixtures and sentence 49's deterministic interleaving (follow-up, same branch)
 
 **Scope.** Exactly the three authorized edits plus this record changed; no product code, audit proof, dependency or `DIRECTOR.md` changed. The founder's option to proceed with sentence 36 RED was explicitly selected because this branch still accepts zero and has no zero-refusal fix branch.
