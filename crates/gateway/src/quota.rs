@@ -92,7 +92,8 @@ pub async fn sweep_expired_reservations(db: &Db) -> sqlx::Result<()> {
 /// cap, or the default. Cost-unit reservation joins with the D23 price
 /// table; today the enforced units are tokens and requests.
 pub fn estimate_tokens(body: &serde_json::Value) -> i64 {
-    let prompt_est = tributary_recount::character_count_prompt(body);
+    // R-b
+    let prompt_est = tributary_recount::character_count_forwarded_prompt(body);
     let completion_cap = completion_limit(body).unwrap_or(DEFAULT_COMPLETION_ESTIMATE_TOKENS);
     prompt_est.max(1).saturating_add(completion_cap.max(0))
 }

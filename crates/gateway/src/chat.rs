@@ -998,7 +998,8 @@ async fn streaming_response(
 
         let meter = if client_closed { delivered } else { meter };
         let failed = meter.has_error();
-        let metered = meter.has_byte_order_mark() || !meter.counted_completion_text().is_empty();
+        let metered = !meter.usage_only()
+            && (meter.has_byte_order_mark() || !meter.counted_completion_text().is_empty());
         if client_closed && !metered {
             reservation_guard.release().await;
             return;
@@ -1035,19 +1036,6 @@ async fn streaming_response(
         if failed {
             recount.recount_flags_json = "[]".to_string();
         }
-        // 47
-        if client_closed
-            && outcome.exact
-            && recount.gateway_completion_tokens.is_some_and(|gateway| {
-                outcome.completion_tokens >= gateway
-                    && !tributary_recount::completion_is_outside_tolerance(
-                        gateway,
-                        outcome.completion_tokens,
-                    )
-            })
-        {
-            recount.billed_completion_tokens = Some(outcome.completion_tokens);
-        }
         let cost_micros = if metered {
             usage_cost(root.as_ref(), &recount)
         } else {
@@ -1072,20 +1060,32 @@ async fn streaming_response(
             bucket_provider: &ctx.bucket.provider,
             bucket_model_family: &ctx.bucket.model_family,
         });
+        let mut reservation_guard = Some(reservation_guard);
+        if !metered {
+            reservation_guard
+                .take()
+                .expect("reservation guard present")
+                .release()
+                .await;
+        }
         if let Err(err) =
             db::insert_usage_event_with_recount(&db, &event, attribution, &recount).await
         {
             tracing::error!("usage insert failed after stream: {err}");
-            reservation_guard.release().await;
+            if let Some(reservation_guard) = reservation_guard {
+                reservation_guard.release().await;
+            }
             return;
         }
         if metered && !failed {
             state.quota.record_request(&subject, admitted_at);
         }
         if metered {
-            reservation_guard.settle(MicroUsd::new(cost_micros)).await;
-        } else {
-            reservation_guard.release().await;
+            reservation_guard
+                .take()
+                .expect("reservation guard present")
+                .settle(MicroUsd::new(cost_micros))
+                .await;
         }
     });
 
