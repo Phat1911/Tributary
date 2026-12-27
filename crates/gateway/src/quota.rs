@@ -547,14 +547,14 @@ mod tests {
             estimate_tokens(&body),
             1 + DEFAULT_COMPLETION_ESTIMATE_TOKENS
         );
-        // The newer OpenAI field name wins when both are present.
+        // The larger of the two limits wins (R-b, 27 December 2026).
         let body = serde_json::json!({
             "model": "m",
             "max_completion_tokens": 7,
             "max_tokens": 999,
             "messages": [],
         });
-        assert_eq!(estimate_tokens(&body), 8);
+        assert_eq!(estimate_tokens(&body), 1000);
     }
 
     #[test]
