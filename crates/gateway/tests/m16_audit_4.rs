@@ -701,8 +701,9 @@ async fn poc_c8_a144_abandoned_and_just_completed_streams_bill_by_frame_shape_an
     }
 }
 
-// A-145: a byte-order mark before a usage-only stream is a billed 200 — the mark glues onto the first `data:` line so the usage is never read, the prompt is billed, the honest supplier is flagged supplier_prompt_undercount and the request limit is consumed — where R27 and sentence 38 say an answer with no choices is a failure that burns nothing; the same stream without the mark is free.
+// A-145 fixed in D4d: a byte-order mark before a usage-only stream is a billed 200 — the mark glues onto the first `data:` line so the usage is never read, the prompt is billed, the honest supplier is flagged supplier_prompt_undercount and the request limit is consumed — where R27 and sentence 38 say an answer with no choices is a failure that burns nothing; the same stream without the mark is free.
 #[tokio::test]
+#[ignore = "fixed in D4d; encoded as doctrine sentence 52"]
 async fn poc_c8_a145_a_byte_order_mark_turns_a_usage_only_failure_into_a_billed_200() {
     for td in test_dbs().await {
         let bom = b"\xef\xbb\xbf".to_vec();
