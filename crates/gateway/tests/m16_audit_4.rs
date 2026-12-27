@@ -604,8 +604,9 @@ async fn boot(
     )
 }
 
-// A-144: the same delivered content is billed two ways — the delivered meter sees a usage chunk only when it shares a frame with forwarded content, and the disconnect override then bills the supplier's declared count (≤ gateway + 2%): a close after [DONE] bills 510 where the read-to-end control bills 500 (sentence 48 pins status only), and an honest supplier's 510 is ignored on every real abandonment (sentence 47's leg passes on a coalesced rig frame).
+// A-144 fixed in D4d: the same delivered content is billed two ways — the delivered meter sees a usage chunk only when it shares a frame with forwarded content, and the disconnect override then bills the supplier's declared count (≤ gateway + 2%): a close after [DONE] bills 510 where the read-to-end control bills 500 (sentence 48 pins status only), and an honest supplier's 510 is ignored on every real abandonment (sentence 47's leg passes on a coalesced rig frame).
 #[tokio::test]
+#[ignore = "fixed in D4d; encoded as doctrine sentence 51"]
 async fn poc_c8_a144_abandoned_and_just_completed_streams_bill_by_frame_shape_and_close_timing() {
     for td in test_dbs().await {
         let content = format!("{} omega", repeated_words(499));
