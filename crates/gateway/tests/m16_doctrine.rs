@@ -3358,9 +3358,9 @@ async fn the_gateway_counts_every_text_it_forwards_tools_and_schemas_included_an
     }
 }
 
-// 28 R23 A-119 A-126 A-127 A-128 RED: non-reasoning/multi-choice declarations are trusted, null/conflicting limits use the wrong bound, zero inflates billing, invalid limits are not 400s, and visible-over-limit metering panics; the within-bound leg is already GREEN.
+// 28 R23 A-119 A-126 A-127 A-128 RED: non-reasoning/multi-choice declarations are trusted, null/conflicting limits use the wrong bound, zero inflates billing, invalid limits are not 400s, and visible-over-limit metering panics; ruling of 27 December: the larger limit wins (A-127).
 #[tokio::test]
-async fn declared_reasoning_is_trusted_only_for_a_model_the_registry_marks_as_a_reasoning_model_and_only_when_the_request_asks_for_one_choice_zero_means_none_a_null_limit_is_ignored_the_smaller_of_two_limits_wins_a_limit_outside_1_to_one_billion_is_refused_before_any_reserve_the_bound_is_never_negative_and_the_billed_completion_never_exceeds_the_visible_count_plus_the_bound()
+async fn declared_reasoning_is_trusted_only_for_a_model_the_registry_marks_as_a_reasoning_model_and_only_when_the_request_asks_for_one_choice_zero_means_none_a_null_limit_is_ignored_the_larger_of_two_limits_wins_a_limit_outside_1_to_one_billion_is_refused_before_any_reserve_the_bound_is_never_negative_and_the_billed_completion_never_exceeds_the_visible_count_plus_the_bound()
  {
     for td in test_dbs().await {
         let two_choices = json!({
@@ -3443,12 +3443,12 @@ async fn declared_reasoning_is_trusted_only_for_a_model_the_registry_marks_as_a_
             ),
             ("null ignored", KNOWN_MODEL, null_limit, 8, 10, true, false),
             (
-                "smaller limit",
+                "larger limit",
                 KNOWN_MODEL,
                 conflicting,
-                8,
-                10,
-                true,
+                20,
+                22,
+                false,
                 false,
             ),
             ("several choices", KNOWN_MODEL, several, 0, 12, false, false),
@@ -3507,7 +3507,7 @@ async fn declared_reasoning_is_trusted_only_for_a_model_the_registry_marks_as_a_
                 label,
                 "reasoning within bound"
                     | "null ignored"
-                    | "smaller limit"
+                    | "larger limit"
                     | "tolerance cannot exceed bound"
             ) && has_flag(&event, "reasoning_declared_over_limit") != over_limit
             {
@@ -4523,7 +4523,7 @@ async fn the_extractor_reads_every_shape_a_caller_can_read_tool_arguments_sent_a
     }
 }
 
-// 36 R23 A-116 A-119 A-126 A-128 RED: absurd limits overflow estimate_tokens, invalid shapes reach upstream, huge declarations are trusted, and visible-over-limit reconciliation panics; ruling of 23 December (R-a): zero refused.
+// 36 R23 A-116 A-119 A-126 A-128 RED: absurd limits overflow estimate_tokens, invalid shapes reach upstream, huge declarations are trusted, and visible-over-limit reconciliation panics; ruling of 27 December: R-a withdrawn; zero means none (R23).
 #[tokio::test]
 async fn the_boundaries_hold_a_limit_that_is_absurd_negative_fractional_or_not_a_number_is_refused_or_ignored_before_any_reserve_and_the_estimate_never_overflows_a_declared_reasoning_count_outside_0_to_one_billion_is_refused_as_evidence_a_visible_answer_longer_than_its_limit_never_panics_and_is_billed_at_the_gateways_count()
  {
@@ -4601,14 +4601,11 @@ async fn the_boundaries_hold_a_limit_that_is_absurd_negative_fractional_or_not_a
                 if *label != "absent" {
                     body[field] = value.clone();
                 }
-                let expected = if matches!(*label, "absent" | "null" | "one billion") {
+                let expected = if matches!(*label, "absent" | "null" | "zero" | "one billion") {
                     200
                 } else {
                     400
                 };
-                if *label == "zero" {
-                    continue;
-                }
                 let before = mock.captured_count();
                 let (status, response) = call_wire(&url, &stack.key_raw, &body).await;
                 record_mismatch(
@@ -4637,62 +4634,6 @@ async fn the_boundaries_hold_a_limit_that_is_absurd_negative_fractional_or_not_a
                     ));
                 }
             }
-        }
-        let zero_stack = provision_root_with_contribution(
-            &app,
-            &token,
-            &mock,
-            &[KNOWN_MODEL],
-            4_000_000_000_000,
-        )
-        .await;
-        request_limit(&app, &token, &zero_stack.key_id, 1).await;
-        for field in ["max_tokens", "max_completion_tokens"] {
-            let mut body = chat_body(KNOWN_MODEL);
-            body[field] = json!(0);
-            let before = mock.captured_count();
-            let (status, response) = call_wire(&url, &zero_stack.key_raw, &body).await;
-            record_mismatch(
-                &mut failures,
-                &format!("{field} zero status"),
-                &json!(status.as_u16()),
-                &json!(400),
-            );
-            if !response.to_string().contains(field) {
-                failures.push(format!(
-                    "{field} zero error does not name the field: {response}"
-                ));
-            }
-            record_mismatch(
-                &mut failures,
-                &format!("{field} zero pre-reserve refusal"),
-                &json!(mock.captured_count()),
-                &json!(before),
-            );
-            record_mismatch(
-                &mut failures,
-                &format!("{field} zero reservation"),
-                &json!(reserved_tokens(&td.pool, &zero_stack.key_id).await),
-                &json!(0),
-            );
-            let (_, reserved, _) =
-                position_row(&td.pool, &zero_stack.pool_id, &zero_stack.depositor_id).await;
-            record_mismatch(
-                &mut failures,
-                &format!("{field} zero bucket reservation"),
-                &json!(reserved),
-                &json!(0),
-            );
-        }
-        let (status, next) = call_wire(&url, &zero_stack.key_raw, &chat_body(KNOWN_MODEL)).await;
-        record_mismatch(
-            &mut failures,
-            "zero refusal consumes no request limit",
-            &json!(status.as_u16()),
-            &json!(200),
-        );
-        if status != StatusCode::OK {
-            failures.push(format!("zero refusal consumed the request limit: {next}"));
         }
         let before = mock.captured_count();
         let raw = format!(
@@ -7337,74 +7278,11 @@ async fn the_reservation_counts_the_tools() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// 55 Ruling 3 R-a and Ruling 4 R-b RED: zero is served and two limits reserve the smaller; both zero fields must name their refusal and both orders must reserve 1000.
+// 55 Ruling of 27 December, R-b; the zero legs were withdrawn with R-a; both orders reserve the larger cap.
 #[tokio::test]
-async fn a_completion_limit_of_zero_is_refused_and_two_limits_reserve_the_larger() {
+async fn two_limits_reserve_the_larger() {
     let mut failures = Vec::new();
     for td in test_dbs().await {
-        let mock = spawn_raw(vec![
-            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 4, 2)),
-            RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 4, 2)),
-        ])
-        .await;
-        let app = test_app(td.pool.clone(), &mock).await;
-        let token = bootstrap_admin_and_login(&td.pool, &app).await;
-        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
-        request_limit(&app, &token, &stack.key_id, 1).await;
-        let mut seen = HashSet::new();
-        for field in ["max_tokens", "max_completion_tokens"] {
-            let mut body = chat_body(KNOWN_MODEL);
-            body[field] = json!(0);
-            let before = mock.captured_count();
-            let (status, response) = call(&app, chat_req(&stack.key_raw, &body)).await;
-            record_mismatch(
-                &mut failures,
-                &format!("{field} zero refused"),
-                &json!(status.as_u16()),
-                &json!(400),
-            );
-            if !response.to_string().contains(field) {
-                failures.push(format!(
-                    "{field} zero error does not name the field: {response}"
-                ));
-            }
-            record_mismatch(
-                &mut failures,
-                &format!("{field} zero refused before upstream"),
-                &json!(mock.captured_count()),
-                &json!(before),
-            );
-            record_mismatch(
-                &mut failures,
-                &format!("{field} zero leaves no token reservation"),
-                &json!(reserved_tokens(&td.pool, &stack.key_id).await),
-                &json!(0),
-            );
-            if let Some(event) = wait_new_event_opt(&app, &token, &stack, &seen, 100).await {
-                seen.insert(event["id"].as_str().expect("event id").to_string());
-                failures.push(format!("{field} zero was served and wrote a row: {event}"));
-            }
-            let position = wait_position(&td.pool, &stack, 0, 0).await;
-            record_mismatch(
-                &mut failures,
-                &format!("{field} zero leaves no bucket reservation"),
-                &json!([position.0, position.1]),
-                &json!([0, 0]),
-            );
-        }
-        let (status, next) = call(&app, chat_req(&stack.key_raw, &chat_body(KNOWN_MODEL))).await;
-        record_mismatch(
-            &mut failures,
-            "zero-limit refusals consume no request limit",
-            &json!(status.as_u16()),
-            &json!(200),
-        );
-        if status != StatusCode::OK {
-            failures.push(format!(
-                "a zero-limit refusal consumed the request limit: {next}"
-            ));
-        }
-
         let gates: Vec<_> = (0..2).map(|_| Arc::new(Notify::new())).collect();
         let mock = spawn_raw(
             gates
