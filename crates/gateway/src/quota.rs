@@ -61,13 +61,14 @@ pub fn validate_completion_limits(body: &serde_json::Value) -> Result<(), String
     Ok(())
 }
 
+// R-b
 pub fn completion_limit(body: &serde_json::Value) -> Option<i64> {
     let newer = body
         .get("max_completion_tokens")
         .and_then(serde_json::Value::as_i64);
     let older = body.get("max_tokens").and_then(serde_json::Value::as_i64);
     match (newer, older) {
-        (Some(newer), Some(older)) => Some(newer.min(older)),
+        (Some(newer), Some(older)) => Some(newer.max(older)),
         (Some(limit), None) | (None, Some(limit)) => Some(limit),
         (None, None) => None,
     }
