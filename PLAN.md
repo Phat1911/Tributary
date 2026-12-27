@@ -105,7 +105,7 @@
 
 **Retired proofs and findings.** A-144→51 and A-145→52 first failed at their old assertions; A-146's mutant-reader stays green. AUDIT marks both findings fixed M16-D4d at `8ee7b4f`. No new finding or PoC was added.
 
-**Verification.** Focused 51/52/54 and preservation targets 35/42/43/47 pass on SQLite AND Postgres. The complete eight-thread suite is expected to leave only 36 and 55 red; its exact count and the older audit totals are recorded in DONE. The product budget is **2 added comment lines against 40 added product-code lines**. No dependency changed. CI branch trigger is explicit; pushed-head run and verdict are stated in DONE.
+**Verification.** Focused 51/52/54 and preservation targets 35/42/43/47 pass on SQLite AND Postgres. The complete eight-thread and single-thread suites are both **52 green / 2 red**, with sentence 49 stable and only 36 and 55 red. Audits are **7 green / 16 ignored**, **1 green / 14 ignored**, **5 green / 12 ignored**, and C8 **4 green / 2 ignored**; A-146's mutant-reader and every clean probe are green. The product budget is **2 added comment lines against 40 added product-code lines**. No dependency changed. CI branch trigger is explicit; pushed-head run and verdict are stated in DONE.
 
 **Fast jump.** `crates/gateway/src/{chat,sse,quota}.rs` · `crates/gateway/tests/m16_audit_4.rs` · `.github/workflows/ci.yml` · `README.md` · `AUDIT.md` · `PLAN.md`.
 
