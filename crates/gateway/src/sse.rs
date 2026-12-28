@@ -163,8 +163,11 @@ impl SseMeter {
     }
 
     fn collect_data(&mut self, raw: &[u8]) {
-        // A-145
-        let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
+        // A-151
+        let mut raw = raw;
+        while let Some(next) = raw.strip_prefix(b"\xef\xbb\xbf") {
+            raw = next;
+        }
         if let Some(payload) = data_payload(raw) {
             if !self.event_data.is_empty() {
                 self.event_data.push(b'\n');

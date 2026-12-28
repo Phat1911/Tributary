@@ -1036,6 +1036,14 @@ async fn streaming_response(
         if failed {
             recount.recount_flags_json = "[]".to_string();
         }
+        // R27
+        if client_closed && !outcome.exact {
+            let mut flags: Vec<String> = serde_json::from_str(&recount.recount_flags_json)
+                .unwrap_or_default();
+            flags.retain(|flag| flag != "supplier_prompt_undercount");
+            recount.recount_flags_json =
+                serde_json::to_string(&flags).unwrap_or_else(|_| "[]".to_string());
+        }
         let cost_micros = if metered {
             usage_cost(root.as_ref(), &recount)
         } else {

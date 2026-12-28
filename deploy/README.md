@@ -580,16 +580,16 @@ arrives it SETTLES the actual usage and RELEASES the overestimate.
 The estimate (disclosed here per the product's no-surprises rule, A-020):
 
 ```
-estimated_tokens = ceil(prompt_characters / 4) + max_completion_tokens
+estimated_tokens = ceil(forwarded_prompt_characters / 4) + larger_completion_limit
 ```
 
-- `max_completion_tokens` comes from the request; **if the caller does not
-  declare it, 256 is assumed.**
+- The limit comes from `max_tokens` or `max_completion_tokens`; when both are
+  present, **the larger is reserved (R-b)**. If neither is declared, 256 is assumed.
 - A member can be denied **at reserve time** (before any upstream call, so
   no provider cost) when the estimate alone exceeds the remaining budget.
   That 429 explains itself: it names the estimate, the formula, the
-  remaining window, and tells the caller to declare `max_tokens` to lower
-  the estimate. This is deliberately DISTINCT from a usage-cap denial,
+  remaining window, and says that the larger of two limits is reserved and
+  both must be lowered to lower the estimate. This is deliberately DISTINCT from a usage-cap denial,
   which reads `Limit reached: …`.
 - Settlement refunds the difference, so a conservative estimate never
   permanently consumes quota — only the actual usage is charged.
