@@ -609,8 +609,9 @@ fn assert_free_failure(label: &str, event: Option<&Value>) {
     );
 }
 
-// A-151: two byte-order marks before a usage-only stream are a billed 200 again — D4d's fix for A-145 strips exactly one mark per line, so a second mark keeps the first `data:` line unread, usage_only stays false, the mark flag bills the prompt (600 micros), the honest supplier is flagged supplier_prompt_undercount, the usage chunk leaks to the client and the request limit is consumed; one mark is the free failure of sentence 52 and three marks bill like two.
+// A-151 fixed in D4e; encoded as doctrine sentence 52: two byte-order marks before a usage-only stream are a billed 200 again — D4d's fix for A-145 strips exactly one mark per line, so a second mark keeps the first `data:` line unread, usage_only stays false, the mark flag bills the prompt (600 micros), the honest supplier is flagged supplier_prompt_undercount, the usage chunk leaks to the client and the request limit is consumed; one mark is the free failure of sentence 52 and three marks bill like two.
 #[tokio::test]
+#[ignore = "fixed in D4e; encoded as doctrine sentence 52"]
 async fn poc_c9_a151_two_byte_order_marks_before_a_usage_only_stream_are_a_billed_200_with_the_usage_leaked_and_the_request_limit_consumed()
  {
     for td in test_dbs().await {
