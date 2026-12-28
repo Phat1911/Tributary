@@ -438,11 +438,13 @@ fn deny_reservation_decision(
     estimate_tokens: i64,
 ) -> Decision {
     let human = tributary_common::time::rfc3339_utc(reset_ms);
+    // A-153
     let message = if tokens {
         format!(
-            "Estimated {estimate_tokens} tokens (prompt chars/4 + max_completion_tokens, \
+            "Estimated {estimate_tokens} tokens (forwarded prompt chars/4 + completion limit, \
              default 256) exceeds the remaining budget of the {limit}-token {} window. \
-             Declare max_tokens to lower the estimate. Resets at {human}.",
+             With two limit fields the larger is reserved; lower both to lower the estimate. \
+             Resets at {human}.",
             period.as_str()
         )
     } else {
