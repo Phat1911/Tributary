@@ -1172,7 +1172,8 @@ async fn clean_c9_l5_an_under_declaring_supplier_is_billed_the_gateway_count_and
         assert_eq!(event["prompt_tokens"], 4, "{event}");
         assert_eq!(event["cost_micros"], 504 * PRICE, "{event}");
         assert_eq!(event["supplier_prompt_tokens"], 0, "{event}");
-        assert!(has_flag(&event, "supplier_prompt_undercount"), "{event}");
+        // R27, ruling of 27 December: an abandonment with no usage read is not the supplier's misconduct.
+        assert!(!has_flag(&event, "supplier_prompt_undercount"), "{event}");
         assert!(has_flag(&event, "supplier_completion_mismatch"), "{event}");
         burned += 504 * PRICE;
         gate_again.notify_one();
