@@ -6866,20 +6866,24 @@ async fn a_client_closed_stream_bills_the_gateways_count_whatever_the_supplier_d
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// 52 Ruling 2 A-145 RED: a BOM before a usage-only stream is a billed 200 with a supplier flag, leaked usage and request-limit use; the unmarked stream and BOM-alone controls pin the boundary.
+// 52 Ruling 2 A-145 RED: a BOM before a usage-only stream is a billed 200 with a supplier flag, leaked usage and request-limit use; the unmarked stream and BOM-alone controls pin the boundary; A-151 (C9): every number of leading marks.
 #[tokio::test]
 async fn a_byte_order_mark_before_a_usage_only_stream_is_a_free_failure() {
     let mut failures = Vec::new();
     for td in test_dbs().await {
         let bom = b"\xef\xbb\xbf".to_vec();
         let usage_done = concat(&[raw_usage_chunk(4, 7).as_bytes(), b"data: [DONE]\n\n"]);
-        for (label, marked) in [("marked usage-only", true), ("unmarked usage-only", false)] {
+        for (label, marks) in [
+            ("marked usage-only", 1),
+            ("two marks", 2),
+            ("three marks", 3),
+            ("unmarked usage-only", 0),
+        ] {
             let gate = Arc::new(Notify::new());
-            let body = if marked {
-                concat(&[&bom, &usage_done])
-            } else {
-                usage_done.clone()
-            };
+            let body = (0..marks)
+                .flat_map(|_| bom.clone())
+                .chain(usage_done.clone())
+                .collect();
             let mock = spawn_raw(vec![
                 RawAnswer::stalled_after_sse(gate.clone(), body),
                 RawAnswer::json(raw_completion(KNOWN_MODEL, "alpha beta", 4, 2)),
@@ -7343,4 +7347,52 @@ async fn two_limits_reserve_the_larger() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// 56 C9 L6 a1 a2: GREEN by design; a client that reads nothing disconnects behind a full 32-slot channel, and only the enqueued frames are billed.
+#[tokio::test]
+async fn a_client_that_disconnects_behind_a_full_channel_is_billed_exactly_the_frames_that_were_enqueued()
+ {
+    for td in test_dbs().await {
+        let frames: Vec<Vec<u8>> = (0..40)
+            .map(|_| raw_content_chunk("alpha ").into_bytes())
+            .collect();
+        let mock = spawn_raw(vec![RawAnswer::chunked_sse_delayed(frames, 0)]).await;
+        let app = test_app(td.pool.clone(), &mock).await;
+        let token = bootstrap_admin_and_login(&td.pool, &app).await;
+        let stack = provision_root(&app, &token, &mock, &[KNOWN_MODEL]).await;
+        let response = app
+            .clone()
+            .oneshot(chat_req(&stack.key_raw, &stream_chat_body(KNOWN_MODEL)))
+            .await
+            .expect("full-channel headers");
+        assert_eq!(response.status(), StatusCode::OK);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let (_, live_reserved, _) =
+            position_row(&td.pool, &stack.pool_id, &stack.depositor_id).await;
+        assert!(live_reserved > 0, "{}: the stream is still held", td.name);
+        drop(response);
+        let event = wait_new_event(&app, &token, &stack, &HashSet::new()).await;
+        assert_eq!(
+            event["gateway_completion_tokens"], 32,
+            "{}: {event}",
+            td.name
+        );
+        assert_eq!(event["completion_tokens"], 32, "{}: {event}", td.name);
+        assert_eq!(
+            event["cost_micros"],
+            (4 + 32) * PRICE_MICROS_PER_TOKEN,
+            "{}: {event}",
+            td.name
+        );
+        let position = wait_position(&td.pool, &stack, (4 + 32) * PRICE_MICROS_PER_TOKEN, 0).await;
+        assert_eq!(
+            (position.0, position.1),
+            ((4 + 32) * PRICE_MICROS_PER_TOKEN, 0),
+            "{}",
+            td.name
+        );
+        let leases = wait_lease_counts(&td.pool, &stack, (0, 0)).await;
+        assert_eq!(leases, (0, 0), "{}", td.name);
+    }
 }
