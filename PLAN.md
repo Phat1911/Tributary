@@ -101,7 +101,7 @@
 | M9–M11 | pending | V2 — Root Pool |
 | M12–M14 | pending | V3 — Operator network |
 | M15 | **done — SG1 implementation, pushed-head CI reported separately** | Ops-client spend guard + evidence stamps + control/dashboard status; inserted 2026-12-08, built 2026-12-09 |
-| M16 | **round three Session D3c — extractor and runtime verifier implemented; final two proofs retired** | T3/T4/T5 close the earlier frozen contradictions. The image registry is generated from one source with fixtures excluded; no second hand-written registry remains. D3c implementation head `4864b6e` is on the explicit CI push trigger. Final doctrine/workspace/CI verdict is in the session report; SPEC's M16 box stays reopened until the re-audit closes |
+| M16 | **CLOSED 2026-12-28 (main be13c37, ac7a864): 55 doctrine sentences green on SQLite and Postgres; three further adversarial audits (C7, C8, C9); findings A-132 to A-159 fixed or formally accepted** | History: rounds one to five (sessions A1 to A7, B1 to B4b, C6, C7) built the recount, the extractor, the verifier, the registries and the stream money rules; round seven (A8 to A8d, D4c to D4e, C8, C9) closed sentences 47 to 56 under the founder's rulings of 23 and 27 December (the gateway's count is the bill on every stream; zero means none; the larger of two limits reserves; an abandonment never flags the supplier). Accepted limits: A-152, A-154, A-158(e). SPEC ticked; the oracle document refreshed |
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
 
