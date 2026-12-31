@@ -96,9 +96,9 @@ people who do not trust each other.
   program. A prepayment is signed by the paying key together with the
   operator's backend key, and the paying key is the renter's own: prepayment
   is wallet-only and no renter money passes through the operator (SPEC D50).
-  The program cannot tell whose key paid, so until M10 builds the door that
-  lets the backend sign only a renter's own payment, the audit keeps A-043
-  open. A refund goes only to the renter who
+  The program cannot tell whose key paid, so the assisted M10 door — **built,
+  not yet audited** — signs only a renter's own payment (A-043 is closed at
+  that door; direct-door callers still rely on their own key). A refund goes only to the renter who
   prepaid, up to that renter's on-chain record. Payouts have a different
   shape, stated plainly: the backend key alone can post a root naming any
   pubkey, up to the whole escrow, and open the assisted claim once the

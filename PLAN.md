@@ -101,12 +101,36 @@
 | M7 | **done** (2026-10-28) | LedgerTrait + double-entry ledger, ships dark; f0c25ca→8bbee09; 172/172 dual-DB (16 new tests); D38 recorded; §14 ticked |
 | M8 | **done (2026-11-01)** | Devnet soak COMPLETE: all 10 steps green (evidence in docs/devnet-soak-m8.md + deploy/devnet-m8.json); §14 ticked. Session C audit (2026-11-02): A-041/A-042 **fixed** (deployment-authority gate; post-CPI event reloads), A-043 accepted-until-M10 |
 | M9–M11 | pending | V2 — Root Pool |
-| M10 | **Session A1 at the GO gate (2026-12-31, `m10/suite-1` from main `eff5e56`): 7 sentences RED by design; D50 wallet-only door** | The suite and the chain-door contract (`crates/control/src/chain.rs`); Session B next; Session C deferred to after Demo Day (director's conditions, 31 December). M10 is NOT ticked until C closes |
+| M10 | **Session B1 built, not yet audited (2026-12-31, `m10/fix-1-b1`): 7 sentences green on SQLite and Postgres; D50 wallet-only door** | HTTP chain-door client and protocol, wallet routes/migration, root-pool gate and usage attribution; Session C deferred to after Demo Day. M10 is NOT ticked until C closes; pushed-head CI and the full regression verdict are in the Session B1 log |
 | M12–M14 | pending | V3 — Operator network |
 | M15 | **done — SG1 implementation, pushed-head CI reported separately** | Ops-client spend guard + evidence stamps + control/dashboard status; inserted 2026-12-08, built 2026-12-09 |
 | M16 | **CLOSED 2026-12-28 (main be13c37, ac7a864): 55 doctrine sentences green on SQLite and Postgres; three further adversarial audits (C7, C8, C9); findings A-132 to A-159 fixed or formally accepted** | History: rounds one to five (sessions A1 to A7, B1 to B4b, C6, C7) built the recount, the extractor, the verifier, the registries and the stream money rules; round seven (A8 to A8d, D4c to D4e, C8, C9) closed sentences 47 to 56 under the founder's rulings of 23 and 27 December (the gateway's count is the bill on every stream; zero means none; the larger of two limits reserves; an abandonment never flags the supplier). Accepted limits: A-152, A-154, A-158(e). SPEC ticked; the oracle document refreshed |
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
+
+### 2026-12-31 — Session M10-B1: the backend door and the gateway's gate (doctrine-suite step 14, Session B)
+
+**Status.** M10 is **built, not yet audited** on `m10/fix-1-b1`; SPEC stays unticked and Session C remains scheduled after Demo Day. The seven sentences and `DIRECTOR.md` were never edited.
+
+**A — chain door.** `crates/control/src/chain/http.rs` implements reader + signer over reqwest with a five-second fail-closed timeout, loopback-only URL validation and a redacted bearer token; `build_full_app` wires `CHAIN_DOOR_URL`/`CHAIN_DOOR_TOKEN`, while `build_full_app_with_chain` accepts the doctrine double.
+`services/chain-door/PROTOCOL.md` fixes B1b's four-route wire format and confirmation semantics; no Solana dependency or type enters control/gateway and an unset URL makes root-pool requests 402 `this gateway has no chain door`.
+
+**B — control plane.** `crates/control/src/wallet.rs` plus migration `0026` adds expiring server-side challenges, proof-checked unique wallet binding, the balance/top-up/withdraw routes, own-wallet-only prepay intents and fresh-balance assisted refunds.
+The shared balance function reads the confirmed record on every call (a zero-second cache, within the two-second maximum), sums usage by `renter_wallet`, and returns the true signed `on_chain − spent` figure, including negative values; chain/DB failures never become zero.
+
+**C — gateway gate and attribution.** `chat.rs` prices `quota::estimate_tokens` through the existing root price function and refuses estimates above spendable before quota or depositor reservations, supplier calls and usage rows; org pools stay untouched (rule 10).
+The admitted wallet rides into buffered and streamed usage writes and both admin/member usage JSON; an in-flight rebinding cannot change that row's payment source.
+
+**D — money and legacy rig.** Every amount stays integer micro-USDC; on devnet one micro-USDC is one USDC base unit at the peg, with the spend guard's 0.5% accepted drift for this MVP.
+With the founder's explicit authorization after the no-chain regression conflict, legacy test setup alone binds and funds wallets through public routes using a shared confirmation-aware double; no test name or existing assertion changed and production retains the no-chain refusal.
+
+**Verification.** M10 doctrine: **7 passed / 0 failed on SQLite**, then **7 passed / 0 failed with SQLite AND Postgres enabled**; direct Postgres evidence: migration 26 once, five non-null wallet usage rows and eight bound users. M16 CI: **55 passed / 0 failed with both engines**. Local M16 evidence: 54/55 on the full SQLite run, 53 green plus the upstream-silence sentence isolated green on both engines, and the large buffered-recount sentence still exceeds its existing 3 s local polling budget; a diagnostic longer observation completed every insert, but no diagnostic timing change is claimed as green. CI's complete workspace, both clippy gates, SDK contract and all six jobs are green at implementation head `3dc72c8`; local `cargo clippy --workspace --all-targets -- -D warnings` and the geoip clippy gate are also green, and all four official Python/JavaScript × OpenAI/Gemini SDK legs pass locally. The disposable real HTTP sidecar smoke (challenge → top-up → confirmed balance → withdraw) is green.
+
+**Dependencies and comments.** No new or changed dependency and no manifest/lockfile edit; reqwest, serde, sqlx, tokio and zeroize were already control dependencies. Three added `//` lines against 1,038 added Rust lines; README is 873 lines with 16 `## ` headings.
+
+**Attack first (Session C leads).** A-160's direct-door refund before a root; concurrent requests and withdrawals before usage/refund confirmation; challenge replay/expiry, duplicate binding and rebinding during flight; malformed/timeout sidecar answers and proof verification; large estimates, negative balances and stale reservation/accounting races.
+
+**Push, CI and site restoration.** Implementation/fix head `3dc72c8165446ec8a5f8532ad228ac17cc7c8243` is pushed to `origin/m10/fix-1-b1`; [run 52959799944](https://github.com/Phat1911/Tributary/actions/runs/52959799944) is green on all six jobs, including the complete workspace, both clippy gates, M10 7/7 and M16 55/55 on both engines, and the standing pins. This PLAN/README-only close-out is pushed on the same branch and its final run is named in the DONE report. Cleanup reclaimed **6,270,733,220 bytes** of generated target artifacts; the disposable Postgres container and SDK node link are removed, the protected 8111/8112 stacks were untouched, and this docs commit leaves the worktree clean. The session worktree itself is removed after the final CI verdict.
 
 ### 2026-12-31 — Session M10-A1: the buyer's door, written as sentences first (doctrine-suite step 14, Session A; model glm-5.4)
 
