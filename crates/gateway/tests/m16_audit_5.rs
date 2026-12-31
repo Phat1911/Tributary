@@ -250,6 +250,13 @@ async fn issue_key(
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "key: {key}");
+    common::fund_wallet(
+        app,
+        &email,
+        "hunter2hunter2",
+        key["id"].as_str().expect("key id"),
+    )
+    .await;
     (
         key["id"].as_str().expect("key id").to_string(),
         key["raw"].as_str().expect("raw key").to_string(),

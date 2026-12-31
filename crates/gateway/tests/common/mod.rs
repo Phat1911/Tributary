@@ -9,13 +9,19 @@ use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
+use sha2::{Digest, Sha256};
 #[cfg(not(windows))]
 use sqlx::sqlite::SqliteConnectOptions;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
+use tower::ServiceExt;
 use tributary_control as control;
+use tributary_control::chain::{
+    ChainDoor, ChainError, ChainFuture, ChainReader, ChainSigner, PrepaidRecord, PrepayIntent,
+    RefundIntent, SignedTransaction,
+};
 use tributary_crypto::{MasterKey, row_ad, seal};
-use tributary_gateway::build_full_app;
+use tributary_gateway::build_full_app_with_chain;
 use tributary_gateway::config::Config;
 use tributary_gateway::db;
 use tributary_gateway::keys;
@@ -284,6 +290,247 @@ pub fn test_master() -> MasterKey {
     MasterKey::from_hex(TEST_MASTER_HEX).expect("test master key parses")
 }
 
+#[derive(Default)]
+struct TestChainInner {
+    records: std::collections::BTreeMap<String, i64>,
+    secrets: std::collections::BTreeMap<String, String>,
+    pending: std::collections::BTreeMap<String, (String, i64)>,
+}
+
+#[derive(Clone, Default)]
+struct TestChain {
+    inner: Arc<Mutex<TestChainInner>>,
+}
+
+static TEST_CHAIN: LazyLock<TestChain> = LazyLock::new(TestChain::default);
+
+impl TestChain {
+    fn lock(&self) -> std::sync::MutexGuard<'_, TestChainInner> {
+        self.inner.lock().expect("test chain lock")
+    }
+
+    fn door(&self) -> ChainDoor {
+        ChainDoor {
+            reader: Arc::new(self.clone()),
+            signer: Arc::new(self.clone()),
+        }
+    }
+
+    fn broadcast(&self, wallet: &TestWallet, transaction: &SignedTransaction) -> String {
+        let parts: Vec<&str> = transaction.transaction.split('/').collect();
+        assert_eq!(parts.len(), 4, "prepay transaction shape");
+        assert_eq!(parts[0], "prepay");
+        assert_eq!(parts[2], wallet.address);
+        let amount = parts[3].parse::<i64>().expect("prepay amount");
+        self.lock().pending.insert(
+            transaction.signature.clone(),
+            (parts[1].to_string(), amount),
+        );
+        transaction.signature.clone()
+    }
+
+    fn confirm(&self, signature: &str) {
+        let (renter, amount) = self
+            .lock()
+            .pending
+            .remove(signature)
+            .expect("confirmed pending prepay");
+        let mut inner = self.lock();
+        let record = inner.records.entry(renter).or_insert(0);
+        *record = record.saturating_add(amount);
+    }
+}
+
+impl ChainReader for TestChain {
+    fn prepaid_record(
+        &self,
+        renter: &str,
+    ) -> ChainFuture<'_, Result<Option<PrepaidRecord>, ChainError>> {
+        let found = self
+            .lock()
+            .records
+            .get(renter)
+            .copied()
+            .map(|amount_micros| PrepaidRecord {
+                renter: renter.to_string(),
+                amount_micros,
+            });
+        Box::pin(async move { Ok(found) })
+    }
+}
+
+impl ChainSigner for TestChain {
+    fn sign_prepay(
+        &self,
+        intent: &PrepayIntent,
+    ) -> ChainFuture<'_, Result<SignedTransaction, ChainError>> {
+        if intent.renter != intent.renter_key || intent.amount_micros <= 0 {
+            return Box::pin(async { Err(ChainError("WrongSourceOwner".into())) });
+        }
+        let transaction = format!(
+            "prepay/{}/{}/{}",
+            intent.renter, intent.renter_key, intent.amount_micros
+        );
+        let signature = test_digest(&transaction);
+        Box::pin(async move {
+            Ok(SignedTransaction {
+                transaction,
+                signature,
+            })
+        })
+    }
+
+    fn send_refund(&self, _intent: &RefundIntent) -> ChainFuture<'_, Result<String, ChainError>> {
+        Box::pin(async { Err(ChainError("UnsupportedInLegacyFixture".into())) })
+    }
+
+    fn verify_wallet_signature(&self, wallet: &str, message: &str, signature: &str) -> bool {
+        self.lock().secrets.get(wallet).is_some_and(|secret| {
+            signature == format!("wallet-sig:{}", test_digest(&format!("{secret}|{message}")))
+        })
+    }
+}
+
+struct TestWallet {
+    address: String,
+    secret: String,
+}
+
+impl TestWallet {
+    fn new(seed: &str) -> Self {
+        let address = test_base58(Sha256::digest(seed.as_bytes()).into());
+        let secret = test_digest(&format!("{seed}-secret"));
+        TEST_CHAIN
+            .lock()
+            .secrets
+            .insert(address.clone(), secret.clone());
+        Self { address, secret }
+    }
+
+    fn sign(&self, message: &str) -> String {
+        format!(
+            "wallet-sig:{}",
+            test_digest(&format!("{}|{message}", self.secret))
+        )
+    }
+}
+
+fn test_digest(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn test_base58(bytes: [u8; 32]) -> String {
+    const ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let mut digits = Vec::new();
+    for &byte in &bytes {
+        let mut carry = u32::from(byte);
+        for digit in &mut digits {
+            carry += u32::from(*digit) << 8;
+            *digit = (carry % 58) as u8;
+            carry /= 58;
+        }
+        while carry > 0 {
+            digits.push((carry % 58) as u8);
+            carry /= 58;
+        }
+    }
+    let mut out: String = bytes
+        .iter()
+        .take_while(|&&byte| byte == 0)
+        .map(|_| '1')
+        .collect();
+    out.extend(
+        digits
+            .iter()
+            .rev()
+            .map(|digit| ALPHABET[usize::from(*digit)] as char),
+    );
+    out
+}
+
+pub fn install_test_chain(
+    state: &mut tributary_gateway::state::AppState,
+    control: &mut control::ControlState,
+) {
+    let wallet = control::wallet::WalletService::new(TEST_CHAIN.door());
+    state.quota.set_wallet(wallet.clone());
+    control.wallet = wallet;
+}
+
+pub async fn fund_wallet(app: &Router, email: &str, password: &str, seed: &str) -> String {
+    let wallet = TestWallet::new(seed);
+    let (status, login) = public_api(
+        app,
+        "POST",
+        "/api/v1/auth/login",
+        "",
+        Some(&serde_json::json!({"email": email, "password": password})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "member login: {login}");
+    let token = login["token"].as_str().expect("member token");
+    let (status, challenge) =
+        public_api(app, "GET", "/api/v1/me/wallet/challenge", token, None).await;
+    assert_eq!(status, StatusCode::OK, "wallet challenge: {challenge}");
+    let message = challenge["message"].as_str().expect("challenge message");
+    let (status, bound) = public_api(
+        app,
+        "PUT",
+        "/api/v1/me/wallet",
+        token,
+        Some(&serde_json::json!({"wallet": wallet.address, "signature": wallet.sign(message)})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "wallet binding: {bound}");
+    let (status, topup) = public_api(
+        app,
+        "POST",
+        "/api/v1/me/wallet/topups",
+        token,
+        Some(&serde_json::json!({"amount_micros": 1_000_000_000_000_000_i64})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "wallet top-up: {topup}");
+    let transaction = SignedTransaction {
+        transaction: topup["transaction"].as_str().expect("transaction").into(),
+        signature: topup["signature"].as_str().expect("signature").into(),
+    };
+    let signature = TEST_CHAIN.broadcast(&wallet, &transaction);
+    TEST_CHAIN.confirm(&signature);
+    wallet.address
+}
+
+async fn public_api(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    token: &str,
+    body: Option<&serde_json::Value>,
+) -> (StatusCode, serde_json::Value) {
+    let builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    let request = match body {
+        Some(body) => builder.body(Body::from(body.to_string())),
+        None => builder.body(Body::empty()),
+    }
+    .expect("API request");
+    let response = app.clone().oneshot(request).await.expect("API response");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("API body");
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
+}
+
 /// Builds the merged app exactly like `serve` does (data + control plane).
 /// M4: SMTP stays unconfigured in tests — email alerts take the
 /// log-fallback path (the outbox row still persists for assertions).
@@ -310,7 +557,9 @@ pub async fn test_app_with_trusted(pool: db::Db, _mock: &MockUpstream, trusted: 
         // No static layer in tests — ServeDir is opt-in (TRIBUTARY_STATIC_DIR).
         static_dir: None,
     };
-    build_full_app(pool, config).await.expect("build full app")
+    build_full_app_with_chain(pool, config, TEST_CHAIN.door())
+        .await
+        .expect("build full app")
 }
 
 /// Seeds one organization; returns its id.

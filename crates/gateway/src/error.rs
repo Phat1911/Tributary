@@ -16,6 +16,8 @@ pub enum ApiError {
     /// 403 — authenticated but blocked (e.g. pool disabled, model not allowed).
     #[error("{0}")]
     Forbidden(String),
+    #[error("{message}")]
+    PaymentRequired { code: String, message: String },
     /// 429 — quota or rate limit hit BEFORE any upstream call (rule 4).
     #[error("{message}")]
     TooManyRequests {
@@ -65,6 +67,12 @@ impl IntoResponse for ApiError {
                 "invalid_request_error",
                 "forbidden",
                 msg,
+            ),
+            Self::PaymentRequired { code, message } => envelope(
+                StatusCode::PAYMENT_REQUIRED,
+                "invalid_request_error",
+                &code,
+                message,
             ),
             Self::TooManyRequests {
                 message,

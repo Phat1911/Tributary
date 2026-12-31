@@ -43,6 +43,8 @@ pub enum ControlError {
     /// M15: no usable observation exists; enforcement is fail-closed.
     #[error("PriceUnavailable")]
     PriceUnavailable,
+    #[error("{0}")]
+    ServiceUnavailable(String),
     /// Rate-limited (login throttle, A-004) — carries the `Retry-After`.
     #[error("too many requests")]
     TooManyRequests {
@@ -100,6 +102,11 @@ impl IntoResponse for ControlError {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "price_unavailable",
                 "PriceUnavailable: no fresh USDC price is available.".to_string(),
+            ),
+            Self::ServiceUnavailable(message) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service_unavailable",
+                message,
             ),
             Self::TooManyRequests { .. } => (
                 StatusCode::TOO_MANY_REQUESTS,

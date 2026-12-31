@@ -856,6 +856,7 @@ pub struct UsageEventPublic {
     pub cost_micros: i64,
     pub latency_ms: i64,
     pub status: String,
+    pub renter_wallet: Option<String>,
 }
 
 /// Which slice of `usage_events` a caller reads: one pool (admin view,
@@ -881,7 +882,7 @@ pub async fn usage_events(
           e.latency_ms, e.status, e.gateway_prompt_tokens, e.forwarded_prompt_tokens, e.gateway_completion_tokens, \
           e.count_source, e.tokenizer_id, e.declared_reasoning_tokens, \
           e.trusted_reasoning_tokens, e.supplier_model, e.recount_flags_json, \
-          e.billed_prompt_tokens, e.billed_completion_tokens \
+          e.billed_prompt_tokens, e.billed_completion_tokens, e.renter_wallet \
          FROM usage_events e \
          JOIN pool_keys k ON e.pool_key_id = k.id \
          LEFT JOIN pools p ON e.pool_id = p.id",
@@ -972,6 +973,7 @@ pub async fn usage_events(
                 cost_micros: row.get("cost_micros"),
                 latency_ms: row.get("latency_ms"),
                 status: row.get("status"),
+                renter_wallet: row.get("renter_wallet"),
             }
         })
         .collect();

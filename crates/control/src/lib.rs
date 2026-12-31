@@ -29,6 +29,7 @@ pub mod price;
 pub mod security;
 pub mod throttle;
 pub mod usage;
+pub mod wallet;
 
 use std::sync::Arc;
 
@@ -66,6 +67,7 @@ pub struct ControlState {
     /// M15: shared source + 60/300-second cache + enforce/override policy.
     /// Tests replace this with a deterministic MockPriceSource.
     pub spend_guard: tributary_price::SpendGuard,
+    pub wallet: wallet::WalletService,
 }
 
 impl ControlState {
@@ -91,6 +93,7 @@ impl ControlState {
             smtp: notify::SmtpConfig::from_env(),
             trusted_proxies: Vec::new(),
             spend_guard,
+            wallet: wallet::WalletService::default(),
         }
     }
 }
@@ -197,6 +200,11 @@ pub fn router(state: ControlState) -> Router {
         .route("/api/v1/me/usage", get(me::my_usage))
         .route("/api/v1/me/usage/summary", get(me::my_usage_summary))
         .route("/api/v1/me/disclosure", get(me::my_disclosure))
+        .route("/api/v1/me/wallet/challenge", get(wallet::challenge))
+        .route("/api/v1/me/wallet", axum::routing::put(wallet::bind))
+        .route("/api/v1/me/balance", get(wallet::balance))
+        .route("/api/v1/me/wallet/topups", post(wallet::topup))
+        .route("/api/v1/me/wallet/withdraw", post(wallet::withdraw))
         // D33 admin four-eyes: the pending-action list + decision API.
         .route(
             "/api/v1/orgs/{id}/pending-actions",

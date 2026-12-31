@@ -5,6 +5,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+pub mod http;
+
 /// Boxed, Send future shared by every object-safe chain call.
 pub type ChainFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -41,6 +43,14 @@ pub struct RefundIntent {
 /// What the chain answered when it refused: the program's error name, or the client's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainError(pub String);
+
+impl std::fmt::Display for ChainError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ChainError {}
 
 /// The chain's read side: the only thing the product may believe about a renter's money.
 pub trait ChainReader: Send + Sync {

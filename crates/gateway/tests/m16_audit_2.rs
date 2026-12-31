@@ -310,6 +310,7 @@ async fn provision_root(
     .await;
     assert_eq!(s, StatusCode::CREATED, "deposit: {dep}");
     let depositor_id = dep["depositor_id"].as_str().expect("depositor").to_string();
+    let email = format!("c6-{}@trib.test", db::new_id());
     let (s, member) = call(
         app,
         api(
@@ -318,7 +319,7 @@ async fn provision_root(
             token,
             Some(&json!({
                 "org_id": org_id,
-                "email": format!("c6-{}@trib.test", db::new_id()),
+                "email": email,
                 "password": "hunter2hunter2"
             })),
         ),
@@ -336,6 +337,13 @@ async fn provision_root(
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "key: {key}");
+    common::fund_wallet(
+        app,
+        &email,
+        "hunter2hunter2",
+        key["id"].as_str().expect("key id"),
+    )
+    .await;
     Stack {
         pool_id,
         key_id: key["id"].as_str().expect("key id").to_string(),

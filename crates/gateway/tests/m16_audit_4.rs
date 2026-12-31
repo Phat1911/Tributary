@@ -592,6 +592,13 @@ async fn boot(
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "key: {key}");
+    common::fund_wallet(
+        &app,
+        &email,
+        "hunter2hunter2",
+        key["id"].as_str().expect("key id"),
+    )
+    .await;
     (
         app,
         token,
@@ -1064,6 +1071,13 @@ async fn clean_c8_a_lease_swept_during_a_slow_recount_is_settled_once() {
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "key: {key}");
+        common::fund_wallet(
+            &app,
+            &email,
+            "hunter2hunter2",
+            key["id"].as_str().expect("key id"),
+        )
+        .await;
         let stack = Stack {
             pool_id,
             key_id: key["id"].as_str().expect("key id").to_string(),

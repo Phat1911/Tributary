@@ -52,6 +52,7 @@ struct Admission {
     /// against their bucket capacity (A-020, bucket edition). `None` on
     /// V1 org pools — they never attribute and never reserve.
     root: Option<RootRouting>,
+    renter_wallet: Option<String>,
 }
 
 /// The root-pool half of an admission: enough to settle the bucket
@@ -338,6 +339,40 @@ pub async fn chat_completions(
         );
     }
 
+    let estimate = crate::quota::estimate_tokens(&request_body);
+    let renter_wallet = if pool.kind == "root" {
+        let wallet = state.quota.wallet();
+        if !wallet.has_chain() {
+            return Err(ApiError::PaymentRequired {
+                code: "insufficient_balance".into(),
+                message: "this gateway has no chain door".into(),
+            });
+        }
+        let balance = wallet
+            .balance(&state.db, auth.user_id.as_deref().unwrap_or_default())
+            .await
+            .map_err(|_| {
+                ApiError::ServiceUnavailable(
+                    "the chain balance could not be read; the request was not served".into(),
+                )
+            })?;
+        let estimate_micros = crate::depositor_mode::price_estimate(&request_body).micros();
+        if estimate_micros > balance.spendable_micros {
+            let wallet_name = balance.wallet.as_deref().unwrap_or("your bound wallet");
+            return Err(ApiError::PaymentRequired {
+                code: "insufficient_balance".into(),
+                message: format!(
+                    "Insufficient prepaid balance: top up wallet {wallet_name}; the request estimate is {estimate_micros} micro-USDC and spendable is {} micro-USDC.",
+                    balance.spendable_micros
+                ),
+            });
+        }
+        balance.wallet
+    } else {
+        // rule 10
+        None
+    };
+
     // --- M4 per-key IP history + impossible travel (dormant default). ----
     // Country resolution only exists when a GeoLite2 db + the geoip feature
     // are both present; NoGeo keeps this a pure history write.
@@ -450,7 +485,6 @@ pub async fn chat_completions(
     // concurrent burst cannot fit N× through a cap sized for one, because
     // each request's estimate is conditionally deducted from the window's
     // bucket BEFORE the upstream call, in one row-locked UPDATE.
-    let estimate = crate::quota::estimate_tokens(&request_body);
     let reservation = match state
         .quota
         .reserve(&state.db, &subject, estimate, now)
@@ -562,6 +596,7 @@ pub async fn chat_completions(
         subject,
         admitted_at: now,
         root,
+        renter_wallet,
     };
 
     let status = response.status();
@@ -829,6 +864,7 @@ async fn buffered_response(
             depositor_id: &ctx.depositor_id,
             bucket_provider: &ctx.bucket.provider,
             bucket_model_family: &ctx.bucket.model_family,
+            renter_wallet: admission.renter_wallet.as_deref(),
         });
         if let Err(err) =
             db::insert_usage_event_with_recount(&state.db, &event, attribution, &recount).await
@@ -943,6 +979,7 @@ async fn streaming_response(
     // M9: the root-pool routing context rides into the task so the
     // metering write can attribute and settle the bucket reservation.
     let root = admission.root;
+    let renter_wallet = admission.renter_wallet;
     let mut last_renewal = Instant::now() - RESERVATION_RENEWAL_INTERVAL;
     let mut delivered = SseMeter::new(strip_injected_usage);
     let mut awaiting_delivery = Vec::new();
@@ -1067,6 +1104,7 @@ async fn streaming_response(
             depositor_id: &ctx.depositor_id,
             bucket_provider: &ctx.bucket.provider,
             bucket_model_family: &ctx.bucket.model_family,
+            renter_wallet: renter_wallet.as_deref(),
         });
         let mut reservation_guard = Some(reservation_guard);
         if !metered {

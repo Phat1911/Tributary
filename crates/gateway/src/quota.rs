@@ -168,6 +168,7 @@ pub struct QuotaEngine {
     inner: Arc<Mutex<Inner>>,
     instance_id: Arc<String>,
     owner: Arc<String>,
+    wallet: tributary_control::wallet::WalletService,
 }
 
 impl Default for QuotaEngine {
@@ -187,6 +188,7 @@ impl QuotaEngine {
             inner: Arc::new(Mutex::new(Inner::default())),
             instance_id: Arc::new(instance_id.into()),
             owner: Arc::new(crate::db::new_id()),
+            wallet: tributary_control::wallet::WalletService::default(),
         }
     }
 
@@ -212,6 +214,14 @@ impl QuotaEngine {
 
     pub fn owner(&self) -> &str {
         &self.owner
+    }
+
+    pub fn wallet(&self) -> &tributary_control::wallet::WalletService {
+        &self.wallet
+    }
+
+    pub fn set_wallet(&mut self, wallet: tributary_control::wallet::WalletService) {
+        self.wallet = wallet;
     }
 
     /// Runs every applicable rule for the subject (rule 4 admission gate).
