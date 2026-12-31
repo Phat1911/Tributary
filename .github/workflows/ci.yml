@@ -46,7 +46,7 @@ on:
     # CI verdict (workflow step 8); not merged by the worker. Drop when closed.
     # fix/c8-probe-flake: the C8 probe's shared-lease-table rig fix
     # (2026-12-31), so the pushed head has a CI verdict; drop when closed.
-    branches: [main, fix/c8-probe-flake]
+    branches: [main]
   pull_request:
 
 env:
