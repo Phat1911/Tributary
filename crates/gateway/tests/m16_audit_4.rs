@@ -429,6 +429,13 @@ async fn wait_lease_counts(pool: &Db, pool_id: &str, expected: (i64, i64)) -> (i
     counts
 }
 
+// The Postgres half of test_dbs() is one shared database and release_expired_capacity is global (WHERE last_renewed_at <= ?): the slow-recount probe's now-cutoff sweep (line 1113) deleted the swept-lease probe's live leases mid-leg in CI run 52936578930 — every DB test in this file takes a turn on the lease table.
+static LEASE_TABLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn lease_table_turn() -> tokio::sync::MutexGuard<'static, ()> {
+    LEASE_TABLE.lock().await
+}
+
 async fn sweep_expired_at(pool: &Db, cutoff: i64) {
     db::release_expired_reservations(pool, cutoff)
         .await
@@ -840,6 +847,7 @@ async fn poc_c8_a145_a_byte_order_mark_turns_a_usage_only_failure_into_a_billed_
 async fn clean_c8_a_swept_lease_renews_to_nothing_and_settles_once_beside_a_live_reservation() {
     use tributary_gateway::depositor_mode as dm;
     for td in test_dbs().await {
+        let _turn = lease_table_turn().await;
         for (label, offset, swept) in [("equal", 0, true), ("over", -1, true), ("under", 1, false)]
         {
             let (_app, _token, stack) = boot(&td, Vec::new(), 1_000_000).await;
@@ -953,6 +961,7 @@ async fn clean_c8_a_swept_lease_renews_to_nothing_and_settles_once_beside_a_live
 #[tokio::test]
 async fn clean_c8_a_lease_swept_during_a_slow_recount_is_settled_once() {
     for td in test_dbs().await {
+        let _turn = lease_table_turn().await;
         let content = repeated_words(200_000);
         let stream = concat(&[
             raw_content_chunk(&content).as_bytes(),
@@ -1137,6 +1146,7 @@ async fn clean_c8_a_lease_swept_during_a_slow_recount_is_settled_once() {
 #[tokio::test]
 async fn obs_c8_content_after_an_error_is_delivered_free_and_never_consumes_the_request_limit() {
     for td in test_dbs().await {
+        let _turn = lease_table_turn().await;
         let prefix = format!("{} omega", repeated_words(99));
         let failing = || {
             RawAnswer::chunked_sse(vec![
