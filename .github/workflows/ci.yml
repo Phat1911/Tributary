@@ -42,7 +42,9 @@ on:
     # m16/fix-4d: M16-D4d, so the pushed fix head has a CI verdict.
     # m16/audit-5: M16-C9, so the pushed audit head has a CI verdict.
     # m16/suite-7: M16-A8d, sentence 52 multi-mark legs and sentence 56.
-    branches: [main]
+    # m10/suite-1: M10-A1 (2026-12-31), sentences 1 to 7 — the expected-red
+    # doctrine GO-gate run (D50, the renter's own door); drop it when M10 closes.
+    branches: [main, m10/suite-1]
   pull_request:
 
 env:
@@ -148,6 +150,7 @@ jobs:
           --test api --test concurrency --test m2_isolation --test m4_journeys
           --test m55_gemini --test m5_journeys --test m9_doctrine
           --test m9d_fix_pins --test m16_doctrine --test m16_audit --test m16_audit_2 --test m16_audit_3 --test m16_audit_4 --test m16_audit_5 --test streaming
+          --test m10_doctrine
       - name: Standing pins (m9c — exploits MUST stay dead)
         # The frozen PoC suite's verdict, INVERTED into the green
         # contract: CI passes iff exactly the 10 exploit pins are RED

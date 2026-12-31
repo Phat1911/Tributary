@@ -120,3 +120,13 @@ pub async fn build_full_app(db: Db, config: Config) -> anyhow::Result<Router> {
     }
     Ok(app)
 }
+
+/// Builds the full app over a supplied chain door (D50); the door's wiring is M10 Session B's.
+pub async fn build_full_app_with_chain(
+    db: Db,
+    config: Config,
+    chain: tributary_control::chain::ChainDoor,
+) -> anyhow::Result<Router> {
+    let _ = chain;
+    build_full_app(db, config).await
+}

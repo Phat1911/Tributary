@@ -18,6 +18,7 @@ pub mod api;
 pub mod approvals;
 pub mod audit;
 pub mod auth;
+pub mod chain;
 pub mod classifier;
 pub mod client_ip;
 pub mod db;
