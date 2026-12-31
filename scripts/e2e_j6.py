@@ -69,6 +69,7 @@ def main() -> None:
                 # rig with its own runner (scripts/post_shots.py) against
                 # a STAGED stack — not this throwaway one.
                 "j6-dashboard.spec.ts", "f1-budget-wire.spec.ts",
+                "pg1-playground.spec.ts",
             ],
             cwd=REPO,
             env={
