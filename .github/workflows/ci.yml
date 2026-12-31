@@ -42,7 +42,9 @@ on:
     # m16/fix-4d: M16-D4d, so the pushed fix head has a CI verdict.
     # m16/audit-5: M16-C9, so the pushed audit head has a CI verdict.
     # m16/suite-7: M16-A8d, sentence 52 multi-mark legs and sentence 56.
-    branches: [main]
+    # feat/playground: PG1 (2026-12-31), so the pushed branch head gets a
+    # CI verdict (workflow step 8); not merged by the worker. Drop when closed.
+    branches: [main, feat/playground]
   pull_request:
 
 env:
@@ -218,7 +220,7 @@ jobs:
         run: pnpm -C apps/dashboard build
 
   e2e:
-    name: Dashboard E2E (Playwright — J6 journey + F1 budget wire)
+    name: Dashboard E2E (Playwright — J6 journey + F1 budget wire + PG1 playground)
     # Pinned to 24.04 (2026-11-11): ubuntu-latest moved to 26.04 and
     # Playwright's browser install cannot target ubuntu26.04-x64 yet
     # ("Playwright does not support chromium on ubuntu26.04-x64" —

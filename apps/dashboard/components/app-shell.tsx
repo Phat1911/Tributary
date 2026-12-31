@@ -9,6 +9,7 @@ import { useEffect, type ReactNode } from "react";
 import { Settings2,
   HandCoins,
   KeyRound,
+  FlaskConical,
   LogOut,
   Scale,
   ScrollText,
@@ -70,6 +71,12 @@ const NAV: NavItem[] = [
     href: "/me",
     label: "My keys & usage",
     icon: <KeyRound className="size-4" aria-hidden />,
+    roles: ["member"],
+  },
+  {
+    href: "/org/playground",
+    label: "Playground",
+    icon: <FlaskConical className="size-4" aria-hidden />,
     roles: ["member"],
   },
   {
