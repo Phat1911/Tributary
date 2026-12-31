@@ -391,7 +391,7 @@ async fn provision_root(
     .await;
     assert_eq!(status, StatusCode::CREATED, "key: {key}");
     common::fund_wallet(
-        &app,
+        app,
         &email,
         "hunter2hunter2",
         key["id"].as_str().expect("key id"),
