@@ -24,13 +24,26 @@ const nextConfig: NextConfig = staticExport
       // static host) then resolves directory URLs to the index without a
       // `.html` extension map.
       trailingSlash: true,
+      // The Playground's gateway base path (PG1): exported, the binary
+      // serves the dashboard beside /v1, so the page's own origin IS the
+      // gateway and no proxy is needed.
+      env: { NEXT_PUBLIC_GATEWAY_PROXY_PATH: "" },
     }
   : {
+      // Behind `next dev`/`next start` the gateway is another origin, and
+      // the Playground must never send a key cross-origin (PG1): the
+      // browser calls same-origin /gateway/v1/* and this rewrite forwards
+      // the Authorization header to the control plane. Nothing is stored.
+      env: { NEXT_PUBLIC_GATEWAY_PROXY_PATH: "/gateway" },
       async rewrites() {
         return [
           {
             source: "/api/:path*",
             destination: `${controlPlaneUrl}/api/:path*`,
+          },
+          {
+            source: "/gateway/v1/:path*",
+            destination: `${controlPlaneUrl}/v1/:path*`,
           },
         ];
       },
