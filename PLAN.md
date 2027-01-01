@@ -109,6 +109,26 @@
 
 ## Milestone log (append per completed milestone; keep the most recent 10)
 
+### 2027-01-01 — Session M10-B2: the buyer's wallet screens
+
+**Scope.** Branch `m10/fix-1-b2` from `origin/main` `3f93bf2`; dashboard, its E2E, the founder journey and CI trigger only. M10 stays **built, not yet audited**: no SPEC tick, Rust, migration, service, script or `DIRECTOR.md` change. The buyer can connect Phantom or Solflare on devnet, bind with an ed25519 message signature, read the three balances, top up from the bound wallet, and withdraw only to that wallet (D50).
+
+**What was built.** `app/org/wallet/page.tsx` uses the existing shell/cards and a member-only sidebar item. `components/solana-provider.tsx` fixes the cluster to devnet and reads `NEXT_PUBLIC_SOLANA_RPC_URL`, defaulting to Solana's public devnet RPC. Binding signs the challenge's UTF-8 bytes with `signMessage` and sends base64. Balances refresh every five seconds and after confirmation; spent links to `/me`. Top-up parses decimal text into integer micro-USDC with BigInt, deserializes the backend's partially signed legacy transaction, calls `signTransaction`, sends through the adapter, confirms, and shows the full signature as a Devnet Explorer link beside "Waiting for the network". Withdraw sends `{}`; no destination control exists.
+
+**Dependencies (workflow step 10).** Solana's [React wallet cookbook](https://solana.com/docs/cookbook/wallets/connect-wallet-react) pins this legacy adapter recipe to `@solana/web3.js@1`; the selected current releases share its `^1.99.0` peer contract. Exact pins in `package.json` and `pnpm-lock.yaml`:
+
+- `@solana/web3.js` **1.99.0** — legacy `Transaction` decoding, devnet endpoint and confirmation.
+- `@solana/wallet-adapter-react` **0.15.40** — connection/wallet providers and the signing/send hooks.
+- `@solana/wallet-adapter-react-ui` **0.9.40** — the accessible wallet choice button and modal.
+- `@solana/wallet-adapter-phantom` **0.9.30** — Phantom discovery, message and transaction signing.
+- `@solana/wallet-adapter-solflare` **0.6.34** — Solflare discovery, message and transaction signing.
+
+**E2E verdict.** `e2e/m10-wallet.ts`, imported by the existing J6 spec so the unchanged Python runner includes it in CI, mocks all five contract routes, injects a Phantom provider, and holds RPC confirmation to prove the pending link/text. It asserts the bind signature, top-up body `{amount_micros: 10_000_000, paying_wallet}`, withdraw body `{}`, both explorer links, five-second polling, both wallet choices and integer money at six decimals. Full local `python3 scripts/e2e_j6.py`: **5 passed / 0 failed** (J6, F1, PG1, M10 money, M10 wallet journey). `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm build` and `pnpm build:export` are green. The pushed-head CI verdict and run link are in the DONE report.
+
+**Limits and comments.** The M10 API and Solana RPC are mocked until B1/B1b integration is available; no real wallet signature, live sidecar call or devnet transaction was attempted, and the founder's real devnet journey remains a manual gate. Three added comment lines against 843 added source lines; no product-code comments. `docs/founder-journey-m10.md` is the required ten-line manual script.
+
+**Fast jump.** `apps/dashboard/app/org/wallet/page.tsx` · `apps/dashboard/components/{app-shell,solana-provider}.tsx` · `apps/dashboard/lib/{api,wallet}.ts` · `apps/dashboard/e2e/{j6-dashboard.spec.ts,m10-wallet.ts}` · `apps/dashboard/package.json` · `pnpm-lock.yaml` · `docs/founder-journey-m10.md` · `.github/workflows/ci.yml` · `PLAN.md`.
+
 ### 2026-12-31 — Session PG1: the Playground — one request from the browser, counted by the gateway
 
 **Scope.** Branch `feat/playground`, cut from `origin/main` `a785b75`, not merged. One dashboard page for a buyer and for the demo: paste a key, pick a model, send one prompt to the gateway as the key would from any OpenAI-compatible client, see the answer and the usage row the gateway wrote. No Rust, no dependency (the textarea is a shadcn snippet), no spec rule changed; `DIRECTOR.md` untouched.

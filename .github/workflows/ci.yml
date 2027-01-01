@@ -49,7 +49,8 @@ on:
     # m10/suite-1: M10-A1 (2026-12-31), sentences 1 to 7 — the expected-red
     # doctrine GO-gate run (D50, the renter's own door); drop it when M10 closes.
     # m10/fix-1-b1: M10-B1, so the pushed backend head has a CI verdict.
-    branches: [main]
+    # m10/fix-1-b2: M10-B2, so the pushed wallet UI head has a CI verdict.
+    branches: [main, m10/fix-1-b2]
   pull_request:
 
 env:
@@ -226,7 +227,7 @@ jobs:
         run: pnpm -C apps/dashboard build
 
   e2e:
-    name: Dashboard E2E (Playwright — J6 journey + F1 budget wire + PG1 playground)
+    name: Dashboard E2E (Playwright — J6 + F1 + PG1 + M10 wallet)
     # Pinned to 24.04 (2026-11-11): ubuntu-latest moved to 26.04 and
     # Playwright's browser install cannot target ubuntu26.04-x64 yet
     # ("Playwright does not support chromium on ubuntu26.04-x64" —
