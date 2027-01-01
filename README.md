@@ -1,7 +1,7 @@
 # Tributary
 ![A request through a member key, then the row that counts it](docs/readme-main-flow.gif)
 
-A 26-second video with sound: [the model on the seller's own machine, counted by the gateway](https://tributary-landing-woad.vercel.app/slides-sctv/stage-2.mp4).
+A 59-second demo with sound: [three roles, the product on its real screens, how it works](https://tributary-landing-woad.vercel.app/slides-sctv/demo-v2.mp4). Its music: "Carefree" Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0 License.
 
 The 26-second demo, silent with captions: [the model on the seller's own machine, the escrow, the summary, a challenge, the slash](https://tributary-landing-woad.vercel.app/slides-sctv/readme-demo.mp4).
 
