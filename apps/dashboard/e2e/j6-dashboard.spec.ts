@@ -7,6 +7,7 @@
 // scripts/e2e_j6.py provisions the host admin with the product's own
 // subcommand before launching the browser.
 import { expect, test } from "@playwright/test";
+import "./m10-wallet";
 
 test("J6: login → create org → org visible; UI and API agree (no skew)", async ({
   page,

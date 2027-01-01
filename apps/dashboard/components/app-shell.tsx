@@ -15,6 +15,7 @@ import { Settings2,
   ScrollText,
   ShieldAlert,
   Users,
+  Wallet,
   Waves,
   Wifi,
 } from "lucide-react";
@@ -71,6 +72,12 @@ const NAV: NavItem[] = [
     href: "/me",
     label: "My keys & usage",
     icon: <KeyRound className="size-4" aria-hidden />,
+    roles: ["member"],
+  },
+  {
+    href: "/org/wallet",
+    label: "Wallet",
+    icon: <Wallet className="size-4" aria-hidden />,
     roles: ["member"],
   },
   {

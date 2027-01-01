@@ -344,3 +344,24 @@ export interface Disclosure {
   mode: "alert" | "auto_block" | null;
   auto_block_live: boolean;
 }
+
+export interface WalletChallenge {
+  message: string;
+}
+
+export interface WalletBalance {
+  wallet: string | null;
+  on_chain_micros: number;
+  spent_micros: number;
+  spendable_micros: number;
+}
+
+export interface WalletTopUp {
+  transaction: string;
+  backend_signature: string;
+}
+
+export interface WalletWithdrawal {
+  signature: string;
+  amount_micros: number;
+}
