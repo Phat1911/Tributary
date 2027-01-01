@@ -50,7 +50,7 @@ on:
     # doctrine GO-gate run (D50, the renter's own door); drop it when M10 closes.
     # m10/fix-1-b1: M10-B1, so the pushed backend head has a CI verdict.
     # m10/fix-1-b2: M10-B2, so the pushed wallet UI head has a CI verdict.
-    branches: [main, m10/fix-1-b2]
+    branches: [main]
   pull_request:
 
 env:
