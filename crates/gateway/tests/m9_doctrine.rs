@@ -248,6 +248,13 @@ async fn member_key(
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "member key: {key}");
+    common::fund_wallet(
+        app,
+        &email,
+        "hunter2hunter2",
+        key["id"].as_str().expect("key id"),
+    )
+    .await;
     (
         key["raw"].as_str().unwrap().to_string(),
         key["id"].as_str().unwrap().to_string(),

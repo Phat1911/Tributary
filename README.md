@@ -20,7 +20,7 @@ since 28 November, settles payouts: earnings become one Merkle root, a
 depositor claims with a proof, and nothing pays before a challenge window.
 A root, a paid claim, a challenge by an outside key, the multisig's ruling
 and a depositor's own claim are on devnet, linked below. The
-escrow holds devnet USDC only, and nothing in the product funds it yet. The
+escrow holds devnet USDC only. The buyer's door is built, not yet audited. The
 rest runs on your own machine:
 Tributary is also a self-hosted gateway for teams that share AI capacity.
 Each member gets a personal key. Every request is metered and checked
@@ -96,9 +96,9 @@ people who do not trust each other.
   program. A prepayment is signed by the paying key together with the
   operator's backend key, and the paying key is the renter's own: prepayment
   is wallet-only and no renter money passes through the operator (SPEC D50).
-  The program cannot tell whose key paid, so until M10 builds the door that
-  lets the backend sign only a renter's own payment, the audit keeps A-043
-  open. A refund goes only to the renter who
+  The program cannot tell whose key paid, so the assisted M10 door — **built,
+  not yet audited** — signs only a renter's own payment (A-043 is closed at
+  that door; direct-door callers still rely on their own key). A refund goes only to the renter who
   prepaid, up to that renter's on-chain record. Payouts have a different
   shape, stated plainly: the backend key alone can post a root naming any
   pubkey, up to the whole escrow, and open the assisted claim once the
@@ -157,6 +157,22 @@ operator attests to: the chain verifies who signed, not what the deposit is
 worth. And what a depositor has is a check on it: a payout root that can be
 checked against the published payouts, and a challenge window before anything
 is paid. Addresses and evidence: [What exists today](#what-exists-today).
+
+### The buyer's door (M10)
+
+A buyer signs in, binds a wallet by signing a short-lived challenge, and tops
+up from that wallet. The backend co-signs only `prepay_renter` with
+`renter = renter_key = the bound wallet`; the wallet then signs and sends its
+own transaction. A co-signature is not a balance: only the confirmed on-chain
+record counts. The balance is that record minus the usage rows paid from the
+wallet, and a root-pool request whose estimate exceeds what is left is refused
+before it reaches a supplier. Withdraw sends what is left through
+`refund_renter`, to the same wallet only. Org-pool members still need no wallet
+(rule 10).
+
+This door is **built, not yet audited**, and is for **devnet fake USDC only**.
+The loopback sidecar's small HTTP contract is
+[`services/chain-door/PROTOCOL.md`](services/chain-door/PROTOCOL.md).
 
 ## The problem it solves
 
@@ -239,6 +255,11 @@ The settlement screen, with a root pool of four depositors in five positions aft
 run (distributable $0.0378, fee $0.003024, paid out $0.034776):
 
 ![The settlement screen: each depositor's contributed, burned and earned, and the result of a settle run](docs/images/settlement-screen.png)
+
+The dashboard's buyer journey uses the same door: bind a wallet, top up from
+it, watch the chain record minus what was spent, and withdraw what is left.
+The backend is **built, not yet audited**; the wallet pages are M10-B2's
+separate change.
 
 ## How the CoinGecko API is used
 
@@ -487,12 +508,13 @@ evidence, in public).
 operator's command-line tools send a renter's `prepay_renter` or `post_root`;
 it refuses drift beyond 0.5% or a missing/stale price, and each newly recorded
 operation carries the integer price, fetch time, source and mode. The control
-plane exposes the same cached price to the dashboard. Two limits matter: this
+plane exposes the same cached price to the dashboard. The M10 balance route is
+**built, not yet audited** and reads the bound wallet's chain record; it never
+invents a balance from a transaction signature. Two limits matter: this
 is **off-chain**, inside the operator's command-line tools and control plane,
 so it guards those two operator doors but not a renter who prepays directly
 from a wallet; and **0.5% is a refusal threshold, not a promise** that USDC
-will keep its peg. Renter balances remain unshown as a number until M10 has a
-balance read API; the dashboard uses an explicit dash rather than invent zero.
+will keep its peg.
 
 Stated limits, as of this writing:
 
@@ -511,9 +533,14 @@ Stated limits, as of this writing:
   successful answers that report no usage. The fix is scheduled with A-061.
 - **On-chain money is devnet money.** Deposits and earnings are micro-USD
   book entries. On devnet a deposit is a claim record (SPEC D40); the escrow
-  holds renter prepayments only, and nothing in the product funds it for
-  payouts yet (M10). The program fixes the unit, one micro-USD is one USDC
-  base unit, with no conversion.
+  holds renter prepayments only. The M10 buyer's door is built, not yet audited.
+  The program fixes the unit, one micro-USD is one USDC base unit, with no conversion.
+- **A renter can claw back consumption through the direct door before settlement
+  (A-160).** The program caps `refund_renter` at the renter's record, not at
+  that record minus what was served in the current period, so the supplier of
+  those requests is not paid. Accepted for the devnet MVP with fake money;
+  before real money, consumption must be recorded on chain with each root (a
+  program change and audit), or settlement periods must bound the exposure.
 - **The settlement code is one day old: proven by its tests, not yet by an
   adversary.** Its twelve rules are green and a claim has paid on devnet;
   the adversarial audit is the next step and its findings will be public in

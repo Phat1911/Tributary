@@ -259,7 +259,7 @@ async fn app_with_registry(pool: &Db, registry: &Path) -> axum::Router {
         trusted_proxies: Vec::new(),
         static_dir: None,
     };
-    let state = tributary_gateway::state::AppState {
+    let mut state = tributary_gateway::state::AppState {
         db: pool.clone(),
         http: http.clone(),
         config: Arc::new(config.clone()),
@@ -276,6 +276,7 @@ async fn app_with_registry(pool: &Db, registry: &Path) -> axum::Router {
         config.default_models.clone(),
     );
     control.trusted_proxies = config.trusted_proxies.clone();
+    common::install_test_chain(&mut state, &mut control);
     tributary_gateway::build_app(state)
         .merge(tributary_control::router(control.clone()))
         .merge(tributary_gateway::m9_api::router(control))
@@ -389,6 +390,13 @@ async fn provision_root(
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "key: {key}");
+    common::fund_wallet(
+        app,
+        &email,
+        "hunter2hunter2",
+        key["id"].as_str().expect("key id"),
+    )
+    .await;
     Stack {
         pool_id,
         key_id: key["id"].as_str().expect("key id").to_string(),

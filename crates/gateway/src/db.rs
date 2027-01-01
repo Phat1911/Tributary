@@ -162,6 +162,7 @@ pub struct UsageAttribution<'a> {
     pub depositor_id: &'a str,
     pub bucket_provider: &'a str,
     pub bucket_model_family: &'a str,
+    pub renter_wallet: Option<&'a str>,
 }
 
 /// Appends one usage event with optional depositor attribution — the
@@ -189,8 +190,8 @@ pub async fn insert_usage_event_with_recount(
           depositor_id, bucket_provider, bucket_model_family, count_source, tokenizer_id, \
           gateway_prompt_tokens, forwarded_prompt_tokens, gateway_completion_tokens, declared_reasoning_tokens, \
           trusted_reasoning_tokens, supplier_model, recount_flags_json, \
-          billed_prompt_tokens, billed_completion_tokens) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          billed_prompt_tokens, billed_completion_tokens, renter_wallet) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&event.id)
@@ -219,6 +220,7 @@ pub async fn insert_usage_event_with_recount(
         .bind(&recount.recount_flags_json)
         .bind(recount.billed_prompt_tokens)
         .bind(recount.billed_completion_tokens)
+        .bind(attribution.and_then(|a| a.renter_wallet))
         .execute(db.pool())
         .await?;
     Ok(())
