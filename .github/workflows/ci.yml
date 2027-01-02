@@ -50,7 +50,8 @@ on:
     # doctrine GO-gate run (D50, the renter's own door); drop it when M10 closes.
     # m10/fix-1-b1: M10-B1, so the pushed backend head has a CI verdict.
     # m10/fix-1-b2: M10-B2, so the pushed wallet UI head has a CI verdict.
-    branches: [main]
+    # m10/fix-1-b1b: M10-B1b, so the pushed sidecar head has a CI verdict.
+    branches: [main, m10/fix-1-b1b]
   pull_request:
 
 env:
@@ -206,6 +207,7 @@ jobs:
         run: |
           cargo test --manifest-path scripts/devnet-m11/Cargo.toml --no-fail-fast
           cargo test --manifest-path scripts/devnet-soak/Cargo.toml --no-fail-fast
+          cargo test --manifest-path services/chain-door/Cargo.toml --no-fail-fast
 
   dashboard:
     name: Dashboard (pnpm install, lint, typecheck, build)
